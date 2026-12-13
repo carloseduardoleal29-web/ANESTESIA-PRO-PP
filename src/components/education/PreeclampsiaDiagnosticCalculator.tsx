@@ -103,6 +103,7 @@ export const PreeclampsiaDiagnosticCalculator: React.FC = () => {
   }, [data.systolicBP, data.diastolicBP]);
 
   const [copiedReport, setCopiedReport] = useState<boolean>(false);
+  const [copiedStatus, setCopiedStatus] = useState<boolean>(false);
 
   // Record initial view in admin stats (throttled by session)
   useEffect(() => {
@@ -362,17 +363,50 @@ export const PreeclampsiaDiagnosticCalculator: React.FC = () => {
 
   const handleCopyReport = () => {
     const text = generateClinicalReportText();
-    navigator.clipboard.writeText(text);
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+    }
     setCopiedReport(true);
     recordCalculatorUsage('preeclampsia');
     setTimeout(() => setCopiedReport(false), 2500);
   };
 
-  const handleShareWhatsApp = () => {
-    const text = generateClinicalReportText();
+  // Mensaje conciso y de alto impacto optimizado para Estados de WhatsApp y chats
+  const generateCalculatorShareText = () => {
+    const origin = typeof window !== 'undefined' && window.location.origin ? window.location.origin : 'https://anestesiapro.ai.studio';
+    const appUrl = `${origin}?tab=educacion&recurso=preeclampsia&subtab=calculadora`;
+
+    return `🩺 *CALCULADORA DE PREECLAMPSIA & ECLAMPSIA*
+_Por Dr. Carlos Leal • AnestesiaPro_
+
+⚡ *Estratificación & Manejo Inmediato:*
+• Clasificación ACOG / FIGO 2026 (con o sin proteinuria)
+• Crisis HTA en <15 min (Labetalol, Hidralazina, Nifedipino)
+• Esquema Zuspan de Sulfato de Magnesio (MgSO₄)
+• Semáforo de seguridad neuroaxial según plaquetas
+• Restricción hídrica estricta (60-80 mL/h) anti-EAP
+
+📲 *Pruébala gratis aquí:*
+${appUrl}`;
+  };
+
+  const whatsappCalculatorUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(generateCalculatorShareText())}`;
+
+  const handleCopyStatusText = () => {
+    const text = generateCalculatorShareText();
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+    }
+    setCopiedStatus(true);
     recordCalculatorUsage('preeclampsia');
-    const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank');
+    setTimeout(() => setCopiedStatus(false), 2500);
+  };
+
+  const handleShareWhatsApp = () => {
+    recordCalculatorUsage('preeclampsia');
+    if (typeof window !== 'undefined') {
+      window.open(whatsappCalculatorUrl, '_blank');
+    }
   };
 
   // Helper for Presets
@@ -557,19 +591,31 @@ export const PreeclampsiaDiagnosticCalculator: React.FC = () => {
           <button
             onClick={handleCopyReport}
             className="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black shadow-lg flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
-            title="Copiar reporte al portapapeles"
+            title="Copiar reporte del caso al portapapeles"
           >
             {copiedReport ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
-            <span>{copiedReport ? '¡Reporte Copiado!' : 'Copiar Reporte'}</span>
+            <span>{copiedReport ? '¡Reporte Copiado!' : 'Copiar Caso'}</span>
           </button>
 
-          <button
-            onClick={handleShareWhatsApp}
+          <a
+            href={whatsappCalculatorUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => recordCalculatorUsage('preeclampsia')}
             className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black shadow-lg flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
-            title="Compartir por WhatsApp"
+            title="Compartir en WhatsApp o publicar en tus Estados"
           >
             <Share2 className="w-4 h-4" />
-            <span>Compartir WhatsApp</span>
+            <span>WhatsApp (Estados)</span>
+          </a>
+
+          <button
+            onClick={handleCopyStatusText}
+            className="px-3.5 py-2 bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-200 hover:text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
+            title="Copiar texto corto optimizado para Estado de WhatsApp"
+          >
+            {copiedStatus ? <Check className="w-4 h-4 text-emerald-300" /> : <Sparkles className="w-4 h-4 text-cyan-300" />}
+            <span>{copiedStatus ? '¡Texto para Estado Copiado!' : 'Copiar para Estado'}</span>
           </button>
 
           <button
@@ -1101,26 +1147,40 @@ export const PreeclampsiaDiagnosticCalculator: React.FC = () => {
             {/* BARRA INFERIOR DE ACCIÓN: COPIAR Y COMPARTIR REPORTE */}
             <div className="pt-3 border-t border-slate-700/60 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <div className="text-xs text-slate-300">
-                <span className="font-bold text-white">¿Deseas enviar este caso o anexarlo a la historia clínica?</span>
-                <p className="text-[11px] text-slate-400">Genera un reporte conciso listo para WhatsApp, notas médicas o interconsulta.</p>
+                <span className="font-bold text-white">¿Deseas compartir esta calculadora o copiar el reporte del paciente?</span>
+                <p className="text-[11px] text-slate-400">Publica en tus Estados de WhatsApp o copia el informe del caso evaluado para la historia clínica.</p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   onClick={handleCopyReport}
                   className="flex-1 sm:flex-initial px-4 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black shadow-lg flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
+                  title="Copiar informe clínico del paciente"
                 >
                   {copiedReport ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
-                  <span>{copiedReport ? '¡Reporte Copiado!' : 'Copiar Reporte'}</span>
+                  <span>{copiedReport ? '¡Reporte Copiado!' : 'Copiar Reporte Caso'}</span>
                 </button>
 
                 <button
-                  onClick={handleShareWhatsApp}
+                  onClick={handleCopyStatusText}
+                  className="flex-1 sm:flex-initial px-4 py-2.5 bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-200 hover:text-white rounded-xl text-xs font-black shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
+                  title="Copiar texto corto para Estado de WhatsApp"
+                >
+                  {copiedStatus ? <Check className="w-4 h-4 text-emerald-300" /> : <Sparkles className="w-4 h-4 text-cyan-300" />}
+                  <span>{copiedStatus ? '¡Copiado para Estado!' : 'Copiar para Estado'}</span>
+                </button>
+
+                <a
+                  href={whatsappCalculatorUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => recordCalculatorUsage('preeclampsia')}
                   className="flex-1 sm:flex-initial px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black shadow-lg flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
+                  title="Publicar en Estados de WhatsApp o enviar a colegas"
                 >
                   <Share2 className="w-4 h-4" />
-                  <span>WhatsApp</span>
-                </button>
+                  <span>WhatsApp (Estados)</span>
+                </a>
               </div>
             </div>
           </div>

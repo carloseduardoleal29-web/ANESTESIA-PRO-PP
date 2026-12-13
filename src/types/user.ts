@@ -24,6 +24,8 @@ export interface RegisteredUser {
   lastActiveAt?: string;
   isPro?: boolean;
   avatarUrl?: string;
+  digitalSignatureUrl?: string;
+  digitalStampUrl?: string;
   elitePlan?: ElitePlanConfig;
 }
 

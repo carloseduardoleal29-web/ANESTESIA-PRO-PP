@@ -18,6 +18,11 @@ import { DigitalSignatureCanvas } from './preanesthesia/DigitalSignatureCanvas';
 import { DoctorStampModal } from './preanesthesia/DoctorStampModal';
 import { DigitalCredentialModal } from './DigitalCredentialModal';
 import { saveDoctorCredentials } from '../lib/preanesthesiaStorage';
+import {
+  getNotificationPermission,
+  requestPushPermissionAndSubscribe,
+  triggerWelcomePushNotification
+} from '../lib/pushNotificationService';
 
 interface UserRegistrationModalProps {
   isOpen: boolean;
@@ -241,8 +246,8 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
       return;
     }
 
-    if (!idNumber.trim() || idNumber.trim().length < 4) {
-      setErrorMessage('Por favor ingresa tu número de Cédula de Identidad o DNI.');
+    if (idNumber.trim() && idNumber.trim().length < 4) {
+      setErrorMessage('Si ingresas tu Cédula o DNI, debe tener al menos 4 caracteres.');
       return;
     }
 
@@ -291,6 +296,26 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
         setIsEditing(false);
         setSuccessToast(true);
         if (onSuccess) onSuccess(res.user);
+
+        // Link Web Push device subscription to the registered colleague and deliver Welcome Push with app benefits
+        (async () => {
+          try {
+            let perm = getNotificationPermission();
+            if (perm === 'default' && typeof window !== 'undefined' && 'Notification' in window) {
+              perm = await Notification.requestPermission();
+            }
+            if (perm === 'granted') {
+              await requestPushPermissionAndSubscribe(
+                { email: res.user!.email, name: res.user!.fullName },
+                { silent: true }
+              );
+              if (res.isNewUser !== false) {
+                await triggerWelcomePushNotification(res.user!.fullName);
+              }
+            }
+          } catch {}
+        })();
+
         setTimeout(() => {
           setSuccessToast(false);
         }, 3500);
@@ -562,7 +587,17 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                 </div>
 
                 <a
-                  href={`https://wa.me/?text=${encodeURIComponent('Colega, te recomiendo registrarte en AnestesiaPro: Suite Médica y Calculadoras de Quirófano creada por el Dr. Carlos Leal. Puedes activar tu Carnet Digital y personalizar tus reportes preanestésicos en PDF: https://tinyurl.com/AnestesiaProApp')}`}
+                  href={`https://wa.me/?text=${encodeURIComponent(`🩺 *Carnet Médico Digital & Suite AnestesiaPro*
+👨‍⚕️ Creado por el Dr. Carlos Leal para la comunidad anestesiológica.
+
+⚡ *Herramientas destacadas:*
+• Carnet y credencial digital oficial para anestesiólogos.
+• Evaluación preanestésica con generación de informe PDF.
+• Calculadoras de inducción, pérdidas permisibles y gasometría.
+• Protocolos de emergencia: VORTEX, E-MOTIVE y Preeclampsia.
+
+📲 Regístrate y genera tu carnet médico gratuito aquí:
+🔗 https://tinyurl.com/AnestesiaProApp`)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full py-2 px-3 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md active:scale-95 border border-emerald-500/40"
@@ -603,55 +638,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
 
               {/* Opción de Sincronización / Recuperación entre Dispositivos */}
               <div className="bg-slate-950/60 border border-slate-800 rounded-2xl p-4 space-y-3">
-                {/* Botón Restaurar Perfil Dr. Carlos Leal */}
-                <div className="bg-gradient-to-r from-amber-500/15 via-slate-900 to-cyan-500/15 border border-amber-400/40 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xl">🪪</span>
-                    <div>
-                      <p className="text-xs font-black text-white">¿Eres el Dr. Carlos Leal (Fundador y Autor)?</p>
-                      <p className="text-[10px] text-amber-200">Restaura tu carnet digital verificado con 1 solo toque.</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const masterCarlos: RegisteredUser = {
-                        id: 'usr_carlos_leal_admin',
-                        fullName: 'Dr. Carlos Eduardo Leal',
-                        idNumber: 'V-15.489.288',
-                        email: 'carloseduardoleal29@gmail.com',
-                        country: '🇻🇪 Venezuela',
-                        specialty: 'Médico Especialista en Anestesiología y Reanimación',
-                        subspecialty: 'Anestesiología Cardiovascular y TIVA',
-                        workplace: 'Maracay, Edo. Aragua',
-                        phone: '+584243291438',
-                        medicalLicenseNumber: 'MPPS-84920',
-                        collegeRegistration: 'CM-4521',
-                        role: 'admin',
-                        isAdmin: true,
-                        device: 'Smartphone / Web (Autor y Fundador)',
-                        registeredAt: '2026-10-01T00:00:00.000Z',
-                        lastActiveAt: new Date().toISOString(),
-                        elitePlan: {
-                          status: 'active',
-                          planType: 'lifetime',
-                          activatedAt: '2026-10-01T00:00:00.000Z',
-                          expiresAt: 'Permanente (Autor y Fundador)'
-                        }
-                      };
-                      saveStoredUserProfile(masterCarlos);
-                      setCurrentUser(masterCarlos);
-                      setIsEditing(false);
-                      setSuccessToast(true);
-                      setTimeout(() => setSuccessToast(false), 4000);
-                    }}
-                    className="w-full sm:w-auto px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer shrink-0 active:scale-95 border border-amber-300"
-                  >
-                    Activar Carnet Dr. Carlos Leal ★
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-900">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <RefreshCw className={`w-4 h-4 text-purple-400 ${isSyncing ? 'animate-spin' : ''}`} />
                     <span className="text-xs font-black text-slate-200 uppercase">¿Ya te registraste en otro equipo?</span>
@@ -679,7 +666,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                         type="text"
                         value={syncIdentifier}
                         onChange={(e) => setSyncIdentifier(e.target.value)}
-                        placeholder="Correo o Cédula (Ej: carloseduardoleal29@gmail.com)"
+                        placeholder="Tu correo o Cédula (Ej: tucorreo@ejemplo.com)"
                         className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-600"
                       />
                       <button
@@ -757,14 +744,13 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                       <CreditCard className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Cédula de Identidad / DNI: *</span>
+                      <span>Cédula / DNI <span className="text-[10px] font-normal text-slate-400">(opcional)</span>:</span>
                     </label>
                     <input
                       type="text"
-                      required
                       value={idNumber}
                       onChange={(e) => setIdNumber(e.target.value)}
-                      placeholder="Ej. V-18.452.910"
+                      placeholder="Ej. V-18.452.910 (para reportes PDF)"
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white font-mono focus:outline-none focus:border-amber-500 transition-colors"
                     />
                   </div>

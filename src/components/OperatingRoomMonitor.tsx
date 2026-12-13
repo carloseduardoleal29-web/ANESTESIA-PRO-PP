@@ -103,7 +103,8 @@ export const OperatingRoomMonitor: React.FC<Props> = ({
 
   const hasBronchospasm = simulationCase.imaging?.svgGraphicType === 'capno-bronchospasm' || 
     simulationCase.id.includes('anaphylaxis') || 
-    simulationCase.id.includes('laryngospasm');
+    simulationCase.id.includes('laryngospasm') ||
+    simulationCase.id.includes('bronchospasm');
 
   return (
     <div className="bg-slate-950 rounded-2xl border-2 border-emerald-500/50 shadow-2xl overflow-hidden font-mono text-slate-100">

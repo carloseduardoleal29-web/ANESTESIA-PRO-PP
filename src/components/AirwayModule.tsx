@@ -188,8 +188,16 @@ export const AirwayModule: React.FC = () => {
       {/* BANNER PARA COMPARTIR POR WHATSAPP Y REDES */}
       <WhatsAppShareBanner
         title="Módulo de Vía Aérea, Secuencia Rápida & Anatomía"
-        description="Evaluación integral de vía aérea: predictores clínicos (Mallampati, Cormack, Patil, EGRI), protocolo farmacológico de Secuencia Rápida (ISR) y demostraciones anatómicas en video."
-        shareText="🫁 Colega, te comparto el Módulo de Vía Aérea y Secuencia Rápida en AnestesiaPro: escalas predictivas (Mallampati, Cormack, Patil, EGRI), esquema farmacológico de ISR y cortes anatómicos en video:"
+        description="Predictores clínicos (Mallampati, Cormack, Patil, EGRI), protocolo farmacológico de Secuencia Rápida (ISR) y demostraciones anatómicas."
+        shareText={`🫁 *Módulo de Vía Aérea & Secuencia Rápida (ISR)* — AnestesiaPro
+👨‍⚕️ Creado por el Dr. Carlos Leal para quirófano, emergencias y UCI.
+
+⚡ *Herramientas clínicas destacadas:*
+• Predictores: Mallampati, Cormack-Lehane, Patil-Aldreti, Bellhouse y EGRI.
+• Protocolo ISR cronometrado: preoxigenación, hipnóticos, relajantes y laringoscopia.
+• Algoritmo de vía aérea difícil y videos anatómicos de soporte.
+
+📲 Accede a la herramienta completa aquí:`}
         tabParam="viaAerea"
         theme="indigo"
       />

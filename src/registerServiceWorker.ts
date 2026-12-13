@@ -1,7 +1,73 @@
-// Service Worker Registration and Update Controller for AnestesiaPro PWA
+// Service Worker Registration and Auto-Update Controller for AnestesiaPro PWA
+import { APP_BUILD_VERSION } from './lib/appVersion';
+
+const RELOAD_GUARD_KEY = 'anestesiapro_reloaded_for_version';
+
+async function clearAppCachesOnly(): Promise<void> {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch (err) {
+    console.warn('[AnestesiaPro SW] Error clearing caches:', err);
+  }
+}
+
+function safeReloadOnceForVersion(targetVersion: string): void {
+  try {
+    const alreadyReloaded = sessionStorage.getItem(RELOAD_GUARD_KEY);
+    if (alreadyReloaded === targetVersion) {
+      return;
+    }
+    sessionStorage.setItem(RELOAD_GUARD_KEY, targetVersion);
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
+  window.location.reload();
+}
+
+export async function checkServerAppVersion(): Promise<void> {
+  if (typeof window === 'undefined' || !navigator.onLine) return;
+  try {
+    const res = await fetch(`/api/app-version?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const serverVersion = typeof data?.version === 'string' ? data.version.trim() : '';
+    if (serverVersion && serverVersion !== APP_BUILD_VERSION) {
+      console.log(`[AnestesiaPro AutoUpdate] Nueva versión detectada (${APP_BUILD_VERSION} -> ${serverVersion}). Actualizando...`);
+      await clearAppCachesOnly();
+      if ('serviceWorker' in navigator) {
+        try {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.update().catch(() => {})));
+        } catch {}
+      }
+      safeReloadOnceForVersion(serverVersion);
+    }
+  } catch {
+    // Offline or transient error — ignore silently
+  }
+}
 
 export function registerSW() {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  // Always check server version on startup, focus, and reconnect (works in browser, PWA & preview)
+  try {
+    setTimeout(() => { checkServerAppVersion(); }, 1200);
+    window.addEventListener('focus', () => { checkServerAppVersion(); });
+    window.addEventListener('online', () => { checkServerAppVersion(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        checkServerAppVersion();
+      }
+    });
+  } catch {}
+
+  if (!('serviceWorker' in navigator)) {
     return;
   }
 
@@ -19,12 +85,20 @@ export function registerSW() {
       if (!refreshing) {
         refreshing = true;
         console.log('[AnestesiaPro SW] Nuevo Service Worker activado. Recargando para actualizar recursos...');
-        window.location.reload();
+        safeReloadOnceForVersion(`sw-${APP_BUILD_VERSION}`);
+      }
+    });
+
+    navigator.serviceWorker.addEventListener('message', async (event) => {
+      if (event.data?.type === 'AP_SW_ACTIVATED' && !refreshing) {
+        refreshing = true;
+        await clearAppCachesOnly();
+        safeReloadOnceForVersion(String(event.data.version || APP_BUILD_VERSION));
       }
     });
 
     const registerNativeSW = () => {
-      navigator.serviceWorker.register('/sw-push.js', { scope: '/' })
+      navigator.serviceWorker.register('/sw-push.js', { scope: '/', updateViaCache: 'none' })
         .then((registration) => {
           console.log('[AnestesiaPro SW] Service Worker registrado exitosamente:', registration.scope);
 
@@ -35,8 +109,15 @@ export function registerSW() {
           setInterval(() => {
             if (navigator.onLine) {
               registration.update().catch(() => {});
+              checkServerAppVersion();
             }
-          }, 5 * 60 * 1000);
+          }, 3 * 60 * 1000);
+
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && navigator.onLine) {
+              registration.update().catch(() => {});
+            }
+          });
 
           registration.onupdatefound = () => {
             const installingWorker = registration.installing;
@@ -45,7 +126,7 @@ export function registerSW() {
                 if (installingWorker.state === 'installed') {
                   if (navigator.serviceWorker.controller) {
                     console.log('[AnestesiaPro SW] Nueva versión disponible.');
-                    window.dispatchEvent(new CustomEvent('anestesiapro-update-available'));
+                    window.dispatchEvent(new CustomEvent('anestesiapro-update-available', { detail: { registration } }));
                   } else {
                     console.log('[AnestesiaPro SW] Aplicación lista para uso offline.');
                     window.dispatchEvent(new CustomEvent('anestesiapro-offline-ready'));
@@ -81,16 +162,16 @@ export function registerSW() {
  */
 export async function forceAppUpdate(): Promise<void> {
   try {
-    if ('caches' in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
-    }
+    await clearAppCachesOnly();
     if ('serviceWorker' in navigator) {
       const registrations = await navigator.serviceWorker.getRegistrations();
       for (const reg of registrations) {
         await reg.unregister();
       }
     }
+    try {
+      sessionStorage.removeItem(RELOAD_GUARD_KEY);
+    } catch {}
   } catch (err) {
     console.warn('Error clearing caches:', err);
   } finally {

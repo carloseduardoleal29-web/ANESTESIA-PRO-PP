@@ -149,7 +149,8 @@ async function startServer() {
     'res-aminofilina-teofilina-cppd',
     'res-fona-cricotiroidotomia',
     'res-caso-elaine-bromiley',
-    'res-das-2025-urgencias'
+    'res-das-2025-urgencias',
+    'res-carousel-1794310939986-8d4hg'
   ]);
 
   // Helper to get deleted IDs across public and backup stores
@@ -880,10 +881,16 @@ async function startServer() {
           if (item && item.id) {
             const existing = map.get(item.id);
             if (existing) {
+              const existingImages = Array.isArray(existing.images) ? existing.images : [];
+              const incomingImages = Array.isArray(item.images) ? item.images : [];
+              const resolvedImages = incomingImages.length >= existingImages.length && incomingImages.length > 0
+                ? incomingImages
+                : existingImages;
+
               map.set(item.id, {
                 ...existing,
                 ...item,
-                images: (Array.isArray(item.images) && item.images.length > 0) ? item.images : existing.images,
+                images: resolvedImages,
                 imagesData: (Array.isArray(item.imagesData) && item.imagesData.length > 0) ? item.imagesData : existing.imagesData,
                 fileDataUrl: item.fileDataUrl || existing.fileDataUrl
               });
@@ -1080,7 +1087,27 @@ async function startServer() {
 
         const existingIdx = existingResources.findIndex((r) => r.id === itemId);
         if (existingIdx !== -1) {
-          existingResources[existingIdx] = { ...existingResources[existingIdx], ...newOrUpdated };
+          const existingItem = existingResources[existingIdx];
+          const existingImages = Array.isArray(existingItem.images) ? existingItem.images : [];
+          const incomingImages = Array.isArray(newOrUpdated.images) ? newOrUpdated.images : [];
+
+          // Never truncate a multi-slide carousel unless photo was explicitly deleted
+          const resolvedImages = (!item.photoDeleted && existingImages.length > incomingImages.length)
+            ? existingImages
+            : incomingImages;
+
+          const existingCaptions = Array.isArray(existingItem.imageCaptions) ? existingItem.imageCaptions : [];
+          const incomingCaptions = Array.isArray(newOrUpdated.imageCaptions) ? newOrUpdated.imageCaptions : [];
+          const resolvedCaptions = incomingCaptions.length >= existingCaptions.length ? incomingCaptions : existingCaptions;
+
+          existingResources[existingIdx] = {
+            ...existingItem,
+            ...newOrUpdated,
+            images: resolvedImages,
+            imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
+            isCarousel: Boolean(newOrUpdated.isCarousel || existingItem.isCarousel || resolvedImages.length > 1),
+            url: item.photoDeleted ? "" : (newOrUpdated.url || existingItem.url || (resolvedImages.length > 0 ? resolvedImages[0] : ""))
+          };
         } else {
           existingResources.unshift(newOrUpdated);
         }
@@ -1091,6 +1118,31 @@ async function startServer() {
       writeJsonFile(educationBackupFile, existingResources);
       inMemoryEducationResources = existingResources;
       inMemoryEducationCacheTime = Date.now();
+
+      // Ensure all newly processed resources have real, clean metrics initialized at 0 (strictly NO fabricated or random numbers)
+      try {
+        const statsToUpdate = getCleanStats();
+        statsToUpdate.itemViews = statsToUpdate.itemViews || {};
+        statsToUpdate.itemDownloads = statsToUpdate.itemDownloads || {};
+        let statsChanged = false;
+        for (const pr of processedResources) {
+          if (pr.id) {
+            if (statsToUpdate.itemViews[pr.id] === undefined) {
+              statsToUpdate.itemViews[pr.id] = 0;
+              statsChanged = true;
+            }
+            if (statsToUpdate.itemDownloads[pr.id] === undefined) {
+              statsToUpdate.itemDownloads[pr.id] = 0;
+              statsChanged = true;
+            }
+          }
+        }
+        if (statsChanged) {
+          saveStats(statsToUpdate);
+        }
+      } catch (stErr) {
+        console.warn("[AnestesiaPro Server] Warning initializing stats for new resource:", stErr);
+      }
 
       console.log(`[AnestesiaPro Server] Successfully saved and synced ${processedResources.length} resources. Total in library: ${existingResources.length}`);
 
@@ -1291,9 +1343,18 @@ async function startServer() {
         };
         existingResources.unshift(updatedItem);
       } else {
+        const existingItem = existingResources[idx];
+        const existingImages = Array.isArray(existingItem.images) ? existingItem.images : [];
+        const incomingImages = Array.isArray(mergedUpdate.images) ? mergedUpdate.images : [];
+        const resolvedImages = (!updates.photoDeleted && existingImages.length > incomingImages.length)
+          ? existingImages
+          : incomingImages;
+
         existingResources[idx] = {
-          ...existingResources[idx],
-          ...mergedUpdate
+          ...existingItem,
+          ...mergedUpdate,
+          images: updates.photoDeleted ? [] : resolvedImages,
+          isCarousel: updates.photoDeleted ? false : Boolean(mergedUpdate.isCarousel || existingItem.isCarousel || resolvedImages.length > 1)
         };
       }
 
@@ -1669,21 +1730,51 @@ async function startServer() {
   });
 
   // ==========================================
+  // FIRESTORE QUOTA GUARD & READ CACHE
+  // ==========================================
+  let firestoreQuotaBackoffUntil = 0;
+  let lastCloudUsersFetchAt = 0;
+  let lastCloudEventsFetchAt = 0;
+  let lastCloudStatsFetchAt = 0;
+
+  const canQueryFirestore = (): boolean => {
+    return Boolean(db) && Date.now() >= firestoreQuotaBackoffUntil;
+  };
+
+  const handleFirestoreQuotaError = (err: any, context: string) => {
+    const msg = String(err?.message || err || "").toLowerCase();
+    const code = String(err?.code || "").toLowerCase();
+    if (msg.includes("quota") || msg.includes("resource-exhausted") || code.includes("resource-exhausted")) {
+      firestoreQuotaBackoffUntil = Date.now() + 10 * 60 * 1000;
+      console.warn(`[AnestesiaPro Server] Firestore quota reached during ${context}; pausing cloud reads for 10 min and serving local persistent store.`);
+    } else {
+      console.warn(`[AnestesiaPro Server] Firestore ${context} notice:`, err?.message || err);
+    }
+  };
+
+  // ==========================================
   // PUSH NOTIFICATIONS API (MOBILE & DESKTOP)
   // ==========================================
   const vapidKeysFile = path.join(publicDir, "vapid_keys.json");
-  let vapidKeys: { publicKey: string; privateKey: string };
-  if (fs.existsSync(vapidKeysFile)) {
-    try {
-      vapidKeys = JSON.parse(fs.readFileSync(vapidKeysFile, "utf-8"));
-    } catch (e) {
-      vapidKeys = webPush.generateVAPIDKeys();
-      writeJsonFile(vapidKeysFile, vapidKeys);
+  const vapidKeysBackupFile = path.join(process.cwd(), "src", "data", "vapid_keys_backup.json");
+  let vapidKeys: { publicKey: string; privateKey: string } | null = null;
+
+  for (const keyPath of [vapidKeysFile, vapidKeysBackupFile]) {
+    if (!vapidKeys && fs.existsSync(keyPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(keyPath, "utf-8"));
+        if (parsed && parsed.publicKey && parsed.privateKey) {
+          vapidKeys = parsed;
+        }
+      } catch {}
     }
-  } else {
-    vapidKeys = webPush.generateVAPIDKeys();
-    writeJsonFile(vapidKeysFile, vapidKeys);
   }
+  if (!vapidKeys) {
+    vapidKeys = webPush.generateVAPIDKeys();
+  }
+  // Mirror VAPID keys to both public and src/data backup so they NEVER rotate across deploys
+  writeJsonFile(vapidKeysFile, vapidKeys);
+  writeJsonFile(vapidKeysBackupFile, vapidKeys);
 
   try {
     webPush.setVapidDetails(
@@ -1695,109 +1786,250 @@ async function startServer() {
     console.warn("[WebPush VAPID] Setup notice:", vErr);
   }
 
+  // TTL 86400s (24h): holds push in FCM/APNs/Mozilla queue if doctor is offline (e.g. OR/no signal)
+  // urgency 'high': wakes sleeping/locked mobile devices even when the app is completely closed
+  const PUSH_SEND_OPTIONS = {
+    TTL: 86400,
+    urgency: "high" as const
+  };
+
+  const isRealWebPushSubscription = (sub: any): boolean => {
+    const pushObj = sub?.subscription;
+    if (!pushObj || typeof pushObj.endpoint !== "string") return false;
+    if (!pushObj.endpoint.startsWith("https://")) return false;
+    if (!pushObj.keys || !pushObj.keys.p256dh || !pushObj.keys.auth) return false;
+    return true;
+  };
+
+  const isAdminPushSubscriber = (sub: any): boolean => {
+    const email = String(sub?.userEmail || "").toLowerCase().trim();
+    const name = String(sub?.userName || "").toLowerCase().trim();
+    return (
+      email === "carloseduardoleal29@gmail.com" ||
+      email.includes("carloseduardoleal") ||
+      name.includes("carlos eduardo leal") ||
+      name === "dr. carlos leal"
+    );
+  };
+
+  const pruneExpiredPushEndpoints = (expiredEndpoints: Set<string>) => {
+    if (expiredEndpoints.size === 0) return;
+    try {
+      const current = readJsonFile<any[]>(pushSubscriptionsFile, []);
+      const filtered = current.filter(
+        (s) => !expiredEndpoints.has(s?.subscription?.endpoint || s?.endpoint || "")
+      );
+      if (filtered.length !== current.length) {
+        writeJsonFile(pushSubscriptionsFile, filtered);
+        writeJsonFile(pushSubscriptionsBackupFile, filtered);
+        console.log(`[AnestesiaPro Server] Pruned ${current.length - filtered.length} expired push endpoints (404/410).`);
+      }
+    } catch {}
+  };
+
+  const dispatchWebPushToList = async (
+    targetSubs: any[],
+    payloadObj: Record<string, any>
+  ): Promise<{ pushedCount: number; attemptedCount: number; prunedCount: number }> => {
+    const realSubs = targetSubs.filter(isRealWebPushSubscription);
+    if (realSubs.length === 0) {
+      return { pushedCount: 0, attemptedCount: 0, prunedCount: 0 };
+    }
+
+    // Deduplicate by endpoint so a single device never gets double-notified
+    const uniqueByEndpoint = new Map<string, any>();
+    for (const s of realSubs) {
+      uniqueByEndpoint.set(s.subscription.endpoint, s);
+    }
+    const dedupedSubs = Array.from(uniqueByEndpoint.values());
+    const payloadStr = JSON.stringify(payloadObj);
+
+    let pushedCount = 0;
+    const expiredEndpoints = new Set<string>();
+
+    const promises = dedupedSubs.map(async (sub) => {
+      try {
+        await webPush.sendNotification(sub.subscription, payloadStr, PUSH_SEND_OPTIONS);
+        pushedCount++;
+      } catch (err: any) {
+        const statusCode = Number(err?.statusCode || 0);
+        if (statusCode === 404 || statusCode === 410) {
+          expiredEndpoints.add(sub.subscription.endpoint);
+        } else {
+          console.warn(`[WebPush Dispatch] Error (${statusCode || "net"}) for ${sub.userEmail || "device"}:`, err?.message || err);
+        }
+      }
+    });
+
+    await Promise.allSettled(promises);
+    if (expiredEndpoints.size > 0) {
+      pruneExpiredPushEndpoints(expiredEndpoints);
+    }
+
+    return {
+      pushedCount,
+      attemptedCount: dedupedSubs.length,
+      prunedCount: expiredEndpoints.size
+    };
+  };
+
   app.get("/api/push/vapid-key", (_req, res) => {
-    return res.json({ success: true, publicKey: vapidKeys.publicKey });
+    return res.json({ success: true, publicKey: vapidKeys!.publicKey });
   });
 
-  // Helper to send Web Push notifications to ALL registered devices
+  // Helper to send Web Push notifications to ALL subscribed devices (even when closed/offline)
   async function notifyAllPushSubscribers(title: string, message: string, url = "/?source=push_broadcast") {
     try {
       const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
       if (!subs || subs.length === 0) return 0;
-      
+
       const fullTitle = title.toLowerCase().includes("anestesiapro")
         ? title
         : `AnestesiaPro 🩺 | ${title}`;
-      
-      let pushedCount = 0;
-      const promises = subs.map(async (sub) => {
-        if (sub && sub.subscription && sub.subscription.endpoint) {
-          try {
-            await webPush.sendNotification(
-              sub.subscription,
-              JSON.stringify({
-                title: fullTitle,
-                body: message,
-                icon: "/icon-192.png",
-                badge: "/icon-192.png",
-                image: "/og_banner.jpg",
-                url: url,
-                tag: `push-${Date.now()}`
-              })
-            );
-            pushedCount++;
-          } catch (err: any) {
-            // Unregistered or expired subscription token
-          }
-        }
+
+      const result = await dispatchWebPushToList(subs, {
+        title: fullTitle,
+        body: message,
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        image: "/og_banner.jpg",
+        url,
+        tag: `push-${Date.now()}`
       });
-      await Promise.allSettled(promises);
-      console.log(`[AnestesiaPro Server] Broadcast Web Push sent to ${pushedCount}/${subs.length} active devices: "${title}"`);
-      return pushedCount;
+
+      console.log(`[AnestesiaPro Server] Broadcast Web Push delivered to ${result.pushedCount}/${result.attemptedCount} real push endpoints: "${title}"`);
+      return result.pushedCount;
     } catch (e) {
       console.warn("[AnestesiaPro Server] Web Push broadcast notice:", e);
       return 0;
     }
   }
 
-  // Helper to send instant Admin alert via Web Push to Dr. Carlos Leal's registered devices
+  // Helper to send instant Admin alert via Web Push ONLY to Dr. Carlos Leal's registered devices
   async function notifyAdminViaPush(title: string, message: string, url = "/?source=admin_alert") {
     try {
       const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
       if (!subs || subs.length === 0) return 0;
 
+      const adminSubs = subs.filter(isAdminPushSubscriber);
+      if (adminSubs.length === 0) return 0;
+
       const fullTitle = title.toLowerCase().includes("anestesiapro")
         ? title
         : `AnestesiaPro 🩺 | ${title}`;
 
-      let pushedCount = 0;
-      const promises = subs.map(async (sub) => {
-        if (sub && sub.subscription && sub.subscription.endpoint) {
-          try {
-            await webPush.sendNotification(
-              sub.subscription,
-              JSON.stringify({
-                title: fullTitle,
-                body: message,
-                icon: "/icon-192.png",
-                badge: "/icon-192.png",
-                image: "/og_banner.jpg",
-                url: url,
-                tag: `admin-alert-${Date.now()}`
-              })
-            );
-            pushedCount++;
-          } catch (err) {}
-        }
+      const result = await dispatchWebPushToList(adminSubs, {
+        title: fullTitle,
+        body: message,
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        image: "/og_banner.jpg",
+        url,
+        tag: `admin-alert-${Date.now()}`
       });
-      await Promise.allSettled(promises);
-      console.log(`[AnestesiaPro Server] Admin Push Alert sent to ${pushedCount} devices: "${title}"`);
-      return pushedCount;
+
+      console.log(`[AnestesiaPro Server] Admin Push Alert delivered to ${result.pushedCount}/${result.attemptedCount} admin devices: "${title}"`);
+      return result.pushedCount;
     } catch (e) {
       return 0;
     }
   }
 
-  app.post("/api/push/subscribe", (req, res) => {
+  // Helper to send a personalized Welcome Push with App clinical benefits to a registered colleague
+  async function notifyUserWelcomePush(user: any, extraEndpoint?: string | null) {
     try {
-      const subData = req.body;
       const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
-      const endpointKey = subData.endpoint || subData.userEmail || `sub-${Date.now()}`;
-      
-      const existingIdx = subs.findIndex(s => s.endpoint === endpointKey || (s.userEmail && s.userEmail === subData.userEmail && s.device === subData.device));
+      if (!subs || subs.length === 0) {
+        return { pushedCount: 0, attemptedCount: 0 };
+      }
+
+      const targetEmail = String(user?.email || "").toLowerCase().trim();
+      const targetName = String(user?.fullName || "").toLowerCase().trim();
+      const targetEndpoint = String(extraEndpoint || "").trim();
+
+      const matchingSubs = subs.filter((s) => {
+        const subEndpoint = String(s?.subscription?.endpoint || s?.endpoint || "").trim();
+        const subEmail = String(s?.userEmail || "").toLowerCase().trim();
+        const subName = String(s?.userName || "").toLowerCase().trim();
+
+        if (targetEndpoint && subEndpoint && subEndpoint === targetEndpoint) return true;
+        if (targetEmail && !targetEmail.endsWith("@anestesiapro.app") && subEmail === targetEmail) return true;
+        if (targetName && targetName.length >= 4 && subName === targetName) return true;
+        return false;
+      });
+
+      if (matchingSubs.length === 0) {
+        return { pushedCount: 0, attemptedCount: 0 };
+      }
+
+      const doctorTitle = user?.fullName ? `Dr(a). ${String(user.fullName).trim()}` : "Colega";
+      const welcomeTitle = `🩺 ¡Bienvenido(a) a AnestesiaPro, ${doctorTitle}!`;
+      const welcomeBody =
+        "✅ Tu Carnet Digital está activo. Beneficios listos: Evaluaciones Preanestésicas PDF con firma y sello, Calculadoras TIVA/Inducción/Shock, Vía Aérea VORTEX, Biblioteca Clínica y Modo 100% Offline en Quirófano.";
+
+      const result = await dispatchWebPushToList(matchingSubs, {
+        title: welcomeTitle,
+        body: welcomeBody,
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        image: "/og_banner.jpg",
+        url: "/?source=welcome_push",
+        tag: `welcome-push-${user?.id || Date.now()}`
+      });
+
+      console.log(
+        `[AnestesiaPro Server] Welcome Push delivered to ${result.pushedCount}/${result.attemptedCount} devices for ${doctorTitle}`
+      );
+      return result;
+    } catch (e) {
+      console.warn("[AnestesiaPro Server] Welcome Push notice:", e);
+      return { pushedCount: 0, attemptedCount: 0 };
+    }
+  }
+
+  app.post("/api/push/subscribe", async (req, res) => {
+    try {
+      const subData = req.body || {};
+      const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
+      const realEndpoint = subData?.subscription?.endpoint;
+      const endpointKey = realEndpoint || subData.endpoint || `local-device-${Date.now()}`;
+      const previousEndpoint = typeof subData.previousEndpoint === "string" ? subData.previousEndpoint : "";
+
+      // Deduplicate STRICTLY by endpoint (or rotated previousEndpoint) so colleagues never overwrite each other
+      const existingIdx = subs.findIndex(
+        (s) =>
+          s.endpoint === endpointKey ||
+          (realEndpoint && s.subscription?.endpoint === realEndpoint) ||
+          (previousEndpoint && (s.endpoint === previousEndpoint || s.subscription?.endpoint === previousEndpoint))
+      );
+
+      const existing = existingIdx >= 0 ? subs[existingIdx] : null;
+      const incomingEmail = typeof subData.userEmail === "string" ? subData.userEmail.trim() : "";
+      const incomingName = typeof subData.userName === "string" ? subData.userName.trim() : "";
+
+      // Preserve previously known doctor identity on silent background pushsubscriptionchange renewal
+      const resolvedEmail =
+        incomingEmail && incomingEmail !== "medico_visitante@anestesiapro.app"
+          ? incomingEmail
+          : (existing?.userEmail || incomingEmail || "medico_visitante@anestesiapro.app");
+      const resolvedName =
+        incomingName && incomingName !== "Colega Visitante"
+          ? incomingName
+          : (existing?.userName || incomingName || "Colega Visitante");
+
       const newEntry = {
-        id: `sub-${Date.now()}`,
-        endpoint: subData.endpoint || endpointKey,
-        subscription: subData.subscription || null,
-        userEmail: subData.userEmail || "medico@anestesiapro.com",
-        userName: subData.userName || "Dr(a). Anestesiólogo",
-        device: subData.device || "Mobile Device 📱",
-        subscribedAt: subData.subscribedAt || new Date().toISOString(),
+        id: existing?.id || `sub-${Date.now()}`,
+        endpoint: endpointKey,
+        subscription: subData.subscription || existing?.subscription || null,
+        userEmail: resolvedEmail,
+        userName: resolvedName,
+        device: subData.device || existing?.device || "Mobile Device 📱",
+        subscribedAt: existing?.subscribedAt || subData.subscribedAt || new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
 
       if (existingIdx >= 0) {
-        subs[existingIdx] = { ...subs[existingIdx], ...newEntry };
+        subs[existingIdx] = { ...existing, ...newEntry };
       } else {
         subs.unshift(newEntry);
       }
@@ -1805,20 +2037,26 @@ async function startServer() {
       writeJsonFile(pushSubscriptionsFile, subs);
       writeJsonFile(pushSubscriptionsBackupFile, subs);
 
-      if (db) {
-        setImmediate(async () => {
-          try {
-            const subId = newEntry.id || `sub_${Date.now()}`;
-            const subDoc = doc(db, "push_subscriptions", subId);
-            await setDoc(subDoc, sanitizeForFirestore(newEntry), { merge: true });
-            console.log(`[AnestesiaPro Server] Push subscription backed up to Firestore: ${subId}`);
-          } catch (fbSubErr) {
-            console.warn("[AnestesiaPro Server] Warning saving push subscription to Firestore:", fbSubErr);
-          }
-        });
+      if (canQueryFirestore()) {
+        try {
+          const subId = newEntry.id || `sub_${Date.now()}`;
+          const subDoc = doc(db, "push_subscriptions", subId);
+          await Promise.race([
+            setDoc(subDoc, sanitizeForFirestore(newEntry), { merge: true }),
+            new Promise((resolve) => setTimeout(resolve, 2000))
+          ]);
+        } catch (fbSubErr) {
+          handleFirestoreQuotaError(fbSubErr, "push_subscribe");
+        }
       }
 
-      return res.json({ success: true, count: subs.length, subscriber: newEntry });
+      const realPushCount = subs.filter(isRealWebPushSubscription).length;
+      return res.json({
+        success: true,
+        count: subs.length,
+        realPushCount,
+        subscriber: newEntry
+      });
     } catch (e: any) {
       return res.status(500).json({ error: e?.message || "Error subscribing to push notifications" });
     }
@@ -1827,7 +2065,13 @@ async function startServer() {
   app.get("/api/push/subscribers", (_req, res) => {
     try {
       const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
-      return res.json({ success: true, total: subs.length, subscribers: subs });
+      const realPushCount = subs.filter(isRealWebPushSubscription).length;
+      return res.json({
+        success: true,
+        total: subs.length,
+        realPushCount,
+        subscribers: subs
+      });
     } catch (e: any) {
       return res.status(500).json({ error: e?.message || "Error fetching push subscribers" });
     }
@@ -1861,18 +2105,18 @@ async function startServer() {
       writeJsonFile(notificationsFile, currentNotifs.slice(0, 20));
       writeJsonFile(notificationsBackupFile, currentNotifs.slice(0, 20));
 
-      if (db) {
+      if (canQueryFirestore()) {
         try {
           const cleanNotif = sanitizeForFirestore(notifObj);
           setDoc(doc(db, "notifications", notifId), cleanNotif).catch(e => {
-            console.warn("[AnestesiaPro Server] Async error saving broadcast to Firestore:", e);
+            handleFirestoreQuotaError(e, "broadcast_notification");
           });
         } catch (fbErr) {
-          console.warn("[AnestesiaPro Server] Error queuing broadcast to Firestore:", fbErr);
+          handleFirestoreQuotaError(fbErr, "broadcast_notification");
         }
       }
 
-      // 2. Count active subscribers and dispatch background webPush
+      // 2. Dispatch true background Web Push with TTL=24h & urgency='high' to all real push endpoints
       const reqOrigin = req.headers.origin || (req.headers.referer ? new URL(req.headers.referer).origin : "") || "";
       const fullIcon = reqOrigin ? `${reqOrigin}/icon-192.png` : "/icon-192.png";
       const fullImage = reqOrigin ? `${reqOrigin}/og_banner.jpg` : "/og_banner.jpg";
@@ -1881,62 +2125,91 @@ async function startServer() {
         : `AnestesiaPro 🩺 | ${notifObj.title}`;
 
       const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
-      let actualPushed = 0;
-      const pushPromises = subs.map(async (sub) => {
-        if (sub && sub.subscription && sub.subscription.endpoint) {
-          try {
-            await webPush.sendNotification(
-              sub.subscription,
-              JSON.stringify({
-                title: fullTitle,
-                body: notifObj.message,
-                icon: fullIcon,
-                badge: fullIcon,
-                image: fullImage,
-                url: notifObj.url || "/?source=push_broadcast",
-                tag: notifObj.id
-              })
-            );
-            actualPushed++;
-          } catch (pushErr: any) {
-            console.warn(`[WebPush Dispatch] Note sending to subscriber ${sub.userEmail}:`, pushErr?.message || pushErr);
-          }
-        }
+      const dispatch = await dispatchWebPushToList(subs, {
+        title: fullTitle,
+        body: notifObj.message,
+        icon: fullIcon,
+        badge: fullIcon,
+        image: fullImage,
+        url: notifObj.url || "/?source=push_broadcast",
+        tag: notifObj.id
       });
-      await Promise.allSettled(pushPromises);
 
-      const deliveredCount = Math.max(subs.length, 1);
-      console.log(`[AnestesiaPro Server] Broadcast push sent to ${deliveredCount} devices (${actualPushed} real OS push packets): "${title}"`);
+      console.log(`[AnestesiaPro Server] Broadcast push delivered to ${dispatch.pushedCount}/${dispatch.attemptedCount} real OS push endpoints (${dispatch.prunedCount} expired pruned): "${title}"`);
+
+      const summaryMessage =
+        dispatch.pushedCount > 0
+          ? `Notificación enviada con éxito a ${dispatch.pushedCount} dispositivo(s) en segundo plano (en cola 24h si están sin señal).`
+          : `Aviso publicado en el banner de la app. Aún no hay dispositivos móviles suscritos con push en segundo plano activos (${dispatch.attemptedCount} verificados).`;
 
       return res.json({
         success: true,
-        deliveredCount,
-        actualPushed,
+        deliveredCount: dispatch.pushedCount,
+        actualPushed: dispatch.pushedCount,
+        attemptedPushDevices: dispatch.attemptedCount,
+        prunedExpired: dispatch.prunedCount,
         notification: notifObj,
-        message: `Notificación push enviada exitosamente a ${deliveredCount} dispositivos registrados.`
+        message: summaryMessage
       });
     } catch (e: any) {
       return res.status(500).json({ error: e?.message || "Error broadcasting push notification" });
     }
   });
 
+  // Admin endpoint to send/re-send a personalized Welcome Push with App benefits to a specific doctor
+  app.post("/api/push/send-welcome", async (req, res) => {
+    try {
+      const candidatePin = String(req.headers["x-author-pin"] || req.body?.pin || req.query?.pin || "").trim().toUpperCase();
+      if (!VALID_AUTHOR_PINS.includes(candidatePin)) {
+        return res.status(403).json({ success: false, error: "Acceso denegado. PIN de autor requerido." });
+      }
+      const { userId, email, fullName, specialty } = req.body || {};
+      if (!fullName && !email && !userId) {
+        return res.status(400).json({ success: false, error: "Datos del médico requeridos." });
+      }
+
+      const users = readRegisteredUsers();
+      const matchedUser =
+        users.find((u) => (userId && u.id === userId) || (email && String(u.email || "").toLowerCase() === String(email).toLowerCase())) ||
+        { id: userId, email, fullName: fullName || "Colega", specialty };
+
+      const result = await notifyUserWelcomePush(matchedUser);
+      const message =
+        result.pushedCount > 0
+          ? `Push de Bienvenida enviada con éxito a ${result.pushedCount} dispositivo(s) de ${matchedUser.fullName}.`
+          : `${matchedUser.fullName} aún no tiene Web Push activo en su dispositivo (se enviará en cuanto active notificaciones o se registre con push).`;
+
+      return res.json({
+        success: true,
+        pushedCount: result.pushedCount,
+        attemptedCount: result.attemptedCount,
+        message
+      });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || "Error enviando Push de bienvenida" });
+    }
+  });
+
   // ==========================================
   // STATS API
   // ==========================================
-  const saveStats = (stats: any) => {
+
+  const saveStats = async (stats: any): Promise<void> => {
     writeJsonFile(statsFile, stats);
     writeJsonFile(statsBackupFile, stats);
     if (db) {
       try {
         const statsRef = doc(db, "app_meta", "global_stats");
-        setDoc(statsRef, {
+        const sanitized = sanitizeForFirestore({
           ...stats,
           updatedAt: new Date().toISOString()
-        }, { merge: true }).catch(err => {
-          console.warn("[AnestesiaPro Server] Async error saving stats to cloud:", err);
         });
+        await Promise.race([
+          setDoc(statsRef, sanitized, { merge: true }),
+          new Promise((resolve) => setTimeout(resolve, 2500))
+        ]);
       } catch (e) {
-        console.warn("[AnestesiaPro Server] Error queuing stats to cloud:", e);
+        console.warn("[AnestesiaPro Server] Error syncing stats to cloud:", e);
       }
     }
   };
@@ -1964,6 +2237,12 @@ async function startServer() {
           merged.itemDownloads = merged.itemDownloads || {};
           for (const [k, v] of Object.entries(cloudStats.itemDownloads)) {
             merged.itemDownloads[k] = Math.max(merged.itemDownloads[k] || 0, Number(v) || 0);
+          }
+        }
+        if (cloudStats.itemViews && typeof cloudStats.itemViews === "object") {
+          merged.itemViews = merged.itemViews || {};
+          for (const [k, v] of Object.entries(cloudStats.itemViews)) {
+            merged.itemViews[k] = Math.max(merged.itemViews[k] || 0, Number(v) || 0);
           }
         }
         if (cloudStats.devices && typeof cloudStats.devices === "object") {
@@ -2108,9 +2387,37 @@ async function startServer() {
     return merged;
   };
 
-  const handleGetStats = (_req: express.Request, res: express.Response) => {
-    const stats = getCleanStats();
-    res.json({ success: true, stats });
+  const handleGetStats = async (_req: express.Request, res: express.Response) => {
+    const localStats = getCleanStats();
+    // Periodically merge fresh Firestore stats (60s TTL + quota backoff guard)
+    if (canQueryFirestore() && Date.now() - lastCloudStatsFetchAt > 60000) {
+      lastCloudStatsFetchAt = Date.now();
+      try {
+        const snap: any = await Promise.race([
+          getDoc(doc(db, "app_meta", "global_stats")),
+          new Promise((resolve) => setTimeout(() => resolve(null), 2000))
+        ]);
+        if (snap && snap.exists && snap.exists()) {
+          const cloudStats = snap.data();
+          localStats.visits = Math.max(localStats.visits, Number(cloudStats.visits) || 0);
+          localStats.uniqueDevices = Math.max(localStats.uniqueDevices, Number(cloudStats.uniqueDevices) || 0);
+          localStats.appInstalls = Math.max(localStats.appInstalls, Number(cloudStats.appInstalls) || 0);
+          localStats.totalDownloads = Math.max(localStats.totalDownloads, Number(cloudStats.totalDownloads) || 0);
+          for (const mapKey of ["itemDownloads", "itemViews", "moduleVisits", "devices", "locations", "downloadLocations"] as const) {
+            if (cloudStats[mapKey] && typeof cloudStats[mapKey] === "object") {
+              (localStats as any)[mapKey] = (localStats as any)[mapKey] || {};
+              for (const [k, v] of Object.entries(cloudStats[mapKey])) {
+                (localStats as any)[mapKey][k] = Math.max((localStats as any)[mapKey][k] || 0, Number(v) || 0);
+              }
+            }
+          }
+          writeJsonFile(statsFile, localStats);
+        }
+      } catch (err) {
+        handleFirestoreQuotaError(err, "stats_read");
+      }
+    }
+    res.json({ success: true, stats: localStats });
   };
 
   app.get("/api/stats", handleGetStats);
@@ -2122,7 +2429,7 @@ async function startServer() {
     return false;
   };
 
-  app.post("/api/stats/visit", (req, res) => {
+  app.post("/api/stats/visit", async (req, res) => {
     try {
       const current = getCleanStats();
       if (isRequestFromAdmin(req)) {
@@ -2175,7 +2482,7 @@ async function startServer() {
       if (body.clientModuleVisits && typeof body.clientModuleVisits === "object") {
         current.moduleVisits = current.moduleVisits || {};
         Object.entries(body.clientModuleVisits).forEach(([k, v]) => {
-          current.moduleVisits[k] = (Number(current.moduleVisits[k]) || 0) + (Number(v) || 0);
+          current.moduleVisits[k] = Math.max(Number(current.moduleVisits[k]) || 0, Number(v) || 0);
         });
       }
       if (body.visitedModule && typeof body.visitedModule === "string") {
@@ -2183,14 +2490,14 @@ async function startServer() {
         current.moduleVisits[body.visitedModule] = (Number(current.moduleVisits[body.visitedModule]) || 0) + 1;
       }
 
-      saveStats(current);
+      await saveStats(current);
       res.json({ success: true, stats: current });
     } catch (e) {
       res.json({ success: true, stats: getCleanStats() });
     }
   });
 
-  app.post("/api/stats/install", (req, res) => {
+  app.post("/api/stats/install", async (req, res) => {
     try {
       const current = getCleanStats();
       if (isRequestFromAdmin(req)) {
@@ -2203,6 +2510,11 @@ async function startServer() {
 
       const dev = body.device || "Smartphone / PC";
       const loc = body.location || "Venezuela";
+      const regUser = body.registeredUser && body.registeredUser.fullName ? body.registeredUser : null;
+      const isReg = Boolean(regUser);
+      const regDateStr = regUser?.registeredAt
+        ? new Date(regUser.registeredAt).toLocaleString("es-VE", { timeZone: "America/Caracas" })
+        : "";
 
       current.devices = current.devices || {};
       current.devices[dev] = (Number(current.devices[dev]) || 0) + 1;
@@ -2210,20 +2522,24 @@ async function startServer() {
       current.locations = current.locations || {};
       current.locations[loc] = (Number(current.locations[loc]) || 0) + 1;
 
-      saveStats(current);
+      await saveStats(current);
 
-      // Generate immediate Admin Alert for new installation
+      // Generate immediate Admin Alert for new installation (with user data if registered, or explicit unregistered flag)
       const notifId = `notif-install-${Date.now()}`;
-      const notifTitle = `📲 ¡NUEVA INSTALACIÓN DE ANESTESIAPRO!`;
-      const notifMsg = `Un nuevo colega ha instalado exitosamente la app en su ${dev} (${loc}). Total acumulado: ${current.appInstalls} instalaciones activas.`;
-      
+      const notifTitle = isReg
+        ? `📲 ¡INSTALACIÓN CONFIRMADA: ${regUser.fullName}!`
+        : `📲 ¡NUEVA INSTALACIÓN (Visitante aún sin registro)!`;
+      const notifMsg = isReg
+        ? `Dr(a). ${regUser.fullName}${regUser.email ? ` (${regUser.email})` : ""}${regUser.phone ? ` • Tel: ${regUser.phone}` : ""} ha instalado la app en su ${dev} (${loc}). Registro: ${regDateStr || "Activo"}. Total: ${current.appInstalls} instalaciones.`
+        : `Instalación sin registro médico aún — Visitante en ${dev} (${loc}). Aún no ha completado su Carnet Digital. Total acumulado: ${current.appInstalls} instalaciones activas.`;
+
       const currentNotifs = readJsonFile<any[]>(notificationsFile, []);
       currentNotifs.unshift({
         id: notifId,
         title: notifTitle,
         message: notifMsg,
         date: new Date().toISOString().split("T")[0],
-        badge: "NUEVA INSTALACIÓN 📲",
+        badge: isReg ? "INSTALACIÓN VERIFICADA ✅" : "INSTALACIÓN SIN REGISTRO 📲",
         resourceId: "",
         author: "Sistema AnestesiaPro"
       });
@@ -2232,7 +2548,7 @@ async function startServer() {
 
       // Also record event in admin events log
       const currentEvents = readJsonFile<any[]>(adminEventsFile, []);
-      currentEvents.unshift({
+      const installEvt: Record<string, any> = {
         id: `evt-install-${Date.now()}`,
         type: "install",
         title: notifTitle,
@@ -2240,16 +2556,32 @@ async function startServer() {
         device: dev,
         location: loc,
         timestamp: new Date().toISOString(),
-        timeMs: Date.now()
-      });
+        timeMs: Date.now(),
+        isRegistered: isReg
+      };
+      if (isReg) {
+        installEvt.userName = regUser.fullName;
+        if (regUser.email) installEvt.userEmail = regUser.email;
+        if (regUser.phone) installEvt.userPhone = regUser.phone;
+        if (regUser.specialty) installEvt.userSpecialty = regUser.specialty;
+        if (regUser.country) installEvt.userCountry = regUser.country;
+        if (regUser.registeredAt) installEvt.userRegisteredAt = regUser.registeredAt;
+      }
+      currentEvents.unshift(installEvt);
       if (currentEvents.length > 300) currentEvents.length = 300;
       writeJsonFile(adminEventsFile, currentEvents);
+      if (db) {
+        await Promise.race([
+          setDoc(doc(db, "eventos_anestesiapro", installEvt.id), installEvt),
+          new Promise((resolve) => setTimeout(resolve, 2000))
+        ]).catch(() => {});
+      }
 
       // Send instant Web Push notification directly to Dr. Carlos Leal's registered devices
       notifyAdminViaPush(notifTitle, notifMsg, "/?source=admin_install").catch(e => console.warn("Admin Web Push install notice error:", e));
 
       // Trigger automatic background email alert to Dr. Carlos Leal
-      notifyAdminNewInstall(dev, loc, current.appInstalls).catch(e => console.warn("Background notification install error:", e));
+      notifyAdminNewInstall(dev, loc, current.appInstalls, regUser).catch(e => console.warn("Background notification install error:", e));
 
       res.json({ success: true, stats: current });
     } catch (e) {
@@ -2257,12 +2589,9 @@ async function startServer() {
     }
   });
 
-  app.post("/api/stats/download", (req, res) => {
+  app.post("/api/stats/download", async (req, res) => {
     try {
       const current = getCleanStats();
-      if (isRequestFromAdmin(req)) {
-        return res.json({ success: true, stats: current, ignoredForAdmin: true });
-      }
       const body = req.body || {};
       current.totalDownloads = (Number(current.totalDownloads) || 0) + 1;
       const resId = body.resourceId;
@@ -2275,25 +2604,22 @@ async function startServer() {
         current.downloadLocations = current.downloadLocations || {};
         current.downloadLocations[loc] = (Number(current.downloadLocations[loc]) || 0) + 1;
       }
-      saveStats(current);
+      await saveStats(current);
       res.json({ success: true, stats: current });
     } catch (e) {
       res.json({ success: true, stats: getCleanStats() });
     }
   });
 
-  app.post("/api/stats/view", (req, res) => {
+  app.post("/api/stats/view", async (req, res) => {
     try {
       const current = getCleanStats();
-      if (isRequestFromAdmin(req)) {
-        return res.json({ success: true, stats: current, ignoredForAdmin: true });
-      }
       const body = req.body || {};
       const resId = body.resourceId;
       if (resId) {
         current.itemViews = current.itemViews || {};
         current.itemViews[resId] = (Number(current.itemViews[resId]) || 0) + 1;
-        saveStats(current);
+        await saveStats(current);
       }
       res.json({ success: true, stats: current });
     } catch (e) {
@@ -2302,7 +2628,7 @@ async function startServer() {
   });
 
   // Admin stats update / manual calibration & reset endpoint (Protected by PIN 2534)
-  app.post("/api/admin/stats/update", (req, res) => {
+  app.post("/api/admin/stats/update", async (req, res) => {
     try {
       const { pin, updates } = req.body;
       if (pin !== "2534" && pin !== "2026") {
@@ -2337,7 +2663,7 @@ async function startServer() {
         if (updates.locations !== undefined) current.locations = updates.locations;
       }
 
-      saveStats(current);
+      await saveStats(current);
 
       if (updates?.clearEvents) {
         writeJsonFile(adminEventsFile, []);
@@ -2349,17 +2675,43 @@ async function startServer() {
     }
   });
 
-  // Admin activity events log
-  app.get("/api/admin/events", (_req, res) => {
-    const events = readJsonFile<any[]>(adminEventsFile, []);
+  // Admin activity events log (synced with Firestore eventos_anestesiapro with 60s cache + quota guard)
+  app.get("/api/admin/events", async (_req, res) => {
+    let events = readJsonFile<any[]>(adminEventsFile, []);
+    if (canQueryFirestore() && Date.now() - lastCloudEventsFetchAt > 60000) {
+      lastCloudEventsFetchAt = Date.now();
+      try {
+        const snap: any = await Promise.race([
+          getDocs(collection(db, "eventos_anestesiapro")),
+          new Promise((resolve) => setTimeout(() => resolve(null), 2500))
+        ]);
+        if (snap && !snap.empty) {
+          const map = new Map<string, any>();
+          events.forEach((ev: any) => { if (ev?.id) map.set(ev.id, ev); });
+          snap.forEach((d: any) => {
+            const data = d.data();
+            if (data) {
+              const id = data.id || d.id;
+              map.set(id, { ...data, id });
+            }
+          });
+          events = Array.from(map.values())
+            .sort((a, b) => (Number(b.timeMs) || new Date(b.timestamp || 0).getTime()) - (Number(a.timeMs) || new Date(a.timestamp || 0).getTime()))
+            .slice(0, 150);
+          writeJsonFile(adminEventsFile, events);
+        }
+      } catch (e) {
+        handleFirestoreQuotaError(e, "admin_events_read");
+      }
+    }
     res.json({ success: true, events });
   });
 
-  app.post("/api/admin/events", (req, res) => {
+  app.post("/api/admin/events", async (req, res) => {
     try {
-      const { type, title, detail, device, location } = req.body;
+      const { type, title, detail, device, location, isRegistered, userName, userEmail, userPhone, userSpecialty, userCountry, userRegisteredAt } = req.body;
       const events = readJsonFile<any[]>(adminEventsFile, []);
-      const newEvent = {
+      const newEvent: Record<string, any> = {
         id: `evt-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         type: type || "explore",
         title: title || "Actividad",
@@ -2369,9 +2721,25 @@ async function startServer() {
         timestamp: new Date().toISOString(),
         timeMs: Date.now()
       };
+      if (typeof isRegistered === "boolean") newEvent.isRegistered = isRegistered;
+      if (userName) newEvent.userName = userName;
+      if (userEmail) newEvent.userEmail = userEmail;
+      if (userPhone) newEvent.userPhone = userPhone;
+      if (userSpecialty) newEvent.userSpecialty = userSpecialty;
+      if (userCountry) newEvent.userCountry = userCountry;
+      if (userRegisteredAt) newEvent.userRegisteredAt = userRegisteredAt;
       events.unshift(newEvent);
       if (events.length > 300) events.length = 300;
       writeJsonFile(adminEventsFile, events);
+      lastCloudEventsFetchAt = 0;
+
+      if (canQueryFirestore()) {
+        await Promise.race([
+          setDoc(doc(db, "eventos_anestesiapro", newEvent.id), newEvent),
+          new Promise((resolve) => setTimeout(resolve, 2000))
+        ]).catch((e) => handleFirestoreQuotaError(e, "admin_events_write"));
+      }
+
       res.json({ success: true, event: newEvent });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || "Error logging event" });
@@ -2534,10 +2902,16 @@ async function startServer() {
         
         const idMatch = Boolean(existing.id && user.id && existing.id === user.id);
         
+        const isPlaceholderId = (raw?: string) => {
+          const up = (raw || '').toUpperCase();
+          return !up || up.includes('REGISTRADO') || up.startsWith('DOC-');
+        };
+
         const cedulaMatch = Boolean(
-          userCedulaDigits.length >= 6 && 
-          exCedulaDigits.length >= 6 && 
-          !userCedulaDigits.includes('REGISTRADO') &&
+          !isPlaceholderId(user.idNumber) &&
+          !isPlaceholderId(existing.idNumber) &&
+          userCedulaDigits.length >= 6 &&
+          exCedulaDigits.length >= 6 &&
           userCedulaDigits === exCedulaDigits
         );
         
@@ -2554,13 +2928,19 @@ async function startServer() {
           userPhoneDigits === exPhoneDigits
         );
 
+        const hasConflictingEmail = Boolean(
+          userEmail.length >= 5 &&
+          exEmail.length >= 5 &&
+          !userEmail.endsWith('@anestesiapro.app') &&
+          !exEmail.endsWith('@anestesiapro.app') &&
+          userEmail !== exEmail
+        );
+        const exNameClean = cleanDoctorName(existing.fullName);
         const nameMatch = Boolean(
-          userNameClean.length >= 6 && 
-          cleanDoctorName(existing.fullName).length >= 6 && (
-            userNameClean === cleanDoctorName(existing.fullName) ||
-            userNameClean.includes(cleanDoctorName(existing.fullName)) ||
-            cleanDoctorName(existing.fullName).includes(userNameClean)
-          )
+          !hasConflictingEmail &&
+          userNameClean.length >= 6 &&
+          exNameClean.length >= 6 &&
+          userNameClean === exNameClean
         );
 
         return idMatch || cedulaMatch || emailMatch || phoneMatch || nameMatch;
@@ -2627,37 +3007,36 @@ async function startServer() {
 
       let users = readRegisteredUsers();
 
-      // Dynamically fetch and merge from Cloud Firestore if available
-      if (db) {
+      // Dynamically fetch and merge from Cloud Firestore with 60s cache + quota guard
+      if (canQueryFirestore() && Date.now() - lastCloudUsersFetchAt > 60000) {
+        lastCloudUsersFetchAt = Date.now();
         try {
           const firestoreList: any[] = [];
-          const colRef = collection(db, "registered_users");
-          const snap = await getDocs(colRef);
-          if (!snap.empty) {
-            snap.forEach(d => {
-              const data = d.data();
-              if (data) {
-                firestoreList.push({ ...data, id: data.id || d.id });
-              }
-            });
-          }
-          const colRef2 = collection(db, "medicos_registrados");
-          const snap2 = await getDocs(colRef2);
-          if (!snap2.empty) {
-            snap2.forEach(d => {
-              const data = d.data();
-              if (data) {
-                firestoreList.push({ ...data, id: data.id || d.id });
-              }
-            });
-          }
+          const userCollections = ["registered_users", "medicos_registrados", "usuarios_anestesiapro"];
+          const snaps = await Promise.allSettled(
+            userCollections.map((colName) => getDocs(collection(db, colName)))
+          );
+          let quotaHit = false;
+          snaps.forEach((result) => {
+            if (result.status === "fulfilled" && result.value && !result.value.empty) {
+              result.value.forEach((d: any) => {
+                const data = d.data();
+                if (data) {
+                  firestoreList.push({ ...data, id: data.id || d.id });
+                }
+              });
+            } else if (result.status === "rejected" && !quotaHit) {
+              quotaHit = true;
+              handleFirestoreQuotaError(result.reason, "users_list_read");
+            }
+          });
           if (firestoreList.length > 0) {
             users = deduplicateUserRecords([...users, ...firestoreList]);
             writeJsonFile(registeredUsersFile, users);
             writeJsonFile(registeredUsersBackupFile, users);
           }
         } catch (fbErr) {
-          console.warn("[AnestesiaPro Server] Firestore users query notice:", fbErr);
+          handleFirestoreQuotaError(fbErr, "users_list_read");
         }
       }
 
@@ -2700,6 +3079,139 @@ async function startServer() {
 
   app.get("/api/users", handleGetUsersList);
   app.get("/api/users/registered", handleGetUsersList);
+
+  // DYNAMIC PWA MANIFEST GENERATOR FOR INDIVIDUAL MODULES
+  app.get("/api/manifest-module/:moduleKey", (req, res) => {
+    const rawKey = (req.params.moduleKey || '').toLowerCase();
+    
+    const moduleMap: Record<string, {
+      name: string;
+      shortName: string;
+      description: string;
+      startUrl: string;
+      themeColor: string;
+      iconPrefix: string;
+    }> = {
+      calc: {
+        name: "Calculadoras • AnestesiaPro",
+        shortName: "Calculadoras",
+        description: "Suite de calculadoras de inducción, TIVA, gasometría y dosis pediátricas.",
+        startUrl: "/?tab=calculadora&source=module_app",
+        themeColor: "#059669",
+        iconPrefix: "calc"
+      },
+      calculadoras: {
+        name: "Calculadoras • AnestesiaPro",
+        shortName: "Calculadoras",
+        description: "Suite de calculadoras de inducción, TIVA, gasometría y dosis pediátricas.",
+        startUrl: "/?tab=calculadora&source=module_app",
+        themeColor: "#059669",
+        iconPrefix: "calc"
+      },
+      airway: {
+        name: "Vía Aérea & ISR • AnestesiaPro",
+        shortName: "Vía Aérea",
+        description: "Escalas predictivas de intubación y esquema cronometrado de Secuencia Rápida.",
+        startUrl: "/?tab=viaAerea&source=module_app",
+        themeColor: "#6366f1",
+        iconPrefix: "airway"
+      },
+      viaaerea: {
+        name: "Vía Aérea & ISR • AnestesiaPro",
+        shortName: "Vía Aérea",
+        description: "Escalas predictivas de intubación y esquema cronometrado de Secuencia Rápida.",
+        startUrl: "/?tab=viaAerea&source=module_app",
+        themeColor: "#6366f1",
+        iconPrefix: "airway"
+      },
+      preanesthesia: {
+        name: "Preanestesia • AnestesiaPro",
+        shortName: "Preanestesia",
+        description: "Evaluación clínica preoperatoria con generación de informe oficial PDF.",
+        startUrl: "/?tab=preanestesia&source=module_app",
+        themeColor: "#0891b2",
+        iconPrefix: "preanesthesia"
+      },
+      preanestesia: {
+        name: "Preanestesia • AnestesiaPro",
+        shortName: "Preanestesia",
+        description: "Evaluación clínica preoperatoria con generación de informe oficial PDF.",
+        startUrl: "/?tab=preanestesia&source=module_app",
+        themeColor: "#0891b2",
+        iconPrefix: "preanesthesia"
+      },
+      preeclampsia: {
+        name: "Preeclampsia ACOG • AnestesiaPro",
+        shortName: "Preeclampsia",
+        description: "Estratificación de severidad obstétrica y protocolo Zuspan de Sulfato de Magnesio.",
+        startUrl: "/?tab=educacion&recurso=preeclampsia&subtab=calculadora&source=module_app",
+        themeColor: "#e11d48",
+        iconPrefix: "preeclampsia"
+      },
+      vademecum: {
+        name: "Vademécum • AnestesiaPro",
+        shortName: "Vademécum",
+        description: "Guía farmacológica completa de bolsillo para quirófano y reanimación.",
+        startUrl: "/?tab=vademecum&source=module_app",
+        themeColor: "#0d9488",
+        iconPrefix: "vademecum"
+      },
+      shock: {
+        name: "Índice Shock • AnestesiaPro",
+        shortName: "Shock 1:1:1",
+        description: "Estratificación de choque hemorrágico y protocolo de transfusión masiva.",
+        startUrl: "/?tab=indiceShock&source=module_app",
+        themeColor: "#d97706",
+        iconPrefix: "shock"
+      },
+      indiceshock: {
+        name: "Índice Shock • AnestesiaPro",
+        shortName: "Shock 1:1:1",
+        description: "Estratificación de choque hemorrágico y protocolo de transfusión masiva.",
+        startUrl: "/?tab=indiceShock&source=module_app",
+        themeColor: "#d97706",
+        iconPrefix: "shock"
+      }
+    };
+
+    const target = moduleMap[rawKey] || moduleMap['calc'];
+    const manifestJson = {
+      id: `/?module_app=${target.iconPrefix}`,
+      name: target.name,
+      short_name: target.shortName,
+      description: target.description,
+      start_url: target.startUrl,
+      scope: "/",
+      background_color: "#0b1329",
+      theme_color: target.themeColor,
+      display: "standalone",
+      orientation: "portrait",
+      icons: [
+        {
+          src: `/icons/shortcut-${target.iconPrefix}-192.png`,
+          sizes: "192x192",
+          type: "image/png",
+          purpose: "any maskable"
+        },
+        {
+          src: `/icons/shortcut-${target.iconPrefix}-512.png`,
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "any maskable"
+        },
+        {
+          src: `/icons/shortcut-${target.iconPrefix}.svg`,
+          sizes: "any",
+          type: "image/svg+xml",
+          purpose: "any maskable"
+        }
+      ]
+    };
+
+    res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    return res.json(manifestJson);
+  });
 
   // Deep Cloud Rescue Endpoint - Scans all Firestore collections & backups for any doctor records
   app.post("/api/users/deep-cloud-rescue", async (req, res) => {
@@ -2874,9 +3386,12 @@ async function startServer() {
     }
   }
 
-  async function notifyAdminNewInstall(dev: string, loc: string, total: number) {
+  async function notifyAdminNewInstall(dev: string, loc: string, total: number, registeredUser?: any) {
     try {
-      const subject = `📲 ¡NUEVA INSTALACIÓN DE ANESTESIAPRO! (Total: ${total})`;
+      const isReg = Boolean(registeredUser?.fullName);
+      const subject = isReg
+        ? `📲 ¡Instalación de ${registeredUser.fullName}! (Total: ${total})`
+        : `📲 ¡Nueva Instalación en ${dev} (Sin registro aún)! (Total: ${total})`;
       const dateStr = new Date().toLocaleString('es-VE', { timeZone: 'America/Caracas' });
       
       // Dispatch email notification to admin email (Dr. Carlos Leal)
@@ -2893,7 +3408,9 @@ async function startServer() {
           body: JSON.stringify({
             _subject: subject,
             _template: "table",
-            "Evento": "Nueva instalación confirmada",
+            "Evento": isReg ? "Instalación de médico registrado" : "Instalación anónima (aún sin registro médico)",
+            "Médico": isReg ? `Dr(a). ${registeredUser.fullName}` : "Visitante aún sin registro",
+            "Correo / Teléfono": isReg ? `${registeredUser.email || "N/D"} | ${registeredUser.phone || "N/D"}` : "Pendiente por completar Carnet Digital",
             "Dispositivo": dev,
             "Ubicación": loc,
             "Total Instalaciones": `${total} activas`,
@@ -3131,15 +3648,11 @@ async function startServer() {
         return res.status(400).json({ success: false, error: "Nombre completo y al menos un dato de contacto o identificación son requeridos." });
       }
 
-      // Ensure valid email and idNumber defaults
+      // Ensure clean email and optional idNumber
       const cleanFullName = String(data.fullName || '').trim();
       let inputEmail = (data.email || '').toLowerCase().trim();
-      let inputIdNumber = (data.idNumber || '').trim().toUpperCase();
-      const inputPhone = (data.phone || '').trim();
+      const inputIdNumber = (data.idNumber || '').trim().toUpperCase();
 
-      if (!inputIdNumber) {
-        inputIdNumber = inputPhone || `DOC-${Date.now().toString().slice(-6)}`;
-      }
       if (!inputEmail) {
         const slug = cleanFullName.toLowerCase().replace(/[^a-z0-9]/g, '');
         inputEmail = `${slug || 'colega'}@anestesiapro.app`;
@@ -3180,6 +3693,11 @@ async function startServer() {
         : (existingIdx !== -1 ? users[existingIdx].id : (data.id || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`));
       const isNewUser = existingIdx === -1;
 
+      const incomingPushEndpoint = typeof data.pushEndpoint === "string" ? data.pushEndpoint.trim() : "";
+      if (data.pushEndpoint !== undefined) {
+        delete data.pushEndpoint;
+      }
+
       const updatedUser = {
         ...(existingIdx !== -1 ? users[existingIdx] : {}),
         ...data,
@@ -3217,38 +3735,103 @@ async function startServer() {
       writeJsonFile(registeredUsersFile, users);
       writeJsonFile(registeredUsersBackupFile, users);
 
-      // Save to Cloud Firestore in background (non-blocking, sanitized, resilient)
-      if (db) {
+      // Link any prior anonymous "Colega Visitante" push subscription on this device to the registered doctor
+      if (incomingPushEndpoint) {
         try {
-          const docRef = doc(db, "registered_users", userId);
-          const sanitized = sanitizeForFirestore(updatedUser);
-          setDoc(docRef, sanitized, { merge: true }).catch(fbErr => {
-            console.warn("[AnestesiaPro Server] Error saving user to Firestore in background:", fbErr);
+          const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
+          let linkedAny = false;
+          const updatedSubs = subs.map((s) => {
+            const subEndpoint = String(s?.subscription?.endpoint || s?.endpoint || "").trim();
+            if (subEndpoint && subEndpoint === incomingPushEndpoint) {
+              linkedAny = true;
+              return {
+                ...s,
+                userName: updatedUser.fullName,
+                userEmail: updatedUser.email,
+                device: updatedUser.device || s.device,
+                updatedAt: new Date().toISOString()
+              };
+            }
+            return s;
           });
-        } catch (fbSyncErr) {
-          console.warn("[AnestesiaPro Server] Error preparing Firestore user sync:", fbSyncErr);
+          if (linkedAny) {
+            writeJsonFile(pushSubscriptionsFile, updatedSubs);
+            writeJsonFile(pushSubscriptionsBackupFile, updatedSubs);
+          }
+        } catch (linkErr) {
+          console.warn("[AnestesiaPro Server] Push device link notice:", linkErr);
         }
       }
 
-      // Generate instant Admin Activity & Notification alert for Dr. Carlos Leal
+      // Await Cloud Firestore persistence BEFORE returning response so Cloud Run never drops registrations
+      let firestorePersisted = false;
+      if (db) {
+        try {
+          const sanitized = sanitizeForFirestore(updatedUser);
+          const medicoSummary = sanitizeForFirestore({
+            id: userId,
+            fullName: updatedUser.fullName,
+            email: updatedUser.email,
+            idNumber: updatedUser.idNumber || "",
+            phone: updatedUser.phone || "",
+            country: updatedUser.country || "🇻🇪 Venezuela",
+            specialty: updatedUser.specialty || "Médico Especialista en Anestesiología",
+            workplace: updatedUser.workplace || "",
+            device: updatedUser.device || "Dispositivo Web",
+            registeredAt: updatedUser.registeredAt,
+            lastActiveAt: updatedUser.lastActiveAt
+          });
+          await Promise.race([
+            Promise.allSettled([
+              setDoc(doc(db, "registered_users", userId), sanitized, { merge: true }),
+              setDoc(doc(db, "medicos_registrados", userId), medicoSummary, { merge: true })
+            ]).then((results) => {
+              firestorePersisted = results.some((r) => r.status === "fulfilled");
+            }),
+            new Promise((resolve) => setTimeout(resolve, 4000))
+          ]);
+        } catch (fbSyncErr) {
+          console.warn("[AnestesiaPro Server] Error persisting user to Firestore:", fbSyncErr);
+        }
+      }
+
+      // Generate instant Admin Activity & Notification alert for Dr. Carlos Leal + Welcome Push to colleague
       if (isNewUser) {
+        const regDateStr = new Date(updatedUser.registeredAt).toLocaleString("es-VE", { timeZone: "America/Caracas" });
         const notifTitle = `👤 ¡NUEVO COLEGA REGISTRADO: ${updatedUser.fullName}!`;
-        const notifDetail = `El Dr(a). ${updatedUser.fullName} (${updatedUser.country}, C.I: ${updatedUser.idNumber}, ${updatedUser.specialty}) se ha registrado en AnestesiaPro desde ${updatedUser.device}. Tel: ${updatedUser.phone || 'No especificado'}.`;
-        
-        // Add to admin events
-        const events = readJsonFile<any[]>(adminEventsFile, []);
-        events.unshift({
+        const notifDetail = `Dr(a). ${updatedUser.fullName} • ${updatedUser.specialty} • ${updatedUser.country}${updatedUser.idNumber ? ` • C.I: ${updatedUser.idNumber}` : ""} • Correo: ${updatedUser.email} • Tel: ${updatedUser.phone || "No especificado"} • Dispositivo: ${updatedUser.device} • Registro: ${regDateStr}`;
+
+        // Add to admin events (disk + Firestore)
+        const regEvent = {
           id: `evt-user-${Date.now()}`,
-          type: "install",
+          type: "registration",
           title: notifTitle,
           detail: notifDetail,
           device: updatedUser.device,
           location: updatedUser.country,
-          timestamp: new Date().toISOString(),
-          timeMs: Date.now()
-        });
+          timestamp: updatedUser.registeredAt || new Date().toISOString(),
+          timeMs: Date.now(),
+          isRegistered: true,
+          userName: updatedUser.fullName,
+          userEmail: updatedUser.email,
+          userPhone: updatedUser.phone || "",
+          userSpecialty: updatedUser.specialty,
+          userCountry: updatedUser.country,
+          userRegisteredAt: updatedUser.registeredAt
+        };
+        const events = readJsonFile<any[]>(adminEventsFile, []);
+        events.unshift(regEvent);
         if (events.length > 300) events.length = 300;
         writeJsonFile(adminEventsFile, events);
+        lastCloudUsersFetchAt = 0;
+        lastCloudEventsFetchAt = 0;
+
+        if (canQueryFirestore()) {
+          await Promise.race([
+            setDoc(doc(db, "eventos_anestesiapro", regEvent.id), regEvent),
+            new Promise((resolve) => setTimeout(resolve, 2000))
+          ]).catch((e) => handleFirestoreQuotaError(e, "register_event_write"));
+        }
 
         // Add to notifications
         const notifs = readJsonFile<any[]>(notificationsFile, []);
@@ -3267,11 +3850,14 @@ async function startServer() {
         // Send instant Web Push notification directly to Dr. Carlos Leal's registered devices
         notifyAdminViaPush(notifTitle, notifDetail, "/?source=admin_new_user").catch(e => console.warn("Admin Web Push notice error:", e));
 
+        // Send personalized Welcome Push highlighting AnestesiaPro benefits to the colleague's subscribed device(s)
+        notifyUserWelcomePush(updatedUser, incomingPushEndpoint).catch(e => console.warn("Welcome Push notice error:", e));
+
         // Send email alert to Dr. Carlos Leal (carloseduardoleal29@gmail.com)
         notifyAdminNewRegistration(updatedUser).catch(e => console.warn("Background notification error:", e));
       }
 
-      return res.json({ success: true, user: updatedUser, isNewUser });
+      return res.json({ success: true, user: updatedUser, isNewUser, firestorePersisted });
     } catch (e: any) {
       console.error("[AnestesiaPro Server] Error in /api/users/register:", e);
       return res.status(500).json({ success: false, error: e?.message || "Error al registrar usuario" });
@@ -3389,42 +3975,54 @@ async function startServer() {
       
       let users = readRegisteredUsers();
 
-      // Dynamically fetch and merge from Cloud Firestore in real-time if available
-      if (db) {
+      // Dynamically fetch and merge from Cloud Firestore with 60s cache + quota guard
+      if (canQueryFirestore() && Date.now() - lastCloudUsersFetchAt > 60000) {
+        lastCloudUsersFetchAt = Date.now();
         try {
-          const colRef = collection(db, "registered_users");
-          const snap = await getDocs(colRef);
-          if (!snap.empty) {
-            const map = new Map<string, any>();
-            users.forEach(u => map.set(u.id, u));
-            snap.forEach(d => {
-              const data = d.data();
-              if (data && data.id) {
-                map.set(data.id, { ...(map.get(data.id) || {}), ...data });
-              }
-            });
-            users = Array.from(map.values());
+          const firestoreList: any[] = [];
+          const snaps = await Promise.allSettled([
+            getDocs(collection(db, "registered_users")),
+            getDocs(collection(db, "medicos_registrados")),
+            getDocs(collection(db, "usuarios_anestesiapro"))
+          ]);
+          let quotaHit = false;
+          snaps.forEach((result) => {
+            if (result.status === "fulfilled" && result.value && !result.value.empty) {
+              result.value.forEach((d: any) => {
+                const data = d.data();
+                if (data) {
+                  firestoreList.push({ ...data, id: data.id || d.id });
+                }
+              });
+            } else if (result.status === "rejected" && !quotaHit) {
+              quotaHit = true;
+              handleFirestoreQuotaError(result.reason, "user_status_read");
+            }
+          });
+          if (firestoreList.length > 0) {
+            users = deduplicateUserRecords([...users, ...firestoreList]);
             writeJsonFile(registeredUsersFile, users);
             writeJsonFile(registeredUsersBackupFile, users);
           }
         } catch (fbErr) {
-          console.warn("[AnestesiaPro Server] Firestore status sync notice:", fbErr);
+          handleFirestoreQuotaError(fbErr, "user_status_read");
         }
       }
 
+      const cleanDigits = clean.replace(/[^0-9]/g, "");
       const user = users.find(u => {
         const uId = (u.id || "").toLowerCase();
-        const uEmail = (u.email || "").toLowerCase();
-        const uIdNumber = (u.idNumber || "").toLowerCase();
+        const uEmail = (u.email || "").toLowerCase().trim();
+        const uIdNumber = (u.idNumber || "").toLowerCase().trim();
         const uIdNumberStripped = uIdNumber.replace(/\s|\.|\-/g, "");
+        const uIdDigits = uIdNumber.replace(/[^0-9]/g, "");
 
         return (
           uId === clean || 
-          uEmail === clean || 
-          uIdNumber === clean || 
-          (uIdNumberStripped && uIdNumberStripped === cleanStripped) ||
-          (uIdNumberStripped && cleanStripped.includes(uIdNumberStripped)) ||
-          (uIdNumberStripped && uIdNumberStripped.includes(cleanStripped))
+          (uEmail && uEmail === clean) || 
+          (uIdNumber && uIdNumber === clean) || 
+          (uIdNumberStripped.length >= 6 && cleanStripped.length >= 6 && uIdNumberStripped === cleanStripped) ||
+          (uIdDigits.length >= 6 && cleanDigits.length >= 6 && uIdDigits === cleanDigits)
         );
       });
 
@@ -4317,6 +4915,40 @@ ${chunk.text}
     }
   });
 
+  // ==========================================
+  // APP BUILD VERSION & INSTANT ROLLOUT CHECK
+  // ==========================================
+  const APP_BUILD_VERSION = "2026.12.13-firma-eval-v3";
+  app.get("/api/app-version", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.json({
+      success: true,
+      version: APP_BUILD_VERSION,
+      features: [
+        "Preanestesia Básica: Firma digital y sello digitalizado en PDF",
+        "Educación Continua: Evaluación Clínica en Tiempo Real con monitor y calificación"
+      ]
+    });
+  });
+
+  // Disable aggressive HTTP caching for shell, Service Worker & manifest in BOTH dev and prod
+  app.use((req, res, next) => {
+    if (
+      req.path === "/" ||
+      req.path === "/index.html" ||
+      req.path === "/sw-push.js" ||
+      req.path === "/sw.js" ||
+      req.path === "/manifest.json"
+    ) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+    }
+    next();
+  });
+
   // Vite middleware for development vs static in production
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
@@ -4326,21 +4958,18 @@ ${chunk.text}
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    
-    // Disable aggressive caching for index.html and sw.js so changes deploy instantly
-    app.use((req, res, next) => {
-      if (req.path === "/" || req.path === "/index.html" || req.path === "/sw.js") {
-        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
-        res.setHeader("Pragma", "no-cache");
-        res.setHeader("Expires", "0");
-      }
-      next();
-    });
 
     app.use(express.static(distPath, {
       setHeaders: (res, filePath) => {
-        if (filePath.endsWith("index.html") || filePath.endsWith("sw.js")) {
+        if (
+          filePath.endsWith("index.html") ||
+          filePath.endsWith("sw.js") ||
+          filePath.endsWith("sw-push.js") ||
+          filePath.endsWith("manifest.json")
+        ) {
           res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
+          res.setHeader("Pragma", "no-cache");
+          res.setHeader("Expires", "0");
         }
       }
     }));

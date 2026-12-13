@@ -499,25 +499,45 @@ export const generatePreanesthesiaPdfDocument = (
   const docSigX = 12 + (82 - docSigW) / 2;
   const docSigY = sigLineY - 0.5 - docSigH;
 
+  const getImgFormat = (dataUrl: string): 'PNG' | 'JPEG' => {
+    const lower = dataUrl.slice(0, 40).toLowerCase();
+    return lower.includes('image/jpeg') || lower.includes('image/jpg') ? 'JPEG' : 'PNG';
+  };
+
   // Renderizar Firma Manuscrita Digital del Doctor si existe (Grande y 100% legible)
   if (formData.doctorSignatureDataUrl) {
     try {
-      doc.addImage(formData.doctorSignatureDataUrl, 'PNG', docSigX, docSigY, docSigW, docSigH);
+      doc.addImage(formData.doctorSignatureDataUrl, getImgFormat(formData.doctorSignatureDataUrl), docSigX, docSigY, docSigW, docSigH);
     } catch (e) {
       console.warn('Could not add doctor signature to PDF:', e);
     }
   }
 
-  // Renderizar Sello Profesional Digital del Especialista si existe
+  // Renderizar Sello Profesional Digital del Especialista si existe (respetando proporción real)
   if (formData.doctorStampDataUrl) {
     try {
-      const stampW = formData.doctorSignatureDataUrl ? 36 : 42;
-      const stampH = formData.doctorSignatureDataUrl ? 16.5 : 19;
-      const stampX = formData.doctorSignatureDataUrl 
-        ? Math.min(docSigX + docSigW - 14, 88) 
+      let ratio = 2.2;
+      try {
+        const props = doc.getImageProperties(formData.doctorStampDataUrl);
+        if (props?.width && props?.height) {
+          ratio = props.width / props.height;
+        }
+      } catch {}
+
+      const maxBoxW = formData.doctorSignatureDataUrl ? 38 : 46;
+      const maxBoxH = formData.doctorSignatureDataUrl ? 18.5 : 20.5;
+      let stampW = maxBoxW;
+      let stampH = stampW / ratio;
+      if (stampH > maxBoxH) {
+        stampH = maxBoxH;
+        stampW = stampH * ratio;
+      }
+
+      const stampX = formData.doctorSignatureDataUrl
+        ? Math.min(94 - stampW, Math.max(50, docSigX + docSigW - stampW * 0.45))
         : (12 + (82 - stampW) / 2);
       const stampY = sigLineY - 0.5 - stampH;
-      doc.addImage(formData.doctorStampDataUrl, 'PNG', stampX, stampY, stampW, stampH);
+      doc.addImage(formData.doctorStampDataUrl, getImgFormat(formData.doctorStampDataUrl), stampX, stampY, stampW, stampH);
     } catch (e) {
       console.warn('Could not add doctor stamp to PDF:', e);
     }

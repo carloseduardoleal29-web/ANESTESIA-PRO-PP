@@ -297,7 +297,16 @@ export const VademecumModule: React.FC = () => {
       <WhatsAppShareBanner
         title="Vademécum Farmacológico de Anestesiología"
         description="Guía farmacológica completa de bolsillo: dosis clínicas, farmacodinamia, reversores específicos (Sugammadex, Neostigmina, Naloxona), anestésicos locales con dosis tóxicas y perlas para quirófano."
-        shareText="📚 Colega, te recomiendo revisar el Vademécum Farmacológico de Anestesiología en AnestesiaPro: dosis exactas, farmacodinamia, reversores específicos, límites tóxicos y perlas clínicas en quirófano:"
+        shareText={`📚 *Vademécum Farmacológico de Anestesiología* — AnestesiaPro
+👨‍⚕️ Guía rápida de fármacos perioperatorios (Dr. Carlos Leal).
+
+⚡ *Información clínica al instante:*
+• Hipnóticos, opioides, relajantes neuromusculares y anestésicos locales.
+• Dosis de inducción, mantenimiento, latencia, duración y vida media.
+• Reversores específicos (Sugammadex, Neostigmina, Flumazenil, Naloxona).
+• Dosis máximas y toxicidad por anestésicos locales (LAST / Intralipid).
+
+📲 Consúltalo gratis en quirófano:`}
         tabParam="vademecum"
         theme="cyan"
       />

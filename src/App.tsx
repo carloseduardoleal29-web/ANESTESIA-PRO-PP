@@ -18,7 +18,7 @@ import { forceAppUpdate } from './registerServiceWorker';
 import { syncEducationResourcesWithServer } from './lib/educationStorage';
 import { recordSectionVisit, syncGlobalVisit } from './lib/statsService';
 import { lockViewportFraming } from './lib/viewportManager';
-import { RefreshCw, Sparkles, X, Crown, Palette, Edit3, ShieldAlert, Brain, Calculator, FileText, Monitor } from 'lucide-react';
+import { RefreshCw, Sparkles, X, Crown, Palette, Edit3, ShieldAlert, Brain, Calculator, FileText, Monitor, Smartphone } from 'lucide-react';
 import { DeveloperFooter } from './components/DeveloperFooter';
 import { DeveloperModal } from './components/DeveloperModal';
 import { ContactModal } from './components/ContactModal';
@@ -33,8 +33,12 @@ import { MedicalCalculatorsEliteModule } from './components/calculators/MedicalC
 import { ElitePreanesthesiaModule } from './components/preanesthesia/ElitePreanesthesiaModule';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { AdminBillingEditorModal } from './components/AdminBillingEditorModal';
+import { ModuleShortcutModal } from './components/ModuleShortcutModal';
 import { AppThemeMode, getActiveTheme, THEME_OPTIONS } from './lib/themeService';
 import { requestPushPermissionAndSubscribe } from './lib/pushNotificationService';
+import { isUserEliteActive } from './lib/userRegistrationService';
+import { EliteAccessGate } from './components/EliteAccessGate';
+import { ModuleErrorBoundary } from './components/ErrorBoundary';
 
 export default function App() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -48,8 +52,42 @@ export default function App() {
   const [showPlanEliteModal, setShowPlanEliteModal] = useState(false);
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [showAdminBillingModal, setShowAdminBillingModal] = useState(false);
-  const [activeTheme, setActiveTheme] = useState<AppThemeMode>(() => getActiveTheme());
+  const [showModuleShortcutModal, setShowModuleShortcutModal] = useState(false);
+  const [initialShortcutKey, setInitialShortcutKey] = useState<string>('preanesthesia');
+  const [activeShortcutNotice, setActiveShortcutNotice] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      return p.get('shortcut_module');
+    }
+    return null;
+  });
+  const [eliteAccessVersion, setEliteAccessVersion] = useState(0);
+  const [activeTheme, setActiveTheme] = useState<AppThemeMode>(() => {
+    try {
+      return typeof getActiveTheme === 'function' ? getActiveTheme() : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [eliteLabTab, setEliteLabTab] = useState<'simulador' | 'traductor' | 'crisis' | 'preanestesia' | 'calculadoras' | null>(null);
+
+  useEffect(() => {
+    const handleEliteUnlocked = () => {
+      setEliteAccessVersion(v => v + 1);
+    };
+    const handleProfileUpdated = () => {
+      setEliteAccessVersion(v => v + 1);
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        requestPushPermissionAndSubscribe(undefined, { silent: true }).catch(() => {});
+      }
+    };
+    window.addEventListener('anestesiapro_elite_unlocked', handleEliteUnlocked);
+    window.addEventListener('anestesiapro_user_profile_updated', handleProfileUpdated);
+    return () => {
+      window.removeEventListener('anestesiapro_elite_unlocked', handleEliteUnlocked);
+      window.removeEventListener('anestesiapro_user_profile_updated', handleProfileUpdated);
+    };
+  }, []);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -86,8 +124,14 @@ export default function App() {
       setEliteLabTab('crisis');
     };
 
-    const handleOpenCalculadorasAvanzadas = () => {
+    const handleOpenCalculadorasAvanzadas = (e?: any) => {
       setEliteLabTab('calculadoras');
+      const targetCalc = e?.detail?.calc || e?.detail?.key;
+      if (targetCalc) {
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('anestesiapro_set_calculator_key', { detail: { key: targetCalc } }));
+        }, 50);
+      }
     };
 
     const handleOpenPreanestesiaElite = () => {
@@ -108,6 +152,11 @@ export default function App() {
       }
     };
 
+    const handleOpenShortcutModal = (e: any) => {
+      setInitialShortcutKey(e?.detail?.key || 'preanesthesia');
+      setShowModuleShortcutModal(true);
+    };
+
     window.addEventListener('anestesiapro_open_user_registration', handleOpenRegistration);
     window.addEventListener('anestesiapro_open_registration_modal', handleOpenRegistration);
     window.addEventListener('anestesiapro_open_plan_elite_modal', handleOpenPlanElite);
@@ -119,6 +168,7 @@ export default function App() {
     window.addEventListener('anestesiapro_open_theme_modal', handleOpenTheme);
     window.addEventListener('anestesiapro_open_admin_billing_modal', handleOpenAdminBilling);
     window.addEventListener('anestesiapro_theme_updated', handleThemeUpdated);
+    window.addEventListener('anestesiapro_open_module_shortcuts', handleOpenShortcutModal);
 
     return () => {
       window.removeEventListener('anestesiapro_open_user_registration', handleOpenRegistration);
@@ -132,7 +182,83 @@ export default function App() {
       window.removeEventListener('anestesiapro_open_theme_modal', handleOpenTheme);
       window.removeEventListener('anestesiapro_open_admin_billing_modal', handleOpenAdminBilling);
       window.removeEventListener('anestesiapro_theme_updated', handleThemeUpdated);
+      window.removeEventListener('anestesiapro_open_module_shortcuts', handleOpenShortcutModal);
     };
+  }, []);
+
+  // Dynamic Head & Web App Manifest updater for module-specific home screen shortcuts
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    
+    // Auto open shortcut laboratory if requested via dev / author query
+    if (
+      params.get('test_shortcuts') === 'true' || 
+      params.get('carlos') === 'shortcuts' ||
+      params.get('carlos') === 'movil' ||
+      params.get('shortcuts') === 'true' ||
+      params.get('acceso') === 'movil' ||
+      params.get('accesos') === 'true' ||
+      params.get('accesos') === '1'
+    ) {
+      setShowModuleShortcutModal(true);
+    }
+
+    const shortcutMod = params.get('shortcut_module');
+    if (!shortcutMod) return;
+
+    const modKey = shortcutMod.toLowerCase();
+    const manifestUrl = `/api/manifest-module/${modKey}`;
+    const iconUrl = `/icons/shortcut-${modKey}-192.png`;
+
+    // 1. Update or create Manifest Link
+    let manifestLink = document.querySelector('link[rel="manifest"]') as HTMLLinkElement;
+    if (manifestLink) {
+      manifestLink.href = manifestUrl;
+    } else {
+      manifestLink = document.createElement('link');
+      manifestLink.rel = 'manifest';
+      manifestLink.href = manifestUrl;
+      document.head.appendChild(manifestLink);
+    }
+
+    // 2. Update or create Apple Touch Icon
+    let touchIcon = document.querySelector('link[rel="apple-touch-icon"]') as HTMLLinkElement;
+    if (touchIcon) {
+      touchIcon.href = iconUrl;
+    } else {
+      touchIcon = document.createElement('link');
+      touchIcon.rel = 'apple-touch-icon';
+      touchIcon.href = iconUrl;
+      document.head.appendChild(touchIcon);
+    }
+
+    // 3. Update Apple Web App Title
+    const titleMap: Record<string, string> = {
+      calc: 'Calculadoras',
+      calculadoras: 'Calculadoras',
+      airway: 'Vía Aérea',
+      viaaerea: 'Vía Aérea',
+      preanesthesia: 'Preanestesia',
+      preanestesia: 'Preanestesia',
+      preeclampsia: 'Preeclampsia',
+      vademecum: 'Vademécum',
+      shock: 'Shock 1:1:1',
+      indiceshock: 'Shock 1:1:1'
+    };
+    const modShortTitle = titleMap[modKey] || 'AnestesiaPro';
+
+    let metaTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]') as HTMLMetaElement;
+    if (metaTitle) {
+      metaTitle.content = modShortTitle;
+    } else {
+      metaTitle = document.createElement('meta');
+      metaTitle.name = 'apple-mobile-web-app-title';
+      metaTitle.content = modShortTitle;
+      document.head.appendChild(metaTitle);
+    }
+
+    document.title = `${modShortTitle} - AnestesiaPro`;
   }, []);
 
   const handleApplyUpdate = async () => {
@@ -237,7 +363,7 @@ export default function App() {
     const autoSyncPushSubscription = async () => {
       try {
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-          await requestPushPermissionAndSubscribe();
+          await requestPushPermissionAndSubscribe(undefined, { silent: true });
         }
       } catch (e) {
         console.warn('[Push AutoSync] Notice:', e);
@@ -257,7 +383,7 @@ export default function App() {
     };
   }, []);
 
-  const currentThemeObj = THEME_OPTIONS.find(t => t.id === activeTheme) || THEME_OPTIONS[0];
+  const currentThemeObj = (THEME_OPTIONS && Array.isArray(THEME_OPTIONS) && THEME_OPTIONS.find(t => t.id === activeTheme)) || (THEME_OPTIONS && THEME_OPTIONS[0]) || { id: 'dark', name: 'Oscuro', bgClasses: 'bg-slate-950 text-slate-100', primaryColor: '#06b6d4' };
 
   return (
     <div className={`min-h-screen min-h-[100dvh] w-full max-w-full overflow-x-hidden ${currentThemeObj.bgClasses} flex flex-col font-sans selection:bg-cyan-500 selection:text-slate-950 antialiased transition-colors duration-300`}>
@@ -320,25 +446,53 @@ export default function App() {
         }}
       />
 
-      {/* Main Content Area */}
+      {/* Main Content Area - Total Fault Isolation with ModuleErrorBoundary */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-2.5 py-3 sm:px-4 sm:py-4 md:p-6 pb-28 md:pb-12 min-w-0 overflow-x-hidden">
         {activeTab === 'inicio' && (
-          <HomeModule 
-            setActiveTab={setActiveTab} 
-            onSelectEducationResource={(resId) => setSelectedEducationId(resId)} 
-          />
+          <ModuleErrorBoundary moduleName="Panel Principal">
+            <HomeModule 
+              setActiveTab={setActiveTab} 
+              onSelectEducationResource={(resId) => setSelectedEducationId(resId)} 
+            />
+          </ModuleErrorBoundary>
         )}
-        {activeTab === 'preanestesia' && <PreanesthesiaModule />}
-        {activeTab === 'viaAerea' && <AirwayModule />}
-        {activeTab === 'escalas' && <ScalesModule />}
-        {activeTab === 'indiceShock' && <ShockIndexModule />}
-        {activeTab === 'calculadora' && <CalculatorModule />}
-        {activeTab === 'vademecum' && <VademecumModule />}
+        {activeTab === 'preanestesia' && (
+          <ModuleErrorBoundary moduleName="Evaluación Preanestésica">
+            <PreanesthesiaModule />
+          </ModuleErrorBoundary>
+        )}
+        {activeTab === 'viaAerea' && (
+          <ModuleErrorBoundary moduleName="Vía Aérea Difícil (VORTEX)">
+            <AirwayModule />
+          </ModuleErrorBoundary>
+        )}
+        {activeTab === 'escalas' && (
+          <ModuleErrorBoundary moduleName="Escalas Anestésicas">
+            <ScalesModule />
+          </ModuleErrorBoundary>
+        )}
+        {activeTab === 'indiceShock' && (
+          <ModuleErrorBoundary moduleName="Índice de Shock">
+            <ShockIndexModule />
+          </ModuleErrorBoundary>
+        )}
+        {activeTab === 'calculadora' && (
+          <ModuleErrorBoundary moduleName="Calculadoras Clínicas">
+            <CalculatorModule />
+          </ModuleErrorBoundary>
+        )}
+        {activeTab === 'vademecum' && (
+          <ModuleErrorBoundary moduleName="Vademécum Anestésico">
+            <VademecumModule />
+          </ModuleErrorBoundary>
+        )}
         {activeTab === 'educacion' && (
-          <EducationModule 
-            initialResourceId={selectedEducationId} 
-            onClearInitialResource={() => setSelectedEducationId(null)} 
-          />
+          <ModuleErrorBoundary moduleName="Educación Médica Continua">
+            <EducationModule 
+              initialResourceId={selectedEducationId} 
+              onClearInitialResource={() => setSelectedEducationId(null)} 
+            />
+          </ModuleErrorBoundary>
         )}
       </main>
 
@@ -416,6 +570,15 @@ export default function App() {
         />
       )}
 
+      {/* Private Module Shortcut & Home Screen Laboratory (Dr. Carlos Leal) */}
+      {showModuleShortcutModal && (
+        <ModuleShortcutModal
+          isOpen={showModuleShortcutModal}
+          initialModuleKey={initialShortcutKey}
+          onClose={() => setShowModuleShortcutModal(false)}
+        />
+      )}
+
       {/* Standalone Fullscreen Modal View for Élite Modules (NO extra administrative ribbons/headers) */}
       {eliteLabTab && (
         <div className="fixed inset-0 z-50 bg-slate-950 overflow-y-auto">
@@ -453,11 +616,73 @@ export default function App() {
 
           {/* STANDALONE COMPONENT RENDER FOR EACH SPECIFIC MODULE */}
           <div className="p-3 sm:p-5 max-w-6xl mx-auto">
-            {eliteLabTab === 'simulador' && <EliteLabModule initialTab="simulador" />}
-            {eliteLabTab === 'traductor' && <MedicalArticleTranslator />}
-            {eliteLabTab === 'crisis' && <OperatingRoomCrisisModule />}
-            {eliteLabTab === 'calculadoras' && <MedicalCalculatorsEliteModule />}
-            {eliteLabTab === 'preanestesia' && <ElitePreanesthesiaModule />}
+            {!isUserEliteActive() ? (
+              <EliteAccessGate 
+                onClose={() => setEliteLabTab(null)} 
+                onUnlocked={() => setEliteAccessVersion(v => v + 1)}
+                moduleTitle={
+                  eliteLabTab === 'simulador' ? 'Simulador de Casos Clínicos' :
+                  eliteLabTab === 'traductor' ? 'Traductor y Resumen IA' :
+                  eliteLabTab === 'crisis' ? 'Crisis Intraoperatorias' :
+                  eliteLabTab === 'calculadoras' ? 'Calculadoras Médicas Avanzadas' :
+                  'Preanestesia Élite & Membretes'
+                }
+              />
+            ) : (
+              <ModuleErrorBoundary
+                key={`${eliteLabTab}-${eliteAccessVersion}`}
+                moduleName={
+                  eliteLabTab === 'simulador' ? 'Simulador de Casos Clínicos' :
+                  eliteLabTab === 'traductor' ? 'Traductor y Resumen IA' :
+                  eliteLabTab === 'crisis' ? 'Crisis Intraoperatorias' :
+                  eliteLabTab === 'calculadoras' ? 'Calculadoras Médicas Avanzadas' :
+                  'Preanestesia Élite & Membretes'
+                }
+              >
+                {eliteLabTab === 'simulador' && <EliteLabModule initialTab="simulador" />}
+                {eliteLabTab === 'traductor' && <MedicalArticleTranslator />}
+                {eliteLabTab === 'crisis' && <OperatingRoomCrisisModule />}
+                {eliteLabTab === 'calculadoras' && <MedicalCalculatorsEliteModule />}
+                {eliteLabTab === 'preanestesia' && <ElitePreanesthesiaModule />}
+              </ModuleErrorBoundary>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Banner flotante de instalación rápida cuando se accede por URL de acceso directo */}
+      {activeShortcutNotice && (
+        <div className="fixed bottom-3 left-3 right-3 sm:left-auto sm:right-6 sm:max-w-md z-40 bg-slate-900/95 backdrop-blur-md border border-cyan-500/70 text-white rounded-2xl p-3 shadow-2xl flex items-center justify-between gap-3 animate-fadeIn">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 shrink-0">
+              <Smartphone className="w-5 h-5 text-cyan-300 animate-pulse" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-black text-cyan-200 truncate">
+                📲 Acceso Directo: {activeShortcutNotice === 'preanesthesia' ? 'Preanestesia' : activeShortcutNotice}
+              </p>
+              <p className="text-[11px] text-slate-300 leading-tight">
+                Para guardarlo en tu pantalla: toca <strong>⋮</strong> o <strong>⎋</strong> y selecciona <em>"Agregar a pantalla principal"</em>.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => {
+                setInitialShortcutKey(activeShortcutNotice);
+                setShowModuleShortcutModal(true);
+              }}
+              className="px-2.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black rounded-lg transition-all cursor-pointer shadow"
+            >
+              Guía
+            </button>
+            <button
+              onClick={() => setActiveShortcutNotice(null)}
+              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-all cursor-pointer"
+              title="Cerrar aviso"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}

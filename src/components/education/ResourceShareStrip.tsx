@@ -25,8 +25,13 @@ export const ResourceShareStrip: React.FC<ResourceShareStripProps> = (props) => 
     currentUrl = '#res=' + safeId;
   }
 
-  // Built WhatsApp share text including full description/summary of the file content
-  const fullShareText = `🩺 *AnestesiaPro | ${safeCategory}*\n📌 *${safeTitle}*\n\n📝 *Contenido del Archivo:*\n${safeSummary || 'Material clínico y protocolo oficial en AnestesiaPro.'}\n\n🔗 *Enlace directo al recurso:* ${currentUrl}`;
+  // Status-ready WhatsApp share text with full context (under 700 chars)
+  let cleanSummary = safeSummary.trim();
+  if (cleanSummary.length > 280) {
+    const cut = cleanSummary.lastIndexOf(' ', 270);
+    cleanSummary = (cut > 0 ? cleanSummary.slice(0, cut) : cleanSummary.slice(0, 270)) + '...';
+  }
+  const fullShareText = `📚 *${safeTitle}* — AnestesiaPro\n👨‍⚕️ Biblioteca Médica y Protocolos (Dr. Carlos Leal)\n${cleanSummary ? `\n⚡ ${cleanSummary}\n` : ''}\n🔗 Revisa este recurso completo aquí:\n${currentUrl}`;
 
   const handleWhatsAppShare = () => {
     const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(fullShareText)}`;

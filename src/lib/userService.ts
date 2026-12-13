@@ -96,34 +96,6 @@ export async function autoRescueFromLocalStorage(): Promise<DoctorUser | null> {
     return local;
   }
 
-  // 2. Buscar en Firestore si ya existe el Dr. Carlos Leal (Fundador)
-  try {
-    const adminDocRef = doc(db, USERS_COLLECTION, 'usr_carlos_leal_admin');
-    const adminSnap = await getDoc(adminDocRef);
-    if (adminSnap.exists()) {
-      const adminData = adminSnap.data() as DoctorUser;
-      saveLocalActiveDoctor(adminData);
-      return adminData;
-    }
-  } catch (e) {
-    console.warn('Firestore admin check skipped:', e);
-  }
-
-  // 3. Intento de rescate por defecto: Dr. Carlos Leal (Fundador) desde backup estático
-  try {
-    const res = await fetch(BACKUP_USERS_URL);
-    if (res.ok) {
-      const users: DoctorUser[] = await res.json();
-      const admin = users.find(u => u.isAdmin || u.role === 'admin' || u.id === 'usr_carlos_leal_admin');
-      if (admin) {
-        saveLocalActiveDoctor(admin);
-        syncDoctorToFirestore(admin).catch(() => {});
-        return admin;
-      }
-    }
-  } catch (e) {
-    console.warn('Auto-rescue error:', e);
-  }
   return null;
 }
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Calculator, Syringe, Flame, ArrowLeftRight, Activity, 
   Sparkles, ShieldCheck, Zap, Heart, Droplet, Search,
@@ -13,7 +13,10 @@ import { UnitConverterTab } from './UnitConverterTab';
 import { ClinicalScalesAndScoresTab } from './ClinicalScalesAndScoresTab';
 import { PediatricCalculatorTab } from './PediatricCalculatorTab';
 import { MablTransfusionTab } from './MablTransfusionTab';
+import { isUserEliteActive } from '../../lib/userRegistrationService';
+import { EliteAccessGate } from '../EliteAccessGate';
 import { CalculatorShareBanner } from './CalculatorShareBanner';
+import { ModuleErrorBoundary } from '../ErrorBoundary';
 
 import pediatricCalcImg from '../../assets/images/pediatric_calc_cover_1793321097040.jpg';
 import mablBloodImg from '../../assets/images/mabl_blood_cover_1793321112499.jpg';
@@ -63,9 +66,20 @@ interface MedicalCalculatorsEliteModuleProps {
 export const MedicalCalculatorsEliteModule: React.FC<MedicalCalculatorsEliteModuleProps> = ({
   initialCalculatorKey
 }) => {
+  const [unlockedState, setUnlockedState] = useState(false);
+
   const [activeKey, setActiveKey] = useState<CalculatorKey>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
+      const rawParam = params.get('calc') || params.get('panel') || params.get('tool');
+      if (rawParam) {
+        const clean = rawParam.toLowerCase();
+        if (clean === 'pediatric' || clean === 'pediatria' || clean === 'pediatrico' || clean === 'pals') return 'pediatric';
+        if (clean === 'mabl' || clean === 'sangre' || clean === 'transfusion') return 'mabl';
+        if (clean === 'tiva' || clean === 'tci' || clean === 'propofol') return 'tiva';
+        if (clean === 'vasoactivos' || clean === 'bombas') return 'infusions_direct';
+        if (clean === 'gasometria' || clean === 'gas' || clean === 'acido_base' || clean === 'hemodinamia') return 'scales_hemo';
+      }
       const calcParam = params.get('calc') as CalculatorKey;
       const validKeys: CalculatorKey[] = [
         'pediatric', 'mabl', 'infusions_direct', 'infusions_reverse', 'infusions_pearls',
@@ -80,6 +94,45 @@ export const MedicalCalculatorsEliteModule: React.FC<MedicalCalculatorsEliteModu
   });
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+
+  // Direct event listeners for deep navigation to specific calculators
+  useEffect(() => {
+    const handleSetKey = (e: any) => {
+      const key = e?.detail?.key || e?.detail?.calc;
+      if (key) {
+        if (key === 'pediatria' || key === 'pediatrico' || key === 'pals') setActiveKey('pediatric');
+        else if (key === 'sangre' || key === 'transfusion' || key === 'mabl') setActiveKey('mabl');
+        else if (key === 'tiva' || key === 'tci' || key === 'propofol') setActiveKey('tiva');
+        else if (key === 'vasoactivos' || key === 'bombas') setActiveKey('infusions_direct');
+        else if (key === 'gasometria' || key === 'gas' || key === 'acido_base' || key === 'hemodinamia') setActiveKey('scales_hemo');
+        else setActiveKey(key);
+      }
+    };
+    const handleOpenPediatric = () => setActiveKey('pediatric');
+    const handleOpenMabl = () => setActiveKey('mabl');
+    const handleOpenGasometria = () => setActiveKey('scales_hemo');
+
+    window.addEventListener('anestesiapro_set_calculator_key', handleSetKey);
+    window.addEventListener('anestesiapro_open_pediatric_calculator', handleOpenPediatric);
+    window.addEventListener('anestesiapro_open_mabl_calculator', handleOpenMabl);
+    window.addEventListener('anestesiapro_open_gasometria_calculator', handleOpenGasometria);
+
+    return () => {
+      window.removeEventListener('anestesiapro_set_calculator_key', handleSetKey);
+      window.removeEventListener('anestesiapro_open_pediatric_calculator', handleOpenPediatric);
+      window.removeEventListener('anestesiapro_open_mabl_calculator', handleOpenMabl);
+      window.removeEventListener('anestesiapro_open_gasometria_calculator', handleOpenGasometria);
+    };
+  }, []);
+
+  if (!isUserEliteActive() && !unlockedState) {
+    return (
+      <EliteAccessGate 
+        moduleTitle="Calculadoras Médicas Avanzadas Élite" 
+        onUnlocked={() => setUnlockedState(true)}
+      />
+    );
+  }
 
   const allCalculators: CalculatorItem[] = [
     {
@@ -240,15 +293,15 @@ export const MedicalCalculatorsEliteModule: React.FC<MedicalCalculatorsEliteModu
     },
     {
       key: 'scales_hemo',
-      title: 'Hemodinamia & Gasometría (Kirby)',
-      shortName: 'Hemodinamia & Kirby',
-      description: 'Presión Arterial Media (PAM), RVS, Shock Index e Índice de Kirby (PaO2/FiO2) para estadificación de SDRA.',
+      title: 'Gasometría Arterial & Ácido-Base (Hemodinamia)',
+      shortName: 'Gasometría & Ácido-Base',
+      description: 'Diagnóstico automatizado de trastornos ácido-base (Boston/Stewart/Winter), Anion Gap corregido, PaFi Kirby, PAM y conducta terapéutica.',
       category: 'UCI & Bombas',
-      badge: '🫀 GASES & RVS',
-      accentColor: 'text-red-400',
-      borderColor: 'border-red-500/40 hover:border-red-400',
-      icon: Heart,
-      tag: 'PAM / Kirby PaFi / RVS',
+      badge: '🫁 GASOMETRÍA & ÁCIDO-BASE',
+      accentColor: 'text-cyan-400',
+      borderColor: 'border-cyan-500/40 hover:border-cyan-400',
+      icon: Activity,
+      tag: 'pH / PaCO2 / HCO3 / Anion Gap / Kirby',
       imageUrl: hemodynamicMonitorImg
     },
     {
@@ -487,24 +540,29 @@ export const MedicalCalculatorsEliteModule: React.FC<MedicalCalculatorsEliteModu
               />
             )}
 
-            {/* ACTIVE MODULE RENDER */}
-            <div>
-              {activeKey === 'pediatric' && <PediatricCalculatorTab />}
-              {activeKey === 'mabl' && <MablTransfusionTab />}
-              {activeKey === 'infusions_direct' && <DrugInfusionTab initialMode="direct" />}
-              {activeKey === 'infusions_reverse' && <DrugInfusionTab initialMode="reverse" />}
-              {activeKey === 'infusions_pearls' && <DrugInfusionTab initialMode="pearls" />}
-              {activeKey === 'infusions_drip' && <DrugInfusionTab initialMode="drip" />}
-              {activeKey === 'tiva' && <TivaCalculatorTab />}
-              {activeKey === 'converter_percent' && <UnitConverterTab initialSubSection="percent" />}
-              {activeKey === 'converter_ratios' && <UnitConverterTab initialSubSection="ratios" />}
-              {activeKey === 'converter_dose' && <UnitConverterTab initialSubSection="dose" />}
-              {activeKey === 'converter_electrolytes' && <UnitConverterTab initialSubSection="electrolytes" />}
-              {activeKey === 'scales_fluids' && <ClinicalScalesAndScoresTab initialSubTab="fluids" />}
-              {activeKey === 'scales_hemo' && <ClinicalScalesAndScoresTab initialSubTab="hemo_gas" />}
-              {activeKey === 'scales_macocha' && <ClinicalScalesAndScoresTab initialSubTab="scales" />}
-              {activeKey === 'scales_antropo' && <ClinicalScalesAndScoresTab initialSubTab="antropo" />}
-            </div>
+            {/* ACTIVE MODULE RENDER WITH ERROR BOUNDARY ISOLATION */}
+            <ModuleErrorBoundary
+              moduleName={currentCalc?.title || 'Calculadora Médica Avanzada'}
+              onReset={() => setActiveKey(activeKey)}
+            >
+              <div>
+                {activeKey === 'pediatric' && <PediatricCalculatorTab />}
+                {activeKey === 'mabl' && <MablTransfusionTab />}
+                {activeKey === 'infusions_direct' && <DrugInfusionTab initialMode="direct" />}
+                {activeKey === 'infusions_reverse' && <DrugInfusionTab initialMode="reverse" />}
+                {activeKey === 'infusions_pearls' && <DrugInfusionTab initialMode="pearls" />}
+                {activeKey === 'infusions_drip' && <DrugInfusionTab initialMode="drip" />}
+                {activeKey === 'tiva' && <TivaCalculatorTab />}
+                {activeKey === 'converter_percent' && <UnitConverterTab initialSubSection="percent" />}
+                {activeKey === 'converter_ratios' && <UnitConverterTab initialSubSection="ratios" />}
+                {activeKey === 'converter_dose' && <UnitConverterTab initialSubSection="dose" />}
+                {activeKey === 'converter_electrolytes' && <UnitConverterTab initialSubSection="electrolytes" />}
+                {activeKey === 'scales_fluids' && <ClinicalScalesAndScoresTab initialSubTab="fluids" />}
+                {activeKey === 'scales_hemo' && <ClinicalScalesAndScoresTab initialSubTab="hemo_gas" />}
+                {activeKey === 'scales_macocha' && <ClinicalScalesAndScoresTab initialSubTab="scales" />}
+                {activeKey === 'scales_antropo' && <ClinicalScalesAndScoresTab initialSubTab="antropo" />}
+              </div>
+            </ModuleErrorBoundary>
           </div>
         );
       })()}

@@ -6,12 +6,34 @@ import { registerSW } from './registerServiceWorker';
 import './index.css';
 
 // Registra el Service Worker de forma segura para PWA offline y Push
-registerSW();
+try {
+  registerSW();
+} catch (swErr) {
+  console.warn('[AnestesiaPro SW] Fallback:', swErr);
+}
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </React.StrictMode>
-);
+// Iniciar renderizado con blindaje total ante excepciones
+try {
+  const rootElement = document.getElementById('root');
+  if (rootElement) {
+    const root = ReactDOM.createRoot(rootElement);
+    root.render(
+      <React.StrictMode>
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
+      </React.StrictMode>
+    );
+
+    // Indicar al watchdog que la aplicación cargó exitosamente
+    if (typeof window !== 'undefined') {
+      (window as any).__ANESTESIAPRO_MOUNTED__ = true;
+    }
+  }
+} catch (fatalErr) {
+  console.error('[AnestesiaPro] Fallo crítico al montar React:', fatalErr);
+  if (typeof (window as any).apForceCleanAndRestart === 'function') {
+    (window as any).apForceCleanAndRestart();
+  }
+}
+

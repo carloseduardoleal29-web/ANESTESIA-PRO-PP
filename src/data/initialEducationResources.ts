@@ -2,6 +2,62 @@ import { EducationalResource } from "../types";
 
 export const INITIAL_RESOURCES: EducationalResource[] = [
   {
+    id: 'res-carousel-1794310939986-8d4hg',
+    title: '¿La Inteligencia Artificial va a reemplazar al anestesiólogo? (La verdad desde la trinchera)',
+    category: 'infografia',
+    description: `¿La Inteligencia Artificial va a reemplazar al anestesiólogo? (La verdad desde la trinchera)
+
+Título original: "Artificial Intelligence in Anesthesiology: Closed-Loop Delivery, Hypotension Prediction Index, Clinical Decision Support and Human Crisis Leadership in the Operating Room" — British Journal of Anaesthesia (BJA) & Current Opinion in Anesthesiology
+
+Mucho se habla en congresos y artículos sobre algoritmos de predicción de hipotensión (como los sistemas HPI), bombas de infusión guiadas por modelos y estaciones hiperconectadas. La gran pregunta que ronda los pasillos de los hospitales siempre es la misma: ¿Nos van a suplantar las máquinas? La respuesta corta y real desde el quirófano es un rotundo NO.
+
+La inteligencia artificial es una herramienta brutal procesando datos masivos y detectando patrones sutiles, pero hay un abismo enorme entre calcular tendencias y gestionar el caos quirúrgico en tiempo real. En un quirófano vivo, la fisiología no se comporta como un modelo matemático estático: interactúa con variabilidad genética, sangrado súbito, reflejos vasovagales y fallos mecánicos imprevistos.
+
+Lo que la máquina hace con brillantez: 1) Anticiparse: detecta patrones y predice caídas hemodinámicas (como la hipotensión) minutos antes de que ocurran mediante el índice HPI; 2) Optimizar: calcula variables numéricas masivas y aligera la fatiga cognitiva de la monitorización repetitiva; 3) Precisión: perfecciona modelos farmacocinéticos (TCI) y ajustes milimétricos en lazo cerrado (closed-loop) según el EEG/BIS cerebral.
+
+Lo que la máquina JAMÁS va a hacer en el quirófano: 1) Resolver el imprevisto: ¿Qué hace el algoritmo cuando el cirujano corta un vaso inesperado y el monitor entra en código rojo? La máquina no tiene manos, no puede canalizar un acceso venoso central rápido ni colocar un clampeo aórtico; 2) Juicio clínico y humano: interpretar la anatomía compleja, el perfil biológico oculto del paciente y tomar decisiones éticas bajo presión extrema; 3) Intuición de trinchera: el arte médico de mantener la calma y actuar con determinación cuando la teoría del libro se desmorona.
+
+El veredicto final: Los algoritmos no son nuestros reemplazos; son el copiloto más brillante que jamás hemos tenido en la historia de la especialidad. El verdadero riesgo para un médico no es que la IA le quite el puesto, sino que un anestesiólogo que sabe utilizarla con maestría lo desplace profesionalmente.`,
+    date: '2026-11-10',
+    author: 'Dr. Carlos Leal • AnestesiaPro',
+    url: '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
+    fileName: '_la_inteligencia_artificial_va_a_reemplazar_al_anestesi_logo___la_verdad_desde_la_trinchera_.jpg',
+    fileSize: '9 láminas HD',
+    fileExtension: 'jpg',
+    tags: [
+      '#EducaciónContinua',
+      '#AnestesiaPro',
+      '#PublicacionOficial'
+    ],
+    downloadable: true,
+    isCommunity: true,
+    images: [
+      '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
+      '/uploads/1794310939541_Placa_2_calcular_tendencias_4x5.jpg',
+      '/uploads/1794310939542_Placa_3_1_anticipacion_hemo_4x5.jpg',
+      '/uploads/1794310939543_Placa_4_2_precision_farmaco_4x5.jpg',
+      '/uploads/1794310939544_Placa_5_1_resolver_el_impre_4x5.jpg',
+      '/uploads/1794310939545_Placa_6_2_juicio_clinico_b_4x5.jpg',
+      '/uploads/1794310939546_Placa_7_ventajas_vs_desvent_4x5.jpg',
+      '/uploads/1794310939547_Placa_8_los_algoritmos_no_so_4x5.jpg',
+      '/uploads/1794310939548_Placa_9_amenaza_o_evolucion_4x5.jpg'
+    ],
+    isCarousel: true,
+    imageCaptions: [
+      'Placa 1 la inteligencia art 4x5',
+      'Placa 2 calcular tendencias 4x5',
+      'Placa 3 1 anticipacion hemo 4x5',
+      'Placa 4 2 precision farmaco 4x5',
+      'Placa 5 1 resolver el impre 4x5',
+      'Placa 6 2 juicio clinico b 4x5',
+      'Placa 7 ventajas vs desvent 4x5',
+      'Placa 8 los algoritmos no so 4x5',
+      'Placa 9 amenaza o evolucion 4x5'
+    ],
+    createdAt: '2026-11-10T11:42:26.058Z',
+    updatedAt: '2026-11-12T10:31:39.671Z'
+  },
+  {
     id: 'res-preeclampsia-eclampsia-enfoque-anestesiologico',
     title: 'Preeclampsia, Eclampsia y sus Complicaciones: Enfoque para Anestesiólogo (Guías Actualizadas ACOG / FIGO / SOAP 2026)',
     category: 'articulo',

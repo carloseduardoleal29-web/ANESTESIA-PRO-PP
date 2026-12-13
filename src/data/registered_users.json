@@ -66,10 +66,10 @@
   },
   {
     "id": "usr_dra_katiusca_2026",
-    "fullName": "Dra. Katiusca",
+    "fullName": "Dra. Katiusca Rojas",
     "idNumber": "V-16892401",
-    "email": "dra.katiusca.anestesia@gmail.com",
-    "phone": "+58 424 100 2030",
+    "email": "katiuscarojas.kr@gmail.com",
+    "phone": "+584243213440",
     "country": "🇻🇪 Venezuela",
     "specialty": "Médico Especialista en Anestesiología y Reanimación",
     "subspecialty": "Anestesia General, Obstétrica y Manejo del Dolor",
@@ -77,7 +77,7 @@
     "role": "user",
     "isAdmin": false,
     "device": "Smartphone Android 📱",
-    "registeredAt": "2026-10-14T10:00:00.000Z",
+    "registeredAt": "2026-10-06T23:28:26.534Z",
     "lastActiveAt": "2026-10-15T16:49:35.628Z",
     "elitePlan": {
       "status": "inactive",

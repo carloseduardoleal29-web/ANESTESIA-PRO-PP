@@ -10,7 +10,8 @@ import { EliteLabModule } from './EliteLabModule';
 import { AdminMedicosPanel } from './AdminMedicosPanel';
 import { forceAppUpdate } from '../registerServiceWorker';
 import { reframeCurrentDevice } from '../lib/viewportManager';
-import { getStoredUserProfile, RegisteredUser } from '../lib/userRegistrationService';
+import { getStoredUserProfile, isUserRegistered, RegisteredUser } from '../lib/userRegistrationService';
+import { MODULE_SHORTCUTS } from './ModuleShortcutModal';
 
 interface HeaderProps {
   setActiveTab?: (tab: TabType) => void;
@@ -39,6 +40,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
   const [installDeviceTab, setInstallDeviceTab] = useState<'android' | 'ios' | 'pc'>(() => detectUserDevice());
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedInvitation, setCopiedInvitation] = useState(false);
+  const [copiedModuleKey, setCopiedModuleKey] = useState<string | null>(null);
   const [installConfirmed, setInstallConfirmed] = useState(false);
   const [showAdminMedicosModal, setShowAdminMedicosModal] = useState(false);
   const [registeredUser, setRegisteredUser] = useState<RegisteredUser | null>(() => getStoredUserProfile());
@@ -281,7 +283,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
   const [publishSuccess, setPublishSuccess] = useState(false);
 
   // Admin Live Activity & Notifications State (Dr. Carlos Leal Private Stream)
-  const [adminActiveTab, setAdminActiveTab] = useState<'notificaciones' | 'metricas' | 'mensajes' | 'comunicados' | 'elite' | 'traductor' | 'preanestesia' | 'calculadoras' | 'crisis'>('notificaciones');
+  const [adminActiveTab, setAdminActiveTab] = useState<'notificaciones' | 'metricas' | 'mensajes' | 'comunicados' | 'elite' | 'traductor' | 'preanestesia' | 'calculadoras' | 'crisis' | 'accesos-moviles'>('notificaciones');
   const [adminEvents, setAdminEvents] = useState<AdminActivityEvent[]>([]);
   const [adminEventsLoading, setAdminEventsLoading] = useState(false);
   const [adminEventsFilter, setAdminEventsFilter] = useState<'all' | 'visit' | 'install' | 'explore' | 'download'>('all');
@@ -372,9 +374,9 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
     }
   };
 
-  // Check if an install event genuinely just happened in real-time (last 5 minutes) and hasn't been seen
+  // Check if an install or registration event genuinely just happened in real-time (last 5 minutes) and hasn't been seen
   const isRealTimeFreshInstall = (evt: AdminActivityEvent): boolean => {
-    if (!evt || evt.type !== 'install' || !evt.id) return false;
+    if (!evt || (evt.type !== 'install' && evt.type !== 'registration') || !evt.id) return false;
 
     // 1. If already seen / notified on this device, NEVER notify again
     const seenIds = getSeenInstallIds();
@@ -480,8 +482,12 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 playInstallCelebrationChime();
               }
               sendBrowserPushNotification(
-                '🎉 ¡NUEVA INSTALACIÓN EN ANESTESIAPRO!',
-                `¡Un colega acaba de instalar AnestesiaPro en su ${latest.device}! (${latest.location})`
+                latest.type === 'registration' || latest.id?.startsWith('evt-user-')
+                  ? `👤 ¡Nuevo Colega Registrado: ${latest.userName || 'Médico'}!`
+                  : latest.userName
+                  ? `🎉 ¡Instalación de ${latest.userName}!`
+                  : '🎉 ¡NUEVA INSTALACIÓN EN ANESTESIAPRO!',
+                latest.detail || `Actividad en ${latest.device} (${latest.location})`
               );
             }
           } else if (!lastNotified && latest.id) {
@@ -524,8 +530,12 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               playInstallCelebrationChime();
             }
             sendBrowserPushNotification(
-              '🎉 ¡NUEVA INSTALACIÓN EN ANESTESIAPRO!',
-              `¡Un colega acaba de instalar AnestesiaPro en su ${evt.device}! (${evt.location})`
+              evt.type === 'registration' || evt.id?.startsWith('evt-user-')
+                ? `👤 ¡Nuevo Colega Registrado: ${evt.userName || 'Médico'}!`
+                : evt.userName
+                ? `🎉 ¡Instalación de ${evt.userName}!`
+                : '🎉 ¡NUEVA INSTALACIÓN EN ANESTESIAPRO!',
+              evt.detail || `Actividad en ${evt.device} (${evt.location})`
             );
           }
         }
@@ -555,6 +565,11 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
             localStorage.setItem('anestesiapro_install_synced_to_server', 'true');
             localStorage.setItem('anestesiapro_pwa_standalone_recorded', 'true');
           } catch (e) {}
+        }
+        if (!isUserRegistered()) {
+          setTimeout(() => {
+            window.dispatchEvent(new CustomEvent('anestesiapro_open_user_registration', { detail: { editMode: true } }));
+          }, 1500);
         }
       });
     };
@@ -917,6 +932,21 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   )}
                 </button>
               )}
+
+              {/* BOTÓN ACCESOS DIRECTOS MÓVILES POR MÓDULO (PÚBLICO Y VISIBLE PARA TODOS LOS COLEGAS Y EL AUTOR) */}
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts', { detail: { key: 'preanesthesia' } }));
+                }}
+                className="relative flex items-center gap-1.5 bg-gradient-to-r from-emerald-950 via-teal-950 to-slate-950 hover:from-emerald-900 hover:to-teal-900 text-emerald-300 hover:text-white border border-emerald-500/70 text-[11px] sm:text-xs font-black px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-emerald-500/30 shrink-0"
+                title="Crea accesos directos en la pantalla de inicio de tu celular para tus módulos preferidos (Preanestesia, Calculadoras, etc.)"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0 animate-pulse" />
+                <span className="hidden sm:inline">📱 Accesos Móviles</span>
+                <span className="sm:hidden">📱 Accesos</span>
+                <span className="bg-emerald-500/20 text-emerald-300 text-[9px] font-black px-1.5 py-0.2 rounded border border-emerald-400/40">FÁCIL</span>
+              </button>
 
               {/* BOTÓN SALUDO PERSONALIZADO MÉDICO REGISTRADO / AUTOR DR. CARLOS */}
               {(() => {
@@ -1322,7 +1352,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   <KeyRound className="w-8 h-8 text-cyan-400 mx-auto" />
                   <div>
                     <p className="text-xs font-bold text-slate-200">Ingresa tu clave PIN para desbloquear el panel privado</p>
-                    <p className="text-[11px] text-slate-400 mt-1">Acceso restringido para el Dr. Carlos Leal</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Acceso restringido para el Dr. Carlos Leal (PIN: 2534)</p>
                   </div>
 
                   <input
@@ -1333,7 +1363,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                       setStatsPinInput(e.target.value);
                       setStatsPinError(false);
                     }}
-                    placeholder="PIN confidencial..."
+                    placeholder="PIN confidencial (2534)..."
                     className="w-full text-center tracking-widest text-lg font-black bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-white focus:border-cyan-400 focus:outline-none"
                     autoFocus
                   />
@@ -1341,9 +1371,17 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   {statsPinError && (
                     <p className="text-xs font-bold text-rose-400">PIN incorrecto. Acceso reservado para el Dr. Carlos Leal.</p>
                   )}
+
+                  {/* NOTA RÁPIDA DE LA PRUEBA DE ACCESOS MÓVILES */}
+                  <div className="bg-indigo-950/60 border border-indigo-500/40 rounded-xl p-3 text-left flex items-start gap-2.5">
+                    <Smartphone className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5 animate-pulse" />
+                    <div className="text-[11px] text-indigo-200 leading-snug">
+                      <strong className="text-white">¿Buscas la prueba de Accesos Directos Móviles?</strong> Ingresa tu PIN (2534) y presiona el botón morado abajo para entrar directo al laboratorio con vista previa de smartphone.
+                    </div>
+                  </div>
                 </div>
 
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-col sm:flex-row justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowStatsModal(false)}
@@ -1352,15 +1390,85 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     Cancelar
                   </button>
                   <button
-                    type="submit"
-                    className="bg-cyan-600 hover:bg-cyan-500 text-slate-950 text-xs font-black px-6 py-2.5 rounded-xl shadow-md transition-all cursor-pointer"
+                    type="button"
+                    onClick={() => {
+                      const cleanPin = statsPinInput.trim();
+                      if (cleanPin === '2534' || cleanPin === '2026') {
+                        setIsPinAuthorized(true);
+                        try {
+                          sessionStorage.setItem('anestesiapro_author_session', 'true');
+                          localStorage.setItem('anestesiapro_pin_authorized', 'true');
+                          localStorage.setItem('anestesiapro_is_author_admin', 'true');
+                        } catch (err) {}
+                        setShowAdminButton(true);
+                        setStatsPinError(false);
+                        setShowStatsModal(false);
+                        window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts'));
+                      } else {
+                        setStatsPinError(true);
+                      }
+                    }}
+                    className="bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-black px-4 py-2.5 rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
                   >
-                    Desbloquear Métricas
+                    <Smartphone className="w-3.5 h-3.5 text-amber-300" />
+                    <span>📱 Abrir Accesos Móviles [TEST]</span>
+                  </button>
+                  <button
+                    type="submit"
+                    className="bg-cyan-600 hover:bg-cyan-500 text-slate-950 text-xs font-black px-5 py-2.5 rounded-xl shadow-md transition-all cursor-pointer"
+                  >
+                    Desbloquear Panel
                   </button>
                 </div>
               </form>
             ) : (
               <div className="space-y-5">
+                {/* BANNER DESTACADO #1: LABORATORIO DE ACCESOS DIRECTOS MÓVILES POR MÓDULO */}
+                <div className="bg-gradient-to-r from-indigo-950 via-purple-950 to-slate-950 border-2 border-indigo-400 rounded-3xl p-4 sm:p-5 shadow-2xl relative overflow-hidden space-y-3 ring-2 ring-indigo-500/30">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-500/20 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-10 h-10 rounded-2xl bg-indigo-500/20 border border-indigo-400 flex items-center justify-center text-xl shrink-0 animate-bounce">
+                        📱
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
+                            NUEVA FUNCIÓN PRIVADA • EXCLUSIVA DR. CARLOS
+                          </span>
+                          <span className="text-[10px] bg-indigo-500/40 text-indigo-200 border border-indigo-400/40 font-bold px-2 py-0.5 rounded-full">
+                            Invisible para usuarios comunes
+                          </span>
+                        </div>
+                        <h4 className="text-sm sm:text-base font-black text-white mt-1">
+                          Laboratorio de Accesos Directos Móviles por Módulo
+                        </h4>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    Instala un icono independiente en la pantalla de inicio de tu celular para tu módulo preferido (<strong>Calculadoras</strong>, <strong>Vía Aérea</strong>, <strong>Preanestesia</strong>, <strong>Preeclampsia</strong>, <strong>Vademécum</strong> o <strong>Shock</strong>). Cada acceso tiene su propio icono, color oficial y entrada directa sin pasar por el menú general.
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="text-[11px] text-indigo-300 font-medium flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                      <span>Incluye simulador de smartphone en vivo (Android/iOS) y código QR para tu cámara.</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowStatsModal(false);
+                        window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts'));
+                      }}
+                      className="w-full sm:w-auto bg-gradient-to-r from-indigo-500 via-purple-500 to-cyan-400 hover:from-indigo-400 hover:to-cyan-300 text-slate-950 font-black text-xs sm:text-sm px-5 py-3 rounded-2xl shadow-xl shadow-indigo-500/30 transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95 ring-2 ring-white/20"
+                    >
+                      <Smartphone className="w-4 h-4 text-slate-950" />
+                      <span>📲 ABRIR GENERADOR DE ACCESOS DIRECTOS MÓVILES</span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* BANNER PRIVADO DE MONITOREO: PREECLAMPSIA */}
                 <div className="bg-gradient-to-r from-emerald-500/20 via-rose-500/20 to-indigo-500/20 border-2 border-emerald-500/80 rounded-2xl p-3.5 shadow-xl space-y-2">
                   <div className="flex items-center justify-between">
@@ -1399,6 +1507,24 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 {/* SUB-PESTAÑAS DE NAVEGACIÓN DEL PANEL PRIVADO */}
                 <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 bg-slate-950 rounded-2xl border border-slate-800">
                   <div className="flex items-center gap-1.5 overflow-x-auto max-w-full">
+                    {/* TAB ACCESOS MÓVILES PROMINENTE */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminActiveTab('accesos-moviles');
+                      }}
+                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
+                        adminActiveTab === 'accesos-moviles'
+                          ? 'bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-600 text-white shadow-lg shadow-indigo-600/40 ring-2 ring-indigo-400'
+                          : 'bg-indigo-950/80 text-indigo-300 hover:text-white hover:bg-indigo-900 border border-indigo-500/50'
+                      }`}
+                      title="Laboratorio de prueba de accesos directos por módulo a la pantalla de inicio"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                      <span>📱 Accesos Móviles</span>
+                      <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-black text-[9px]">TEST</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -1892,6 +2018,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                       {(() => {
                         const filtered = adminEvents.filter(e => {
                           if (adminEventsFilter === 'all') return true;
+                          if (adminEventsFilter === 'install') return e.type === 'install' || e.type === 'registration';
                           return e.type === adminEventsFilter;
                         });
 
@@ -1924,12 +2051,26 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                             iconBg = 'bg-blue-500/10 text-blue-400';
                             icon = <Stethoscope className="w-4 h-4" />;
                             badgeText = '🩺 Sesión Clínica';
+                          } else if (evt.type === 'registration' || evt.id?.startsWith('evt-user-') || evt.title?.includes('REGISTRADO')) {
+                            badgeColor = 'bg-cyan-500/30 text-cyan-200 border-cyan-400 font-black';
+                            borderColor = 'border-cyan-500/80 shadow-lg shadow-cyan-950/60 bg-gradient-to-r from-cyan-950/50 via-slate-900 to-slate-900 ring-1 ring-cyan-500/30';
+                            iconBg = 'bg-cyan-500/20 text-cyan-300';
+                            icon = <User className="w-4 h-4 text-cyan-300" />;
+                            badgeText = '👤 NUEVO REGISTRO MÉDICO';
                           } else if (evt.type === 'install') {
-                            badgeColor = 'bg-emerald-500/30 text-emerald-300 border-emerald-400 font-black';
-                            borderColor = 'border-emerald-500/80 shadow-lg shadow-emerald-950/60 bg-gradient-to-r from-emerald-950/50 via-slate-900 to-slate-900 ring-1 ring-emerald-500/30';
-                            iconBg = 'bg-emerald-500/20 text-emerald-300 ring-2 ring-emerald-400/40 animate-pulse';
+                            badgeColor = evt.isRegistered === false
+                              ? 'bg-amber-500/25 text-amber-200 border-amber-400 font-black'
+                              : 'bg-emerald-500/30 text-emerald-300 border-emerald-400 font-black';
+                            borderColor = evt.isRegistered === false
+                              ? 'border-amber-500/70 shadow-lg shadow-amber-950/50 bg-gradient-to-r from-amber-950/40 via-slate-900 to-slate-900'
+                              : 'border-emerald-500/80 shadow-lg shadow-emerald-950/60 bg-gradient-to-r from-emerald-950/50 via-slate-900 to-slate-900 ring-1 ring-emerald-500/30';
+                            iconBg = evt.isRegistered === false
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-emerald-500/20 text-emerald-300 ring-2 ring-emerald-400/40 animate-pulse';
                             icon = <Sparkles className="w-4 h-4 text-emerald-300" />;
-                            badgeText = '🎉 NUEVA INSTALACIÓN CONFIRMADA';
+                            badgeText = evt.isRegistered === false
+                              ? '📲 INSTALACIÓN SIN REGISTRO AÚN'
+                              : '🎉 INSTALACIÓN CONFIRMADA';
                           } else if (evt.type === 'download') {
                             badgeColor = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
                             borderColor = 'border-amber-500/30';
@@ -1982,6 +2123,30 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                                   <p className="text-xs text-slate-300 font-medium">
                                     {evt.detail}
                                   </p>
+                                  {(evt.userName || evt.userEmail || evt.userRegisteredAt) && (
+                                    <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] text-cyan-200 font-mono">
+                                      {evt.userName && (
+                                        <span className="bg-cyan-950/70 border border-cyan-500/30 px-2 py-0.5 rounded-md">
+                                          👨‍⚕️ {evt.userName}
+                                        </span>
+                                      )}
+                                      {evt.userEmail && (
+                                        <span className="bg-slate-950 border border-slate-700 px-2 py-0.5 rounded-md">
+                                          ✉️ {evt.userEmail}
+                                        </span>
+                                      )}
+                                      {evt.userPhone && (
+                                        <span className="bg-slate-950 border border-slate-700 px-2 py-0.5 rounded-md">
+                                          📱 {evt.userPhone}
+                                        </span>
+                                      )}
+                                      {evt.userRegisteredAt && (
+                                        <span className="bg-slate-950 border border-amber-500/30 text-amber-200 px-2 py-0.5 rounded-md">
+                                          📅 Registro: {formatLocalDisplayTime(evt.userRegisteredAt)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 mt-1">
                                     <div className="flex flex-wrap items-center gap-1.5">
                                       <span className="bg-slate-950 text-slate-300 text-[10px] font-bold px-2 py-0.5 rounded-md border border-slate-800 flex items-center gap-1">
@@ -3277,6 +3442,147 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               <EliteLabModule initialTab="calculadoras" />
             )}
 
+            {/* TAB: LABORATORIO DE ACCESOS DIRECTOS MÓVILES POR MÓDULO (DR. CARLOS LEAL) */}
+            {adminActiveTab === 'accesos-moviles' && (
+              <div className="space-y-5 animate-fadeIn">
+                <div className="bg-gradient-to-r from-indigo-950 via-purple-950 to-slate-900 border border-indigo-500/50 rounded-3xl p-5 shadow-2xl relative overflow-hidden space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-500/20 pb-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+                          🧪 MODO LABORATORIO • DR. CARLOS LEAL
+                        </span>
+                        <span className="text-[10px] bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 px-2 py-0.5 rounded-full font-bold">
+                          Privado e Invisible para Usuarios
+                        </span>
+                      </div>
+                      <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                        📱 Accesos Directos Móviles a la Pantalla de Inicio
+                      </h3>
+                      <p className="text-xs text-indigo-200/90 leading-relaxed max-w-3xl">
+                        Cada módulo cuenta con su propio manifiesto PWA, enlace profundo (deep link) y paquete de iconos de alta resolución (192x192 y 512x512). Al agregarlo en el teléfono, se instala como una app independiente que entra directo a esa función.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowStatsModal(false);
+                        window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts'));
+                      }}
+                      className="bg-gradient-to-r from-indigo-500 via-purple-500 to-cyan-400 hover:from-indigo-400 hover:to-cyan-300 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-500/30 transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95 shrink-0"
+                    >
+                      <Smartphone className="w-4 h-4 text-slate-950" />
+                      <span>📲 Abrir Simulador de Smartphone</span>
+                    </button>
+                  </div>
+
+                  {/* GRID DE MÓDULOS CON ICONO Y ENLACE */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1">
+                    {MODULE_SHORTCUTS.map((item) => {
+                      const directUrl = `${getCanonicalAppOrigin()}/?shortcut_module=${item.key}&${item.targetParams}`;
+                      const isCopied = copiedModuleKey === item.key;
+
+                      return (
+                        <div
+                          key={item.key}
+                          className="bg-slate-900/90 border border-slate-800 hover:border-indigo-500/60 rounded-2xl p-4 flex flex-col justify-between space-y-3 transition-all hover:shadow-lg hover:shadow-indigo-500/10"
+                        >
+                          <div className="space-y-2.5">
+                            <div className="flex items-start gap-3">
+                              <img
+                                src={item.iconPath}
+                                alt={item.shortTitle}
+                                className="w-12 h-12 rounded-2xl object-cover shadow-md border border-white/20 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-indigo-500/30 text-indigo-300 border border-indigo-500/40">
+                                    {item.badge}
+                                  </span>
+                                  <span className="text-[9px] font-bold text-slate-400">
+                                    /{item.tab}
+                                  </span>
+                                </div>
+                                <h4 className="text-xs sm:text-sm font-black text-white truncate mt-0.5">
+                                  {item.title}
+                                </h4>
+                              </div>
+                            </div>
+                            <p className="text-[11px] text-slate-300 leading-snug">
+                              {item.description}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-1 border-t border-slate-800/80">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(directUrl);
+                                setCopiedModuleKey(item.key);
+                                setTimeout(() => setCopiedModuleKey(null), 2200);
+                              }}
+                              className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                                isCopied
+                                  ? 'bg-emerald-500 text-slate-950 font-black'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                              }`}
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>¡Enlace Copiado!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                                  <span>Copiar Enlace</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowStatsModal(false);
+                                window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts', {
+                                  detail: { key: item.key }
+                                }));
+                              }}
+                              className="p-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 cursor-pointer"
+                              title="Ver en simulador de smartphone y código QR"
+                            >
+                              <Smartphone className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* INSTRUCCIONES DE INSTALACIÓN RÁPIDA EN MÓVIL */}
+                  <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] text-slate-300">
+                    <div className="space-y-1">
+                      <span className="font-bold text-emerald-400 flex items-center gap-1">
+                        🤖 En Android (Google Chrome):
+                      </span>
+                      <p className="text-slate-400 leading-snug">
+                        Abre el enlace copiado en Chrome móvil &rarr; Pulsa los <strong>3 puntos (⋮)</strong> arriba a la derecha &rarr; Selecciona <strong>"Agregar a la pantalla principal"</strong> o <strong>"Instalar"</strong>.
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="font-bold text-cyan-400 flex items-center gap-1">
+                        🍎 En iPhone (Apple Safari):
+                      </span>
+                      <p className="text-slate-400 leading-snug">
+                        Abre el enlace copiado en Safari &rarr; Pulsa el botón <strong>Compartir</strong> (cuadrado con flecha hacia arriba) &rarr; Elige <strong>"Agregar a pantalla de inicio"</strong>.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
                 <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                   <span className="text-[10px] italic text-emerald-400 flex items-center gap-1">
                     <ShieldCheck className="w-3.5 h-3.5" /> Sesión Autorizada (Dr. Carlos Leal)
@@ -3516,6 +3822,34 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 </button>
               </div>
             )}
+
+            {/* Acceso Directo por Módulo (Preanestesia, Calculadoras, Vía Aérea) */}
+            <div className="bg-gradient-to-r from-indigo-950/80 via-purple-950/60 to-slate-950 border border-indigo-500/50 p-3 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md">
+              <div className="text-left flex items-start gap-2.5">
+                <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 shrink-0 mt-0.5">
+                  <Smartphone className="w-4 h-4 text-indigo-400" />
+                </div>
+                <div>
+                  <p className="text-xs font-black text-indigo-200">
+                    ¿Quieres un acceso directo solo para <strong>Preanestesia</strong> o <strong>Calculadoras</strong>?
+                  </p>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Puedes colocar un ícono dedicado en tu móvil que abra directamente el módulo que más utilices.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowModal(false);
+                  window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts', { detail: { key: 'preanesthesia' } }));
+                }}
+                className="shrink-0 text-xs font-black px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-md transition-all cursor-pointer active:scale-95 flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-indigo-200" />
+                <span>Ver Accesos por Módulo</span>
+              </button>
+            </div>
 
             {/* Detected Device Badge & Tabs */}
             <div className="flex items-center justify-between text-xs px-1 pt-1">
@@ -3846,7 +4180,17 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 <span className="text-slate-400">Compartir directo en:</span>
                 <div className="flex items-center gap-2">
                   <a
-                    href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`🩺 Te invito a usar e instalar AnestesiaPro, la suite clínica de anestesiología creada por el Dr. Carlos Leal. Evaluación preanestésica con informe en PDF, vía aérea VORTEX, calculadoras por peso y protocolos 100% offline:\n\n🔗 ${SHORT_APP_URL}`)}`}
+                    href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`🩺 *AnestesiaPro • Suite Médica de Anestesiología*
+👨‍⚕️ Creada por el Dr. Carlos Leal para anestesiólogos, residentes y médicos de quirófano.
+
+⚡ *Herramientas destacadas:*
+• Evaluación preanestésica digital con informe oficial en PDF.
+• Calculadoras de inducción, TIVA, gasometría y dosis pediátricas.
+• Vía aérea difícil (VORTEX), Protocolo E-MOTIVE y Preeclampsia.
+• Vademécum farmacológico completo (100% offline).
+
+📲 Instálala o úsala gratis aquí:
+🔗 ${SHORT_APP_URL}`)}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-1 text-emerald-400 hover:text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-700/60 px-2.5 py-1 rounded-lg transition-colors cursor-pointer font-bold text-[11px]"

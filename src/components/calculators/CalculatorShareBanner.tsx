@@ -28,22 +28,33 @@ export const CalculatorShareBanner: React.FC<CalculatorShareBannerProps> = ({
     ? `${SHORT_APP_URL}?panel=calculadoras`
     : `${SHORT_APP_URL}?calc=${calcKey || 'pediatric'}`;
 
-  // Customized share text based on general suite vs specific calculator
+  // Promotional text tailored for WhatsApp statuses and direct medical chats (fits under 700 chars)
+  let cleanDesc = (description || '').trim();
+  if (cleanDesc.length > 320) {
+    const lastSpace = cleanDesc.lastIndexOf(' ', 310);
+    cleanDesc = (lastSpace > 0 ? cleanDesc.slice(0, lastSpace) : cleanDesc.slice(0, 310)) + '...';
+  }
+
   const shareText = isGeneralSuite
-    ? `🩺 *AnestesiaPro • Suite Clínica Oficial (15 Calculadoras Médicas)*\n\n` +
-      `Estimado colega, te invito a utilizar gratis la Suite de 15 Calculadoras Médicas y Farmacológicas desarrollada por el *Dr. Carlos Leal* (Especialista en Anestesiología y Reanimación):\n\n` +
-      `⚡ *Herramientas Incluidas:*\n` +
-      `• Pediatría & Vía Aérea (TET Cole/Motoyama, PALS, 4-2-1)\n` +
-      `• Pérdidas Sanguíneas Permisibles (Fórmula de Gross & Shock ATLS)\n` +
-      `• Bombas de Vasoactivos (Directa, Inversa y Perlas D5W vs SSN)\n` +
-      `• TIVA & TCI Modelos PK/PD (Propofol & Remifentanilo)\n` +
-      `• Conversor % a mg/ml y Ratios de Adrenalina 1:1.000 a 1:200k\n` +
-      `• MACOCHA en UCI, Kirby PaFi, Balance Hídrico y Electrolitos\n\n` +
-      `📲 *Ábrela directamente en tu teléfono o PC:* ${directUrl}`
-    : `🩺 *AnestesiaPro • ${title}*\n\n` +
-      `Te recomiendo utilizar esta calculadora médica desarrollada por el *Dr. Carlos Leal*:\n` +
-      `📌 *Función:* ${description}\n\n` +
-      `📲 *Entra directamente a esta calculadora aquí:* ${directUrl}`;
+    ? `🩺 *Suite de Calculadoras de Quirófano — AnestesiaPro*
+👨‍⚕️ Diseñada por el Dr. Carlos Leal para anestesiólogos, emergencias y UCI.
+
+⚡ *Herramientas destacadas:*
+• Pediatría PALS: Dosis exactas, tubo endotraqueal y palas.
+• Pérdida Sanguínea Permisible (MABL) y protocolo PTM 1:1:1.
+• Perfusiones continuas de vasoactivos e inotrópicos (mcg/kg/min).
+• Gasometría arterial: Trastornos ácido-base y oxigenación (PaFi).
+• Modelos TIVA/TCI y diluciones de quirófano.
+
+📲 Pruébalas gratis en quirófano o guardia:
+🔗 ${directUrl}`
+    : `🩺 *${title} — AnestesiaPro*
+👨‍⚕️ Herramienta clínica de quirófano creada por el Dr. Carlos Leal.
+
+⚡ *Utilidad clínica:*
+${cleanDesc ? `${cleanDesc}\n` : 'Cálculos y dosificación inmediata de alta precisión para tu paciente.\n'}
+📲 Pruébala directamente aquí:
+🔗 ${directUrl}`;
 
   const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`;
 

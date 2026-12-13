@@ -17,8 +17,11 @@ import { PreanesthesiaLetterheadConfig } from './PreanesthesiaLetterheadConfig';
 import { DigitalSignatureCanvas } from './DigitalSignatureCanvas';
 import { DoctorStampModal } from './DoctorStampModal';
 import { PreanesthesiaModule } from '../PreanesthesiaModule';
+import { isUserEliteActive } from '../../lib/userRegistrationService';
+import { EliteAccessGate } from '../EliteAccessGate';
 
 export const ElitePreanesthesiaModule: React.FC = () => {
+  const [unlockedState, setUnlockedState] = useState(false);
   const [activeSubTab, setActiveSubTab] = useState<'clinica' | 'membrete' | 'firmas'>('clinica');
   const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => getActiveLetterhead());
   const [refreshKey, setRefreshKey] = useState<number>(Date.now());
@@ -30,6 +33,21 @@ export const ElitePreanesthesiaModule: React.FC = () => {
     return getSavedDoctorCredentials().doctorStampDataUrl || null;
   });
   const [showStampModal, setShowStampModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    const handleUnlocked = () => setUnlockedState(true);
+    window.addEventListener('anestesiapro_elite_unlocked', handleUnlocked);
+    return () => window.removeEventListener('anestesiapro_elite_unlocked', handleUnlocked);
+  }, []);
+
+  if (!isUserEliteActive() && !unlockedState) {
+    return (
+      <EliteAccessGate 
+        moduleTitle="Preanestesia Élite & Membretes Hospitalarios" 
+        onUnlocked={() => setUnlockedState(true)}
+      />
+    );
+  }
 
   const showToast = (msg: string) => {
     setToastMessage(msg);

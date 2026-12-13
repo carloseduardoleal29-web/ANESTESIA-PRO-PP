@@ -17,7 +17,8 @@ import {
   ResidentScoreRecord 
 } from '../lib/caseScoresService';
 import { orAudio } from '../utils/orAudio';
-import { MedicalArticleTranslator } from './MedicalArticleTranslator';
+import { isUserEliteActive } from '../lib/userRegistrationService';
+import { EliteAccessGate } from './EliteAccessGate';
 import { 
   CustomCaseImage, 
   getAllCustomCaseImages, 
@@ -28,6 +29,7 @@ import { CaseImageManagerModal } from './CaseImageManagerModal';
 import { ElitePreanesthesiaModule } from './preanesthesia/ElitePreanesthesiaModule';
 import { MedicalCalculatorsEliteModule } from './calculators/MedicalCalculatorsEliteModule';
 import { OperatingRoomCrisisModule } from './crisis/OperatingRoomCrisisModule';
+import { MedicalArticleTranslator } from './MedicalArticleTranslator';
 
 interface SavedLicense {
   key: string;
@@ -411,6 +413,10 @@ export const EliteLabModule: React.FC<EliteLabModuleProps> = ({ initialTab = 'si
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isFullscreen]);
+
+  if (!isUserEliteActive()) {
+    return <EliteAccessGate moduleTitle="Simulador de Casos Clínicos & Laboratorio Élite" />;
+  }
 
   return (
     <div 

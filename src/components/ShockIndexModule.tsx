@@ -140,8 +140,17 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
       {/* BANNER PARA COMPARTIR POR WHATSAPP Y REDES */}
       <WhatsAppShareBanner
         title="Índice de Shock & Protocolo de Reanimación Hemodinámica"
-        description="Estratificación rápida del paciente crítico: Índice de Shock (IS) e Índice Modificado (MSI), clasificación de hipovolemia, metas de PAM ≥65 mmHg, bolos de fluidos y protocolo de transfusión masiva (PTM 1:1:1)."
-        shareText="🚨 Colega, te recomiendo revisar la Calculadora de Índice de Shock & Reanimación Hemodinámica en AnestesiaPro: estratificación inmediata de choque hipovolémico/hemorrágico, metas de reposición y protocolo PTM 1:1:1:"
+        description="Estratificación rápida del paciente crítico: Índice de Shock (IS) e Índice Modificado (MSI), clasificación de hipovolemia, metas de PAM ≥65 mmHg y PTM 1:1:1."
+        shareText={`🚨 *Índice de Shock & Reanimación Hemodinámica* — AnestesiaPro
+👨‍⚕️ Creado por el Dr. Carlos Leal para el paciente crítico y quirúrgico.
+
+⚡ *Capacidades clínicas:*
+• Cálculo inmediato de Índice de Shock (IS) e Índice Modificado (MSI).
+• Estratificación rápida de hemorragia / hipovolemia (Clases I a IV).
+• Metas de reposición con cristaloides y protocolo PTM 1:1:1.
+• Perfusiones rápidas de vasopresores e inotrópicos.
+
+📲 Revisa y usa la herramienta en guardia:`}
         tabParam="indiceShock"
         theme="rose"
       />

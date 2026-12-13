@@ -69,7 +69,18 @@ export const AnimatedEliteBanner: React.FC<Props> = ({ onOpenPlanElite, isEliteA
           </button>
 
           <a
-            href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`👑 ¡Te recomiendo el Plan Élite de AnestesiaPro! Acceso total a Calculadoras TIVA, Crisis Intraoperatorias, Simulador Virtual con Monitor, Traduce y Resume con IA y Fichas Preanestésicas en PDF (creado por el Dr. Carlos Leal):\n\n🔗 ${SHORT_APP_URL}`)}`}
+            href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`👑 *Plan Élite — AnestesiaPro*
+👨‍⚕️ Membresía médica avanzada del Dr. Carlos Leal.
+
+⚡ *Módulos exclusivos incluidos:*
+• Algoritmos de Crisis Intraoperatorias con cronómetro y checklist.
+• Simulador de Monitor Multiparámetro con trazados en tiempo real.
+• Traductor y resumidor inteligente de papers médicos en PDF.
+• Modelos TIVA farmacocinéticos (Marsh, Schnider, Eleveld).
+• Fichas clínicas descargables de alta resolución.
+
+📲 Solicita información o activa tu plan aquí:
+🔗 ${SHORT_APP_URL}`)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="w-full px-4 sm:px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer"

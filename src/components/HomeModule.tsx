@@ -262,10 +262,6 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
   ];
 
   const handleCardClick = (card: typeof cards[0]) => {
-    if (card.isElite && !isEliteActive) {
-      window.dispatchEvent(new CustomEvent('anestesiapro_open_plan_elite_modal'));
-      return;
-    }
 
     if (card.customAction === 'simulador') {
       window.dispatchEvent(new CustomEvent('anestesiapro_open_elite_lab'));
@@ -448,6 +444,16 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
       <WhatsAppShareBanner
         title="AnestesiaPro • Suite Clínica 2026"
         description="Plataforma médica unificada creada por el Dr. Carlos Leal: Evaluación preanestésica con informe PDF, Vía Aérea VORTEX, Calculadoras de inducción, Protocolo Preeclampsia E-MOTIVE y Simulador Virtual."
+        shareText={`🩺 *AnestesiaPro • Suite de Quirófano 2026*
+👨‍⚕️ Plataforma médica creada por el Dr. Carlos Leal para anestesiología y emergencias.
+
+⚡ *Módulos y herramientas principales:*
+• Evaluación preanestésica digital con informe médico oficial en PDF.
+• 15 Calculadoras: Inducción por peso, TIVA, gasometría y dosis pediátricas.
+• Protocolos críticos: Vía Aérea VORTEX, Hemorragia E-MOTIVE y Preeclampsia ACOG.
+• Vademécum farmacológico completo (100% offline).
+
+📲 Úsala gratis en quirófano o guardia:`}
         theme="amber"
       />
 
@@ -530,6 +536,58 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
                     <p className="text-xs text-slate-300/90 mt-1 leading-relaxed font-normal line-clamp-3">
                       {card.desc}
                     </p>
+
+                    {card.customAction === 'preanestesia_elite' && (
+                      <div className="pt-2 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('preanestesia')}
+                          className="px-2.5 py-1 rounded-lg bg-cyan-950/80 border border-cyan-400/50 hover:bg-cyan-900 text-[10px] font-black text-cyan-200 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                        >
+                          <span>✍️ Abrir Preanestesia Básica (Firma & Sello PDF)</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {card.customAction === 'calculadoras_avanzadas' && (
+                      <div className="pt-2 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'pediatric' } }))}
+                          className="px-2 py-0.5 rounded-lg bg-emerald-950/70 border border-emerald-500/50 hover:bg-emerald-900 text-[10px] font-bold text-emerald-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                        >
+                          <span>👶 Pediatría</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'mabl' } }))}
+                          className="px-2 py-0.5 rounded-lg bg-rose-950/70 border border-rose-500/50 hover:bg-rose-900 text-[10px] font-bold text-rose-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                        >
+                          <span>🩸 MABL Sangre</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'scales_hemo' } }))}
+                          className="px-2 py-0.5 rounded-lg bg-cyan-950/70 border border-cyan-500/50 hover:bg-cyan-900 text-[10px] font-bold text-cyan-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                        >
+                          <span>🫁 Gasometría</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'tiva' } }))}
+                          className="px-2 py-0.5 rounded-lg bg-indigo-950/70 border border-indigo-500/50 hover:bg-indigo-900 text-[10px] font-bold text-indigo-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                        >
+                          <span>💉 TIVA / TCI</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'infusions_direct' } }))}
+                          className="px-2 py-0.5 rounded-lg bg-amber-950/70 border border-amber-500/50 hover:bg-amber-900 text-[10px] font-bold text-amber-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                        >
+                          <span>⚡ Vasoactivos</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-2.5 flex items-center justify-between border-t border-slate-800/80">

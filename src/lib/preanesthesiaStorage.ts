@@ -1,6 +1,6 @@
 import { LetterheadConfig, PatientPreanesthesiaRecord } from '../types/preanesthesia';
 import { LOGO_SHIELD_BASE64 } from './logoData';
-import { getStoredUserProfile } from './userRegistrationService';
+import { getStoredUserProfile, saveStoredUserProfile } from './userRegistrationService';
 
 const STORAGE_LETTERHEAD_KEY = 'anestesiapro_active_letterhead_config_v1';
 const STORAGE_PROFILES_KEY = 'anestesiapro_letterhead_profiles_v1';
@@ -31,7 +31,15 @@ export const DEFAULT_DOCTOR_CREDENTIALS: DoctorCredentials = {
 export function getSavedDoctorCredentials(): DoctorCredentials {
   if (typeof window === 'undefined') return DEFAULT_DOCTOR_CREDENTIALS;
   try {
-    // 1. Prioritize credentials from registered medical profile
+    let localDefaults: Partial<DoctorCredentials> = {};
+    const raw = localStorage.getItem(STORAGE_DOCTOR_DEFAULTS_KEY);
+    if (raw) {
+      try {
+        localDefaults = JSON.parse(raw) || {};
+      } catch {}
+    }
+
+    // 1. Prioritize credentials from registered medical profile, falling back to local signature/stamp if saved locally
     const profile = getStoredUserProfile();
     if (profile && profile.fullName) {
       const license = profile.medicalLicenseNumber || profile.idNumber || 'MP-REGISTRADO';
@@ -45,18 +53,23 @@ export function getSavedDoctorCredentials(): DoctorCredentials {
 
       return {
         doctorName: profile.fullName,
-        doctorCedula: profile.idNumber || '',
+        doctorCedula: profile.idNumber || localDefaults.doctorCedula || '',
         doctorLicense: fullLicense,
-        doctorPhone: profile.phone || '',
+        doctorPhone: profile.phone || localDefaults.doctorPhone || '',
         doctorSpecialty: specialtyStr,
-        doctorSignatureDataUrl: profile.digitalSignatureUrl || null,
-        doctorStampDataUrl: profile.digitalStampUrl || null
+        doctorSignatureDataUrl:
+          profile.digitalSignatureUrl !== undefined && profile.digitalSignatureUrl !== null
+            ? profile.digitalSignatureUrl
+            : (localDefaults.doctorSignatureDataUrl ?? null),
+        doctorStampDataUrl:
+          profile.digitalStampUrl !== undefined && profile.digitalStampUrl !== null
+            ? profile.digitalStampUrl
+            : (localDefaults.doctorStampDataUrl ?? null)
       };
     }
 
-    const raw = localStorage.getItem(STORAGE_DOCTOR_DEFAULTS_KEY);
     if (raw) {
-      return { ...DEFAULT_DOCTOR_CREDENTIALS, ...JSON.parse(raw) };
+      return { ...DEFAULT_DOCTOR_CREDENTIALS, ...localDefaults };
     }
   } catch (e) {}
   return DEFAULT_DOCTOR_CREDENTIALS;
@@ -65,7 +78,50 @@ export function getSavedDoctorCredentials(): DoctorCredentials {
 export function saveDoctorCredentials(creds: DoctorCredentials): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(STORAGE_DOCTOR_DEFAULTS_KEY, JSON.stringify(creds));
+    let existing: Partial<DoctorCredentials> = {};
+    const raw = localStorage.getItem(STORAGE_DOCTOR_DEFAULTS_KEY);
+    if (raw) {
+      try {
+        existing = JSON.parse(raw) || {};
+      } catch {}
+    }
+
+    const merged: DoctorCredentials = {
+      ...DEFAULT_DOCTOR_CREDENTIALS,
+      ...existing,
+      ...creds,
+      doctorSignatureDataUrl:
+        'doctorSignatureDataUrl' in creds
+          ? (creds.doctorSignatureDataUrl ?? null)
+          : (existing.doctorSignatureDataUrl ?? null),
+      doctorStampDataUrl:
+        'doctorStampDataUrl' in creds
+          ? (creds.doctorStampDataUrl ?? null)
+          : (existing.doctorStampDataUrl ?? null)
+    };
+
+    localStorage.setItem(STORAGE_DOCTOR_DEFAULTS_KEY, JSON.stringify(merged));
+
+    // Keep registered user profile in sync when signature or stamp is updated
+    const profile = getStoredUserProfile();
+    if (profile && ('doctorSignatureDataUrl' in creds || 'doctorStampDataUrl' in creds)) {
+      const nextSig =
+        'doctorSignatureDataUrl' in creds
+          ? (creds.doctorSignatureDataUrl || undefined)
+          : profile.digitalSignatureUrl;
+      const nextStamp =
+        'doctorStampDataUrl' in creds
+          ? (creds.doctorStampDataUrl || undefined)
+          : profile.digitalStampUrl;
+
+      if (nextSig !== profile.digitalSignatureUrl || nextStamp !== profile.digitalStampUrl) {
+        saveStoredUserProfile({
+          ...profile,
+          digitalSignatureUrl: nextSig,
+          digitalStampUrl: nextStamp
+        });
+      }
+    }
   } catch (e) {}
 }
 

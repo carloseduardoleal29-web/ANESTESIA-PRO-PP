@@ -52,10 +52,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const itemTitle = shareData?.title || 'AnestesiaPro';
   const itemDescription = shareData?.description || '';
 
-  // Formatted message with title, description and direct link
-  const cleanShareMessage = itemDescription
-    ? `${itemTitle}\n\n${itemDescription}\n\n🔗 ${finalUrl}`
-    : `${itemTitle}\n\n🔗 ${finalUrl}`;
+  // Complete promotional message optimized for WhatsApp statuses (fits comfortably within 700 chars)
+  let displayDesc = (itemDescription || '').trim();
+  if (displayDesc.length > 330) {
+    const cutoff = displayDesc.lastIndexOf(' ', 320);
+    displayDesc = (cutoff > 0 ? displayDesc.slice(0, cutoff) : displayDesc.slice(0, 320)) + '...';
+  }
+  const cleanShareMessage = displayDesc
+    ? `🩺 *${itemTitle}* — AnestesiaPro\n👨‍⚕️ Plataforma Médica de Quirófano (Dr. Carlos Leal).\n\n⚡ *Resumen clínico:*\n${displayDesc}\n\n📲 Accede directamente aquí:\n🔗 ${finalUrl}`
+    : `🩺 *${itemTitle}* — AnestesiaPro\n👨‍⚕️ Plataforma Médica de Quirófano (Dr. Carlos Leal).\n\n📲 Accede directamente aquí:\n🔗 ${finalUrl}`;
 
   // WhatsApp share URL
   const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(cleanShareMessage)}`;

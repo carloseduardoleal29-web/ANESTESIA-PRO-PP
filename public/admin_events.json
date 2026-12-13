@@ -1,5 +1,75 @@
 [
   {
+    "id": "evt-1797173183770-ar91",
+    "type": "explore",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "detail": "Navegación general en el menú principal y módulos",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-13T14:46:23.770Z",
+    "timeMs": 1797173183770
+  },
+  {
+    "id": "evt-1797173174820-43sj",
+    "type": "download",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "detail": "Recurso: res-modulo-preanestesia-consultado (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-13T14:46:14.820Z",
+    "timeMs": 1797173174820
+  },
+  {
+    "id": "evt-1797173174816-gdr6",
+    "type": "explore",
+    "title": "📋 Consulta: Módulo Preanestesia",
+    "detail": "Un usuario ingresó a evaluar pacientes prequirúrgicos",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-13T14:46:14.816Z",
+    "timeMs": 1797173174816
+  },
+  {
+    "id": "evt-1797173174812-8hmz",
+    "type": "explore",
+    "title": "📋 Visita: Módulo Preanestesia",
+    "detail": "Evaluación preoperatoria, ayuno y clasificación ASA",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-13T14:46:14.812Z",
+    "timeMs": 1797173174812
+  },
+  {
+    "id": "evt-1797173174773-2et8",
+    "type": "download",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "detail": "Recurso: res-modulo-preanestesia-consultado (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-13T14:46:14.773Z",
+    "timeMs": 1797173174773
+  },
+  {
+    "id": "evt-1797173174752-m8cl",
+    "type": "explore",
+    "title": "📋 Consulta: Módulo Preanestesia",
+    "detail": "Un usuario ingresó a evaluar pacientes prequirúrgicos",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-13T14:46:14.752Z",
+    "timeMs": 1797173174752
+  },
+  {
+    "id": "evt-1797172936415-d7ph",
+    "type": "explore",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "detail": "Navegación general en el menú principal y módulos",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-13T14:42:16.415Z",
+    "timeMs": 1797172936415
+  },
+  {
     "id": "evt-1790083207281-wel9",
     "type": "visit",
     "title": "🩺 Sesión Clínica Iniciada",

@@ -172,8 +172,8 @@ export const PediatricCalculatorTab: React.FC = () => {
   const ketorolacMg = Number(Math.min(15, weightKg * 0.5).toFixed(1)); // 0.5 mg/kg IV max 15mg
   const ibuprofenMg = Math.round(weightKg * 10); // 10 mg/kg VO
   const paracetamolMg = Math.round(weightKg * 15); // 15 mg/kg VO/IV
-  const dexamethasoneMinMg = Number((weightKg * 0.15).toFixed(2));
-  const dexamethasoneMaxMg = Number((weightKg * 0.5).toFixed(2));
+  const dexametasonaMinMg = Number((weightKg * 0.15).toFixed(2));
+  const dexametasonaMaxMg = Number((weightKg * 0.5).toFixed(2));
   const hydrocortisoneMg = Math.round(weightKg * 2.0);
 
   // Rocuronium: 0.6 mg/kg standard | 1.0 mg/kg RSI | 0.15 mg/kg maintenance
@@ -282,7 +282,13 @@ Paciente: ${ageYears} años (${ageMonths} meses) | Peso: ${weightKg} kg | Volemi
    - 2ª y 3ª hora qx (Mantenimiento + 25% ayuno + 3er espacio): ${hour2TotalFluidMl} mL/h
    - Bolo de rescate volemia (10-20 mL/kg): ${fluidBolus10Ml} - ${fluidBolus20Ml} mL Cristaloides balanceados`;
 
-    navigator.clipboard.writeText(text);
+    try {
+      if (navigator?.clipboard?.writeText) {
+        navigator.clipboard.writeText(text);
+      }
+    } catch (e) {
+      console.warn('Clipboard write prevented:', e);
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   };

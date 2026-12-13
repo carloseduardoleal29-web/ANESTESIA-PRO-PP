@@ -4,7 +4,7 @@ import { SHORT_APP_URL } from '../lib/statsService';
 
 interface WhatsAppShareBannerProps {
   title: string;
-  description: string;
+  description?: string;
   tabParam?: string;
   resourceId?: string;
   shareText?: string;
@@ -13,7 +13,7 @@ interface WhatsAppShareBannerProps {
 
 export const WhatsAppShareBanner: React.FC<WhatsAppShareBannerProps> = ({
   title,
-  description,
+  description = '',
   tabParam,
   resourceId,
   shareText,
@@ -22,7 +22,24 @@ export const WhatsAppShareBanner: React.FC<WhatsAppShareBannerProps> = ({
   const [copied, setCopied] = useState(false);
 
   const fullUrl = tabParam ? `${SHORT_APP_URL}?tab=${tabParam}` : SHORT_APP_URL;
-  const messageToShare = `${shareText || `🩺 Te recomiendo revisar ${title} en AnestesiaPro:`}\n\n${description}\n\n🔗 ${fullUrl}`;
+
+  let messageToShare = '';
+  if (shareText && shareText.trim()) {
+    const trimmed = shareText.trim();
+    if (trimmed.includes('🔗') || trimmed.includes('http')) {
+      messageToShare = trimmed;
+    } else {
+      messageToShare = `${trimmed}\n\n🔗 ${fullUrl}`;
+    }
+  } else {
+    let formattedDesc = (description || '').trim();
+    if (formattedDesc.length > 320) {
+      const lastSpace = formattedDesc.lastIndexOf(' ', 310);
+      formattedDesc = (lastSpace > 0 ? formattedDesc.slice(0, lastSpace) : formattedDesc.slice(0, 310)) + '...';
+    }
+
+    messageToShare = `🩺 *${title}* — AnestesiaPro\n👨‍⚕️ Plataforma Médica de Quirófano (Dr. Carlos Leal).\n${formattedDesc ? `\n⚡ ${formattedDesc}\n` : ''}\n📲 Accede directamente aquí:\n🔗 ${fullUrl}`;
+  }
   const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(messageToShare)}`;
 
   const handleCopyLink = () => {

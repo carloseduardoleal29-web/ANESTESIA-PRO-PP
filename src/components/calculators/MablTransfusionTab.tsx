@@ -50,21 +50,22 @@ export const MablTransfusionTab: React.FC = () => {
     typeLabel = 'Embarazada a término (90 mL/kg)';
   }
 
-  // Total Estimated Blood Volume (EBV)
-  const totalEbv = Math.round(weightKg * ebvFactor);
+  // Total Estimated Blood Volume (EBV) with division safety
+  const safeEbv = Math.max(1, Math.round((weightKg || 0) * ebvFactor));
+  const totalEbv = Math.round((weightKg || 0) * ebvFactor);
 
   // Maximum Allowable Blood Loss (MABL) using Gross Formula
   let mablMl = 0;
   if (inputMode === 'hct') {
     const hctMean = (hctInitial + hctTarget) / 2;
-    mablMl = hctMean > 0 ? Math.max(0, Math.round(totalEbv * ((hctInitial - hctTarget) / hctMean))) : 0;
+    mablMl = hctMean > 0 ? Math.max(0, Math.round(safeEbv * ((hctInitial - hctTarget) / hctMean))) : 0;
   } else {
     const hbMean = (hbInitial + hbTarget) / 2;
-    mablMl = hbMean > 0 ? Math.max(0, Math.round(totalEbv * ((hbInitial - hbTarget) / hbMean))) : 0;
+    mablMl = hbMean > 0 ? Math.max(0, Math.round(safeEbv * ((hbInitial - hbTarget) / hbMean))) : 0;
   }
 
   // Blood loss percentage
-  const lossPercentage = totalEbv > 0 ? Number(((currentLossMl / totalEbv) * 100).toFixed(1)) : 0;
+  const lossPercentage = safeEbv > 0 ? Number(((currentLossMl / safeEbv) * 100).toFixed(1)) : 0;
   const remainingAllowableMl = Math.max(0, mablMl - currentLossMl);
 
   // ATLS Hemorrhagic Shock Classification
@@ -95,14 +96,16 @@ export const MablTransfusionTab: React.FC = () => {
     fluidStrategy = 'ACTIVAR PROTOCOLO DE TRANSFUSIÓN MASIVA (PTM 1:1:1: PRBC, PFC y Plaquetas). Calentador rápido de fluidos, Calcio IV y Ácido Tranexámico.';
   }
 
-  // Red Blood Cell (PRBC) calculation to reach target Hb
-  const hbDelta = Math.max(0, hbTarget - (hbInitial - (currentLossMl / totalEbv) * hbInitial));
-  const prbcUnitsEstimated = Math.max(0, Math.round(hbDelta)); // 1 unit increases Hb ~1 g/dL in 70kg adult
-  const prbcPediatricMl = Math.round(weightKg * 10); // 10-15 mL/kg in pediatric
+  // Red Blood Cell (PRBC) calculation to reach target Hb with NaN/Infinity protection
+  const lossFraction = Math.min(1, Math.max(0, currentLossMl / safeEbv));
+  const estimatedRemainingHb = hbInitial * (1 - lossFraction);
+  const hbDelta = Math.max(0, hbTarget - estimatedRemainingHb);
+  const prbcUnitsEstimated = isFinite(hbDelta) ? Math.max(0, Math.round(hbDelta)) : 0; // 1 unit increases Hb ~1 g/dL in 70kg adult
+  const prbcPediatricMl = Math.round((weightKg || 0) * 10); // 10-15 mL/kg in pediatric
 
   // TXA (Tranexamic Acid) Doses
-  const txaLoadingDose = weightKg < 40 ? `${Math.round(weightKg * 15)} mg IV en 15 min (15 mg/kg)` : '1 g (1000 mg) IV en 10-15 min';
-  const txaMaintDose = weightKg < 40 ? `${Math.round(weightKg * 2)} mg/h por 8 horas (2 mg/kg/h)` : '1 g (1000 mg) en infusión continua por 8 horas (125 mg/h)';
+  const txaLoadingDose = (weightKg || 0) < 40 ? `${Math.round((weightKg || 0) * 15)} mg IV en 15 min (15 mg/kg)` : '1 g (1000 mg) IV en 10-15 min';
+  const txaMaintDose = (weightKg || 0) < 40 ? `${Math.round((weightKg || 0) * 2)} mg/h por 8 horas (2 mg/kg/h)` : '1 g (1000 mg) en infusión continua por 8 horas (125 mg/h)';
 
   // Copy full summary
   const handleCopyMabl = () => {
@@ -124,10 +127,16 @@ Volemia Total Estimada (EBV): ${totalEbv} mL (${ebvFactor} mL/kg)
    - Cristaloides Balanceados (3:1): ${Math.round(currentLossMl * 3)} mL (ó 1.5:1: ${Math.round(currentLossMl * 1.5)} mL)
    - Concentrado de Hematíes (PRBC): ~${prbcUnitsEstimated > 0 ? `${prbcUnitsEstimated} Unidad(es) adulto` : 'Aún no requerido por cálculo'} (${prbcPediatricMl} mL en pediatría)
    - Ácido Tranexámico: Carga ${txaLoadingDose} | Mantenimiento: ${txaMaintDose}
-   - Plasma Fresco Congelado (PFC 10-15 mL/kg): ${Math.round(weightKg * 12)} mL (si coagulopatía o sangrado masivo)
+   - Plasma Fresco Congelado (PFC 10-15 mL/kg): ${Math.round((weightKg || 0) * 12)} mL (si coagulopatía o sangrado masivo)
    - Fibrinógeno meta > 1.5 - 2.0 g/L | Calcio Gluconato 1-2g IV por cada 4 unidades de PRBC (prevención de toxicidad por citrato)`;
 
-    navigator.clipboard.writeText(text);
+    try {
+      if (navigator?.clipboard?.writeText) {
+        navigator.clipboard.writeText(text);
+      }
+    } catch (e) {
+      console.warn('Clipboard write prevented:', e);
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   };

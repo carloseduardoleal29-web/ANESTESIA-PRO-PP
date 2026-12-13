@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="192" height="192" viewBox="0 0 192 192" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg_vademecum" x1="0" y1="0" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#134e4a" />
+      <stop offset="50%" stop-color="#090d16" />
+      <stop offset="100%" stop-color="#042f2e" />
+    </linearGradient>
+    <linearGradient id="border_vademecum" x1="0" y1="0" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14b8a6" />
+      <stop offset="50%" stop-color="#334155" />
+      <stop offset="100%" stop-color="#14b8a6" />
+    </linearGradient>
+    <filter id="glow_vademecum" x="0" y="0" width="192" height="192" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+  </defs>
+
+  <!-- Background Base (Safe Squircle for Maskable Icons) -->
+  <rect x="6" y="6" width="180" height="180" rx="42" fill="url(#bg_vademecum)"/>
+  <rect x="6" y="6" width="180" height="180" rx="42" stroke="url(#border_vademecum)" stroke-width="3"/>
+
+  <!-- Top App Brand Pill -->
+  <rect x="52" y="16" width="88" height="16" rx="8" fill="#0f172a" fill-opacity="0.8" stroke="#14b8a6" stroke-width="1.2"/>
+  <text x="96" y="27.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8" font-weight="900" fill="#14b8a6" text-anchor="middle" letter-spacing="1">ANESTESIAPRO</text>
+
+  <!-- Central Medical Graphic -->
+  <g filter="url(#glow_vademecum)">
+    
+      <!-- Capsule / Medicine Pill -->
+      <rect x="74" y="52" width="44" height="84" rx="22" fill="#0f172a" stroke="#14b8a6" stroke-width="4" transform="rotate(-35 96 94)"/>
+      <path d="M74 94 L118 94" stroke="#2dd4bf" stroke-width="4" transform="rotate(-35 96 94)"/>
+      <path d="M74 52 C74 40 85 40 96 40 C107 40 118 40 118 52 Z" fill="#14b8a6" fill-opacity="0.4" transform="rotate(-35 96 94)"/>
+      <!-- Sparkle -->
+      <polygon points="132,60 135,68 143,71 135,74 132,82 129,74 121,71 129,68" fill="#5eead4"/>
+    
+  </g>
+
+  <!-- Bottom Badge Pill -->
+  <rect x="36" y="152" width="120" height="22" rx="11" fill="#0b1329" stroke="#14b8a6" stroke-width="1.8"/>
+  <text x="96" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="900" fill="#ffffff" text-anchor="middle" letter-spacing="0.5">FARMACOLOGÍA</text>
+</svg>

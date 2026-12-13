@@ -72,11 +72,54 @@ export const CalculatorModule: React.FC = () => {
         </div>
       </div>
 
+      {/* QUICK DIRECT LINK TO PEDIATRIC & SPECIALIZED CALCULATORS */}
+      <div className="bg-gradient-to-r from-amber-500/20 via-slate-900 to-indigo-950 border border-amber-400/40 rounded-2xl p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md">
+        <div className="flex items-center gap-3">
+          <div className="p-2 rounded-xl bg-amber-400 text-slate-950 shrink-0 font-black text-lg">
+            👶
+          </div>
+          <div>
+            <h3 className="text-xs sm:text-sm font-black text-white">¿Necesitas la Calculadora PEDIÁTRICA Anestésica?</h3>
+            <p className="text-[11px] text-slate-300">
+              Cálculo de tubos TET c/s cuff, LMA, Dosis PALS, Inducción, Lidocaína, Clonidina, AINEs, Esteroides y Regla 4-2-1.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'pediatric' } }));
+            }}
+            className="w-full sm:w-auto bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs px-3.5 py-2 rounded-xl shadow-lg transition-all cursor-pointer text-center"
+          >
+            <span>👶 Pediátrica</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'mabl' } }));
+            }}
+            className="w-full sm:w-auto bg-rose-500 hover:bg-rose-400 text-white font-black text-xs px-3.5 py-2 rounded-xl shadow-lg transition-all cursor-pointer text-center"
+          >
+            <span>🩸 MABL Sangre</span>
+          </button>
+        </div>
+      </div>
+
       {/* BANNER PARA COMPARTIR POR WHATSAPP Y REDES */}
       <WhatsAppShareBanner
         title="Calculadora de Inducción Anestésica"
         description="Dosificación farmacológica exacta calculada al instante por peso corporal (mg y mL) para hipnóticos, opioides, relajantes neuromusculares y reversores."
-        shareText="🩺 Colega, te recomiendo revisar la Calculadora de Inducción Anestésica en AnestesiaPro: cálculo exacto de dosis ajustadas por peso en mg y mL para hipnóticos, opioides, relajantes neuromusculares y reversores en quirófano:"
+        shareText={`🩺 *Calculadora de Inducción Anestésica* — AnestesiaPro
+👨‍⚕️ Dosificación rápida y precisa para quirófano (Dr. Carlos Leal).
+
+⚡ *Funciones principales:*
+• Cálculo automático por peso corporal en miligramos (mg) y volumen (mL).
+• Hipnóticos (Propofol, Etomidato, Ketamina), Opioides y Relajantes.
+• Cálculo de reversión con Sugammadex y Neostigmina según grado de bloqueo.
+
+📲 Calcula la inducción exacta de tu paciente:`}
         tabParam="calculadora"
         theme="indigo"
       />

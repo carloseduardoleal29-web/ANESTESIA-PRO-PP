@@ -6,6 +6,7 @@
 
 import { INITIAL_RESOURCES } from '../data/initialEducationResources';
 import { 
+  type CloudResourceRecord,
   getCloudResources, 
   saveCloudResource, 
   deleteCloudResource, 
@@ -39,7 +40,8 @@ export const PROTECTED_RESOURCE_IDS: string[] = [
   'res-aminofilina-teofilina-cppd',
   'res-fona-cricotiroidotomia',
   'res-caso-elaine-bromiley',
-  'res-das-2025-urgencias'
+  'res-das-2025-urgencias',
+  'res-carousel-1794310939986-8d4hg'
 ];
 
 export const DEFAULT_TOMBSTONES: string[] = [
@@ -141,6 +143,41 @@ export function sanitizeResource(item: any): any {
     cleanFileDataUrl = '';
   }
 
+  let cleanCaptions = item.imageCaptions;
+  if (item.id === 'res-carousel-1794310939986-8d4hg') {
+    const aiPlates = [
+      '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
+      '/uploads/1794310939541_Placa_2_calcular_tendencias_4x5.jpg',
+      '/uploads/1794310939542_Placa_3_1_anticipacion_hemo_4x5.jpg',
+      '/uploads/1794310939543_Placa_4_2_precision_farmaco_4x5.jpg',
+      '/uploads/1794310939544_Placa_5_1_resolver_el_impre_4x5.jpg',
+      '/uploads/1794310939545_Placa_6_2_juicio_clinico_b_4x5.jpg',
+      '/uploads/1794310939546_Placa_7_ventajas_vs_desvent_4x5.jpg',
+      '/uploads/1794310939547_Placa_8_los_algoritmos_no_so_4x5.jpg',
+      '/uploads/1794310939548_Placa_9_amenaza_o_evolucion_4x5.jpg'
+    ];
+    const aiCaptions = [
+      'Placa 1 la inteligencia art 4x5',
+      'Placa 2 calcular tendencias 4x5',
+      'Placa 3 1 anticipacion hemo 4x5',
+      'Placa 4 2 precision farmaco 4x5',
+      'Placa 5 1 resolver el impre 4x5',
+      'Placa 6 2 juicio clinico b 4x5',
+      'Placa 7 ventajas vs desvent 4x5',
+      'Placa 8 los algoritmos no so 4x5',
+      'Placa 9 amenaza o evolucion 4x5'
+    ];
+    if (cleanImages.length < 9) {
+      cleanImages = [...aiPlates];
+    }
+    if (!cleanCaptions || cleanCaptions.length < 9) {
+      cleanCaptions = [...aiCaptions];
+    }
+    if (!cleanUrl) {
+      cleanUrl = aiPlates[0];
+    }
+  }
+
   const isCarousel = Boolean(item.isCarousel || cleanImages.length > 1 || cleanImagesData.length > 1);
   const fileSize = isCarousel && cleanImages.length > 1 ? `${cleanImages.length} láminas HD` : item.fileSize;
 
@@ -149,6 +186,7 @@ export function sanitizeResource(item: any): any {
     url: cleanUrl,
     images: cleanImages,
     imagesData: cleanImagesData,
+    imageCaptions: cleanCaptions,
     fileDataUrl: cleanFileDataUrl,
     isCarousel,
     fileSize
@@ -404,17 +442,28 @@ export async function loadStoredResources(): Promise<any[]> {
               resourceMap.set(item.id, item);
             } else {
               const existing = resourceMap.get(item.id);
+              const existingImages = Array.isArray(existing.images) ? existing.images : [];
+              const itemImages = Array.isArray(item.images) ? item.images : [];
+              const resolvedImages = existingImages.length >= itemImages.length ? existingImages : itemImages;
+
+              const existingCaptions = Array.isArray(existing.imageCaptions) ? existing.imageCaptions : [];
+              const itemCaptions = Array.isArray(item.imageCaptions) ? item.imageCaptions : [];
+              const resolvedCaptions = existingCaptions.length >= itemCaptions.length ? existingCaptions : itemCaptions;
+
               resourceMap.set(item.id, {
                 ...item,
                 ...existing,
                 fileDataUrl: existing.fileDataUrl || item.fileDataUrl,
-                images: (Array.isArray(existing.images) && existing.images.length > 0) ? existing.images : item.images,
-                imagesData: (Array.isArray(existing.imagesData) && existing.imagesData.length > 0) ? existing.imagesData : item.imagesData
+                images: resolvedImages,
+                imagesData: (Array.isArray(existing.imagesData) && existing.imagesData.length > 0) ? existing.imagesData : item.imagesData,
+                imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
+                isCarousel: Boolean(item.isCarousel || existing.isCarousel || resolvedImages.length > 1)
               });
             }
           }
         }
-        if (cleaned.length !== parsed.length) {
+        const needsResave = cleaned.length !== parsed.length || parsed.some((p: any) => p && p.id === 'res-carousel-1794310939986-8d4hg' && (p.images?.length || 0) < 9);
+        if (needsResave) {
           localStorage.setItem(PRIMARY_LOCAL_KEY, JSON.stringify(cleaned));
         }
       }
@@ -588,12 +637,24 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
         const hasServerUrl = Boolean(item.url && item.url.trim() !== '');
         const isPhotoDeleted = Boolean(item.photoDeleted || (!hasServerImages && !hasServerUrl));
 
+        const existingImages = Array.isArray(existing.images) ? existing.images : [];
+        const serverImages = Array.isArray(item.images) ? item.images : [];
+        const resolvedImages = isPhotoDeleted
+          ? []
+          : (serverImages.length >= existingImages.length ? (hasServerImages ? serverImages : existingImages) : existingImages);
+
+        const existingCaptions = Array.isArray(existing.imageCaptions) ? existing.imageCaptions : [];
+        const serverCaptions = Array.isArray(item.imageCaptions) ? item.imageCaptions : [];
+        const resolvedCaptions = serverCaptions.length >= existingCaptions.length ? serverCaptions : existingCaptions;
+
         map.set(item.id, {
           ...existing,
           ...item, // Server overrides built-in defaults
-          url: isPhotoDeleted ? '' : (item.url || ''),
-          images: isPhotoDeleted ? [] : (hasServerImages ? item.images : []),
-          imagesData: isPhotoDeleted ? [] : (Array.isArray(item.imagesData) ? item.imagesData : []),
+          url: isPhotoDeleted ? '' : (item.url || (resolvedImages.length > 0 ? resolvedImages[0] : '')),
+          images: isPhotoDeleted ? [] : resolvedImages,
+          imagesData: isPhotoDeleted ? [] : (Array.isArray(item.imagesData) ? item.imagesData : (existing.imagesData || [])),
+          imageCaptions: isPhotoDeleted ? [] : (resolvedCaptions.length > 0 ? resolvedCaptions : undefined),
+          isCarousel: Boolean(item.isCarousel || existing.isCarousel || resolvedImages.length > 1),
           fileDataUrl: isPhotoDeleted ? '' : (item.fileDataUrl || ''),
           photoDeleted: isPhotoDeleted,
           updatedAt: item.updatedAt || existing.updatedAt || new Date().toISOString()
@@ -632,6 +693,17 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
           continue;
         }
 
+        const existingImages = Array.isArray(existing.images) ? existing.images : [];
+        const localImages = Array.isArray(item.images) ? item.images : [];
+        // If not photoDeleted, NEVER allow local or server with fewer images to destroy a richer carousel
+        const resolvedImages = (existingImages.length >= localImages.length && existingImages.length > 0)
+          ? existingImages
+          : (localImages.length > 0 ? localImages : existingImages);
+
+        const existingCaptions = Array.isArray(existing.imageCaptions) ? existing.imageCaptions : [];
+        const localCaptions = Array.isArray(item.imageCaptions) ? item.imageCaptions : [];
+        const resolvedCaptions = existingCaptions.length >= localCaptions.length ? existingCaptions : localCaptions;
+
         const serverTime = existing.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
         const localTime = item.updatedAt ? new Date(item.updatedAt).getTime() : 0;
 
@@ -642,7 +714,9 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
             ...item,
             fileDataUrl: item.fileDataUrl || existing.fileDataUrl,
             imagesData: (Array.isArray(item.imagesData) && item.imagesData.length > 0) ? item.imagesData : existing.imagesData,
-            images: (Array.isArray(item.images) && item.images.length > 0) ? item.images : existing.images,
+            images: resolvedImages,
+            imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
+            isCarousel: Boolean(item.isCarousel || existing.isCarousel || resolvedImages.length > 1),
             photoDeleted: false,
             updatedAt: item.updatedAt
           });
@@ -651,10 +725,6 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
           const resolvedImagesData = (Array.isArray(existing.imagesData) && existing.imagesData.length > 0)
             ? existing.imagesData
             : ((Array.isArray(item.imagesData) && item.imagesData.length > 0) ? item.imagesData : []);
-
-          const resolvedImages = (Array.isArray(existing.images) && existing.images.length > 0)
-            ? existing.images
-            : ((Array.isArray(item.images) && item.images.length > 0) ? item.images : []);
 
           const resolvedFileDataUrl = existing.fileDataUrl || item.fileDataUrl || '';
           const resolvedUrl = existing.photoDeleted
@@ -668,6 +738,8 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
             fileDataUrl: existing.photoDeleted ? '' : resolvedFileDataUrl,
             imagesData: existing.photoDeleted ? [] : resolvedImagesData,
             images: existing.photoDeleted ? [] : resolvedImages,
+            imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
+            isCarousel: Boolean(item.isCarousel || existing.isCarousel || resolvedImages.length > 1),
             photoDeleted: existing.photoDeleted
           });
         }
@@ -755,12 +827,22 @@ export async function fetchServerResources(): Promise<{ resources: any[]; delete
     return null;
   };
 
-  // Run in parallel with strict timeout limits (Express API is primary and fastest, <100ms)
-  const [apiRes, cloudRes, staticRes] = await Promise.allSettled([
+  // Try fast Express API + static JSON first; only fall back to client Firestore if API fails or is empty
+  const [apiRes, staticRes] = await Promise.allSettled([
     withTimeout(fetchApi(), 2500, null),
-    withTimeout(fetchCloud(), 1200, null),
     withTimeout(fetchStatic(), 2000, null)
   ]);
+
+  let cloudFallback: { resources: CloudResourceRecord[]; deletedIds: string[] } | null = null;
+  const apiHasResources =
+    apiRes.status === 'fulfilled' &&
+    apiRes.value &&
+    Array.isArray(apiRes.value.resources) &&
+    apiRes.value.resources.length > 0;
+
+  if (!apiHasResources) {
+    cloudFallback = await withTimeout(fetchCloud(), 2000, null);
+  }
 
   const protectedSet = new Set<string>(PROTECTED_RESOURCE_IDS);
 
@@ -781,11 +863,21 @@ export async function fetchServerResources(): Promise<{ resources: any[]; delete
           if (!existing) {
             mergedMap.set(sanitized.id, sanitized);
           } else {
+            const existingImages = Array.isArray(existing.images) ? existing.images : [];
+            const sanitizedImages = Array.isArray(sanitized.images) ? sanitized.images : [];
+            const resolvedImages = existingImages.length >= sanitizedImages.length ? existingImages : sanitizedImages;
+
+            const existingCaptions = Array.isArray(existing.imageCaptions) ? existing.imageCaptions : [];
+            const sanitizedCaptions = Array.isArray(sanitized.imageCaptions) ? sanitized.imageCaptions : [];
+            const resolvedCaptions = existingCaptions.length >= sanitizedCaptions.length ? existingCaptions : sanitizedCaptions;
+
             mergedMap.set(sanitized.id, {
               ...sanitized,
               ...existing,
-              images: (existing.images && existing.images.length > 0) ? existing.images : sanitized.images,
+              images: resolvedImages,
               imagesData: (existing.imagesData && existing.imagesData.length > 0) ? existing.imagesData : sanitized.imagesData,
+              imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
+              isCarousel: Boolean(sanitized.isCarousel || existing.isCarousel || resolvedImages.length > 1),
               fileDataUrl: existing.fileDataUrl || sanitized.fileDataUrl
             });
           }
@@ -797,8 +889,8 @@ export async function fetchServerResources(): Promise<{ resources: any[]; delete
   if (apiRes.status === 'fulfilled' && apiRes.value && Array.isArray(apiRes.value.resources)) {
     addResources(apiRes.value.resources, apiRes.value.deletedIds || []);
   }
-  if (cloudRes.status === 'fulfilled' && cloudRes.value && Array.isArray(cloudRes.value.resources)) {
-    addResources(cloudRes.value.resources, cloudRes.value.deletedIds || []);
+  if (cloudFallback && Array.isArray(cloudFallback.resources)) {
+    addResources(cloudFallback.resources, cloudFallback.deletedIds || []);
   }
   if (staticRes.status === 'fulfilled' && staticRes.value && Array.isArray(staticRes.value.resources)) {
     addResources(staticRes.value.resources, staticRes.value.deletedIds || []);

@@ -5,12 +5,15 @@ import {
   RotateCcw, Sparkles, Eye, Share2, ExternalLink, X, BarChart2, KeyRound,
   HeartPulse, Activity, Thermometer, Pill, Clock, Droplets, ShieldCheck, 
   PlusCircle, Check, Trash2, Zap, Printer, ShieldAlert, FileDown,
-  Save, Building2, Copy, ChevronDown, ChevronUp, Search, ListChecks
+  Save, Building2, Copy, ChevronDown, ChevronUp, Search, ListChecks,
+  Smartphone, MessageCircle, Award, PenTool
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import { recordGlobalDownload, recordPreanesthesiaUsage, getGlobalStats, AppStats } from '../lib/statsService';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
 import { CapriniRiskModal } from './CapriniRiskModal';
+import { DigitalSignatureCanvas } from './preanesthesia/DigitalSignatureCanvas';
+import { DoctorStampModal } from './preanesthesia/DoctorStampModal';
 import { 
   ANTECEDENTS_DROPDOWN_OPTIONS, 
   evaluateCapriniScore, 
@@ -27,12 +30,33 @@ import {
   isLetterheadConfigured
 } from '../lib/preanesthesiaStorage';
 import { LOGO_SHIELD_BASE64 } from '../lib/logoData';
+import { isUserRegistered, getStoredUserProfile } from '../lib/userRegistrationService';
 
 const getCurrentTimeString = () => {
   const now = new Date();
   const hours = String(now.getHours()).padStart(2, '0');
   const minutes = String(now.getMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
+};
+
+const getSavedSignatureScale = (): 'normal' | 'large' | 'extraLarge' | 'jumbo' => {
+  if (typeof window === 'undefined') return 'extraLarge';
+  try {
+    const saved = localStorage.getItem('anestesiapro_doctor_signature_scale');
+    if (saved === 'normal' || saved === 'large' || saved === 'extraLarge' || saved === 'jumbo') {
+      return saved;
+    }
+  } catch {}
+  return 'extraLarge';
+};
+
+const getSavedSignatureZoom = (): number => {
+  if (typeof window === 'undefined') return 115;
+  try {
+    const saved = Number(localStorage.getItem('anestesiapro_doctor_signature_zoom'));
+    if (saved && !Number.isNaN(saved)) return saved;
+  } catch {}
+  return 115;
 };
 
 const initialFormData: PreanesthesiaData = {
@@ -120,7 +144,7 @@ const initialFormData: PreanesthesiaData = {
 
 export const PreanesthesiaModule: React.FC = () => {
   const [formData, setFormData] = useState<PreanesthesiaData>(() => {
-    const creds = typeof window !== 'undefined' ? getSavedDoctorCredentials() : { doctorName: '', doctorCedula: '', doctorLicense: '', doctorPhone: '' };
+    const creds = typeof window !== 'undefined' ? getSavedDoctorCredentials() : { doctorName: '', doctorCedula: '', doctorLicense: '', doctorPhone: '', doctorSignatureDataUrl: null, doctorStampDataUrl: null };
     const letterhead = typeof window !== 'undefined' ? getActiveLetterhead() : null;
     return {
       ...initialFormData,
@@ -128,6 +152,10 @@ export const PreanesthesiaModule: React.FC = () => {
       cedula: creds.doctorCedula || '',
       matricula: creds.doctorLicense || '',
       telefono: creds.doctorPhone || '',
+      doctorSignatureDataUrl: creds.doctorSignatureDataUrl || null,
+      doctorStampDataUrl: creds.doctorStampDataUrl || null,
+      doctorSignatureScale: typeof window !== 'undefined' ? getSavedSignatureScale() : 'extraLarge',
+      doctorSignatureZoom: typeof window !== 'undefined' ? getSavedSignatureZoom() : 115,
       ...(letterhead ? {
         hospitalName: letterhead.hospitalName,
         hospitalDepartment: letterhead.department,
@@ -145,6 +173,9 @@ export const PreanesthesiaModule: React.FC = () => {
   const [riskLevel, setRiskLevel] = useState<'low' | 'moderate' | 'high'>('low');
   const [isCapriniModalOpen, setIsCapriniModalOpen] = useState<boolean>(false);
   const [doctorSavedNotice, setDoctorSavedNotice] = useState<boolean>(false);
+  const [showStampModal, setShowStampModal] = useState<boolean>(false);
+  const [showTopSigStampPanel, setShowTopSigStampPanel] = useState<boolean>(true);
+  const [sigStampNotice, setSigStampNotice] = useState<string | null>(null);
 
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [pdfBlobData, setPdfBlobData] = useState<Blob | null>(null);
@@ -157,7 +188,37 @@ export const PreanesthesiaModule: React.FC = () => {
   const [planCategoryFilter, setPlanCategoryFilter] = useState<string>('all');
   const [isPlanDropdownOpen, setIsPlanDropdownOpen] = useState<boolean>(true);
   const [planSearchQuery, setPlanSearchQuery] = useState<string>('');
+  const [isRegisteredDoctor, setIsRegisteredDoctor] = useState<boolean>(() => {
+    try {
+      return isUserRegistered();
+    } catch {
+      return false;
+    }
+  });
   const currentDocRef = useRef<jsPDF | null>(null);
+
+  useEffect(() => {
+    const syncRegisteredProfile = () => {
+      const reg = isUserRegistered();
+      setIsRegisteredDoctor(reg);
+      if (reg) {
+        const profile = getStoredUserProfile();
+        if (profile && profile.fullName) {
+          setFormData(prev => ({
+            ...prev,
+            anestesio: profile.fullName || prev.anestesio,
+            cedula: profile.idNumber && profile.idNumber !== 'V-REGISTRADO' ? profile.idNumber : prev.cedula,
+            matricula: profile.medicalLicenseNumber || prev.matricula,
+            telefono: profile.phone || prev.telefono,
+            doctorSignatureDataUrl: profile.digitalSignatureUrl || prev.doctorSignatureDataUrl || null,
+            doctorStampDataUrl: profile.digitalStampUrl || prev.doctorStampDataUrl || null
+          }));
+        }
+      }
+    };
+    window.addEventListener('anestesiapro_user_profile_updated', syncRegisteredProfile);
+    return () => window.removeEventListener('anestesiapro_user_profile_updated', syncRegisteredProfile);
+  }, []);
 
   // Sync letterhead and saved doctor credentials on mount
   useEffect(() => {
@@ -170,6 +231,10 @@ export const PreanesthesiaModule: React.FC = () => {
       cedula: prev.cedula || creds.doctorCedula || '',
       matricula: prev.matricula || creds.doctorLicense || 'MP-84920 / CM-4521',
       telefono: prev.telefono || creds.doctorPhone || '04243291438',
+      doctorSignatureDataUrl: prev.doctorSignatureDataUrl || creds.doctorSignatureDataUrl || null,
+      doctorStampDataUrl: prev.doctorStampDataUrl || creds.doctorStampDataUrl || null,
+      doctorSignatureScale: prev.doctorSignatureScale || getSavedSignatureScale(),
+      doctorSignatureZoom: prev.doctorSignatureZoom || getSavedSignatureZoom(),
       hospitalName: isCustom ? letterhead.hospitalName : 'FORMATO DE EVALUACIÓN PREANESTÉSICA',
       hospitalDepartment: isCustom ? letterhead.department : 'ANESTESIA PRO',
       hospitalAddress: isCustom ? letterhead.address : 'Fundador Dr. Carlos Leal',
@@ -580,7 +645,7 @@ export const PreanesthesiaModule: React.FC = () => {
   };
 
   const handleClear = () => {
-    setFormData({
+    setFormData(prev => ({
       nombre: '',
       cedulaPaciente: '',
       direccion: '',
@@ -645,11 +710,23 @@ export const PreanesthesiaModule: React.FC = () => {
       capriniProfilaxis: 'Deambulación temprana y frecuente.',
       capriniSelectedItems: [],
       recomendaciones: '',
-      anestesio: '',
-      cedula: '',
-      matricula: '',
-      telefono: ''
-    });
+      anestesio: prev.anestesio || '',
+      cedula: prev.cedula || '',
+      matricula: prev.matricula || '',
+      telefono: prev.telefono || '',
+      doctorSignatureDataUrl: prev.doctorSignatureDataUrl || null,
+      doctorStampDataUrl: prev.doctorStampDataUrl || null,
+      doctorSignatureScale: prev.doctorSignatureScale || getSavedSignatureScale(),
+      doctorSignatureZoom: prev.doctorSignatureZoom || getSavedSignatureZoom(),
+      hospitalName: prev.hospitalName,
+      hospitalDepartment: prev.hospitalDepartment,
+      hospitalAddress: prev.hospitalAddress,
+      hospitalCityCountry: prev.hospitalCityCountry,
+      hospitalPhone: prev.hospitalPhone,
+      hospitalLogoBase64: prev.hospitalLogoBase64,
+      specialistLogoBase64: prev.specialistLogoBase64,
+      themeColor: prev.themeColor
+    }));
   };
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -760,10 +837,46 @@ export const PreanesthesiaModule: React.FC = () => {
       doctorName: formData.anestesio,
       doctorCedula: formData.cedula,
       doctorLicense: formData.matricula,
-      doctorPhone: formData.telefono
+      doctorPhone: formData.telefono,
+      doctorSignatureDataUrl: formData.doctorSignatureDataUrl ?? null,
+      doctorStampDataUrl: formData.doctorStampDataUrl ?? null
     });
     setDoctorSavedNotice(true);
     setTimeout(() => setDoctorSavedNotice(false), 3000);
+  };
+
+  const handleSaveDoctorSignature = (dataUrl: string | null) => {
+    setFormData(prev => ({
+      ...prev,
+      doctorSignatureDataUrl: dataUrl
+    }));
+    const existing = getSavedDoctorCredentials();
+    saveDoctorCredentials({
+      doctorName: formData.anestesio || existing.doctorName,
+      doctorCedula: formData.cedula || existing.doctorCedula,
+      doctorLicense: formData.matricula || existing.doctorLicense,
+      doctorPhone: formData.telefono || existing.doctorPhone,
+      doctorSignatureDataUrl: dataUrl
+    });
+    setSigStampNotice(dataUrl ? '✓ Firma digital guardada y lista para tu PDF' : 'Firma digital removida');
+    setTimeout(() => setSigStampNotice(null), 3500);
+  };
+
+  const handleSaveDoctorStamp = (dataUrl: string | null) => {
+    setFormData(prev => ({
+      ...prev,
+      doctorStampDataUrl: dataUrl
+    }));
+    const existing = getSavedDoctorCredentials();
+    saveDoctorCredentials({
+      doctorName: formData.anestesio || existing.doctorName,
+      doctorCedula: formData.cedula || existing.doctorCedula,
+      doctorLicense: formData.matricula || existing.doctorLicense,
+      doctorPhone: formData.telefono || existing.doctorPhone,
+      doctorStampDataUrl: dataUrl
+    });
+    setSigStampNotice(dataUrl ? '✓ Sello digitalizado guardado y listo para tu PDF' : 'Sello digitalizado removido');
+    setTimeout(() => setSigStampNotice(null), 3500);
   };
 
   return (
@@ -803,6 +916,33 @@ export const PreanesthesiaModule: React.FC = () => {
 
           <div className="flex flex-wrap gap-2">
             <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts', { detail: { key: 'preanesthesia' } }));
+              }}
+              className="flex items-center gap-1.5 bg-gradient-to-r from-cyan-600 via-indigo-600 to-purple-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-black px-3.5 py-2 rounded-xl text-xs shadow-lg shadow-cyan-900/40 transition-all cursor-pointer active:scale-95 border border-cyan-400/40"
+              title="Colocar ícono de acceso directo de Preanestesia en la pantalla de inicio de tu celular"
+            >
+              <Smartphone className="w-4 h-4 text-cyan-200 animate-pulse" />
+              <span>📲 Acceso Móvil</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTopSigStampPanel(v => !v)}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer border ${
+                showTopSigStampPanel
+                  ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-lg'
+                  : 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border-amber-400/50'
+              }`}
+              title="Configurar o editar Firma Digital y Sello Médico para el PDF"
+            >
+              <PenTool className="w-3.5 h-3.5" />
+              <span>Firma & Sello PDF</span>
+              {(formData.doctorSignatureDataUrl || formData.doctorStampDataUrl) && (
+                <Check className="w-3.5 h-3.5 text-emerald-300" />
+              )}
+            </button>
+            <button
               onClick={loadSampleData}
               className="flex items-center gap-2 bg-blue-600/40 hover:bg-blue-600/60 text-white border border-blue-400/40 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer"
             >
@@ -824,12 +964,198 @@ export const PreanesthesiaModule: React.FC = () => {
         </div>
       </div>
 
+      {/* ACCESO DIRECTO ARRIBA: FIRMA DIGITAL Y SELLO MÉDICO PARA EL PDF */}
+      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-amber-950/40 border-2 border-amber-500/50 rounded-2xl p-4 shadow-lg space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/40 shrink-0">
+              <PenTool className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="text-xs sm:text-sm font-black text-white">
+                  Firma Digital y Sello Médico Digitalizado (PDF)
+                </h4>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  formData.doctorSignatureDataUrl
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}>
+                  {formData.doctorSignatureDataUrl ? '✓ Firma Lista' : 'Firma pendiente'}
+                </span>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  formData.doctorStampDataUrl
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}>
+                  {formData.doctorStampDataUrl ? '✓ Sello Listo' : 'Sello pendiente'}
+                </span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
+                Configura aquí tu firma manuscrita o caligráfica y tu sello médico húmedo para que salgan impresos en el PDF de cada evaluación.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowTopSigStampPanel(v => !v)}
+              className="flex items-center gap-1.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-black text-xs px-3.5 py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
+            >
+              <PenTool className="w-3.5 h-3.5" />
+              <span>{showTopSigStampPanel ? 'Ocultar Editor Firma & Sello' : 'Editar Firma y Sello'}</span>
+              {showTopSigStampPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowStampModal(true)}
+              className="flex items-center gap-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs px-3.5 py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>{formData.doctorStampDataUrl ? 'Editar Sello' : '+ Crear / Subir Sello'}</span>
+            </button>
+          </div>
+        </div>
+
+        {sigStampNotice && (
+          <div className="text-xs font-bold text-emerald-300 bg-emerald-950/70 border border-emerald-500/40 px-3 py-2 rounded-xl">
+            {sigStampNotice}
+          </div>
+        )}
+
+        {showTopSigStampPanel && (
+          <div className="pt-3 border-t border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4 items-start animate-fadeIn">
+            <DigitalSignatureCanvas
+              title="Firma Digital del Médico"
+              subtitle="Dibuja con tu dedo/ratón o autogenera una firma caligráfica"
+              signerName={formData.anestesio || 'Dr. Carlos Leal'}
+              initialSignatureDataUrl={formData.doctorSignatureDataUrl || null}
+              onSaveSignature={handleSaveDoctorSignature}
+              accentColor="border-cyan-500/60"
+              selectedScale={
+                (formData.doctorSignatureScale === 'gigante'
+                  ? 'jumbo'
+                  : formData.doctorSignatureScale === 'normal' ||
+                      formData.doctorSignatureScale === 'large' ||
+                      formData.doctorSignatureScale === 'extraLarge' ||
+                      formData.doctorSignatureScale === 'jumbo'
+                    ? formData.doctorSignatureScale
+                    : 'extraLarge')
+              }
+              onScaleChange={(scale) => setFormData(prev => ({ ...prev, doctorSignatureScale: scale }))}
+              selectedZoom={formData.doctorSignatureZoom || 115}
+              onZoomChange={(zoom) => setFormData(prev => ({ ...prev, doctorSignatureZoom: zoom }))}
+            />
+
+            <div className="p-4 bg-slate-950/90 rounded-2xl border border-amber-500/40 shadow-md space-y-3 h-full flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+                      <Award className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-black text-white">Sello Húmedo Digitalizado</h4>
+                      <p className="text-[11px] text-slate-400">Autogenerado o foto de tu sello con fondo transparente</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-slate-900 rounded-xl border border-slate-800 p-2.5 min-h-[104px] flex items-center justify-center overflow-hidden">
+                  {formData.doctorStampDataUrl ? (
+                    <div className="bg-white rounded-lg p-2.5 max-h-28 w-full flex items-center justify-center shadow-inner overflow-hidden">
+                      <img
+                        src={formData.doctorStampDataUrl}
+                        alt="Sello Médico Digitalizado"
+                        className="max-h-20 object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-center p-2 space-y-1">
+                      <p className="text-slate-400 text-xs italic">Sin sello digitalizado configurado</p>
+                      <p className="text-[10px] text-slate-500">Haz clic abajo para crear un sello oficial o subir foto de tu sello físico</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowStampModal(true)}
+                  className="flex-1 py-2.5 px-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs rounded-xl transition-all cursor-pointer shadow-md flex items-center justify-center gap-1.5 active:scale-95"
+                >
+                  <Award className="w-4 h-4" />
+                  <span>{formData.doctorStampDataUrl ? 'Cambiar o Editar Sello' : '+ Crear o Subir Sello Digitalizado'}</span>
+                </button>
+
+                {formData.doctorStampDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveDoctorStamp(null)}
+                    className="py-2.5 px-3 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs rounded-xl transition-all cursor-pointer"
+                  >
+                    Quitar
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* BANNER ACCESO DIRECTO MÓVIL DEDICADO A PREANESTESIA */}
+      <div className="bg-gradient-to-r from-cyan-950/80 via-slate-900 to-indigo-950/70 border border-cyan-500/40 rounded-2xl p-3.5 sm:p-4 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="p-2.5 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 shrink-0 mt-0.5">
+            <Smartphone className="w-5 h-5 text-cyan-300" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="text-xs sm:text-sm font-black text-white">
+                ¿Utilizas con frecuencia la Evaluación Preanestésica en el hospital?
+              </h4>
+              <span className="text-[10px] font-black bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 px-2 py-0.5 rounded-full">
+                Acceso en 1 toque
+              </span>
+            </div>
+            <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
+              Agrégalo directamente a la pantalla de tu celular con su propio ícono para abrir el formato e informe oficial en PDF al instante.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 self-start md:self-center">
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts', { detail: { key: 'preanesthesia' } }));
+            }}
+            className="flex items-center gap-1.5 bg-gradient-to-r from-cyan-500 to-indigo-500 hover:from-cyan-400 hover:to-indigo-400 text-slate-950 font-black text-xs px-3.5 py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Colocar en mi Celular</span>
+          </button>
+        </div>
+      </div>
+
       {/* BANNER PARA COMPARTIR POR WHATSAPP Y REDES */}
       <WhatsAppShareBanner
         title="Formato de Evaluación Preanestésica Digital con Informe PDF"
         description="Evaluación clínica preoperatoria completa: cálculo automático de riesgo de vía aérea (EGRI), predictores clínicos y generación inmediata de informe médico oficial en PDF listo para firmar e imprimir."
         tabParam="preanestesia"
-        shareText="🩺 Colega, te recomiendo revisar el Formato de Evaluación Preanestésica Digital en AnestesiaPro: cálculo automático del índice EGRI de vía aérea, predictores clínicos y exportación inmediata del informe médico oficial en PDF:"
+        shareText={`🩺 *Evaluación Preanestésica Digital con Informe PDF* — AnestesiaPro
+👨‍⚕️ Sistema de consulta preoperatoria de alta precisión (Dr. Carlos Leal).
+
+⚡ *Ventajas para tu práctica quirúrgica:*
+• Anamnesis completa, antecedentes patológicos y quirúrgicos estandarizados.
+• Cálculo automático de riesgo de intubación con Índice EGRI (El-Ganzouri).
+• Generación inmediata de informe médico oficial en PDF con firma digital.
+• Listo para imprimir, archivar en historia médica o enviar al paciente.
+
+📲 Realiza tu evaluación preanestésica aquí:`}
         theme="cyan"
       />
 
@@ -2939,8 +3265,143 @@ export const PreanesthesiaModule: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* Firma Digital del Médico & Sello Digitalizado para PDF */}
+            <div className="pt-4 mt-2 border-t border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 flex items-center justify-center shrink-0">
+                    <PenTool className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs sm:text-sm font-black text-white">
+                      Firma Digital y Sello Médico Digitalizado para el PDF
+                    </h4>
+                    <p className="text-[11px] text-slate-400">
+                      Se imprimen automáticamente sobre tu firma en la historia preanestésica PDF y se guardan en este equipo.
+                    </p>
+                  </div>
+                </div>
+                {sigStampNotice && (
+                  <span className="text-[11px] font-bold text-emerald-300 bg-emerald-950/80 border border-emerald-500/30 px-2.5 py-1 rounded-full">
+                    {sigStampNotice}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                <DigitalSignatureCanvas
+                  title="Firma Digital del Médico"
+                  subtitle="Dibuja con tu dedo/ratón o autogenera una firma caligráfica"
+                  signerName={formData.anestesio || 'Dr. Carlos Leal'}
+                  initialSignatureDataUrl={formData.doctorSignatureDataUrl || null}
+                  onSaveSignature={handleSaveDoctorSignature}
+                  accentColor="border-cyan-500/60"
+                  selectedScale={
+                    (formData.doctorSignatureScale === 'gigante'
+                      ? 'jumbo'
+                      : formData.doctorSignatureScale === 'normal' ||
+                          formData.doctorSignatureScale === 'large' ||
+                          formData.doctorSignatureScale === 'extraLarge' ||
+                          formData.doctorSignatureScale === 'jumbo'
+                        ? formData.doctorSignatureScale
+                        : 'extraLarge')
+                  }
+                  onScaleChange={(scale) => setFormData(prev => ({ ...prev, doctorSignatureScale: scale }))}
+                  selectedZoom={formData.doctorSignatureZoom || 115}
+                  onZoomChange={(zoom) => setFormData(prev => ({ ...prev, doctorSignatureZoom: zoom }))}
+                />
+
+                {/* Sello Profesional Digitalizado del Médico */}
+                <div className="p-4 bg-slate-900/90 rounded-2xl border border-amber-500/40 shadow-md space-y-3 h-full flex flex-col justify-between">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+                          <Award className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-black text-white">Sello Húmedo Digitalizado</h4>
+                          <p className="text-[11px] text-slate-400">Autogenerado o foto real con fondo transparente</p>
+                        </div>
+                      </div>
+                      {formData.doctorStampDataUrl && (
+                        <span className="text-[10px] text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded-full border border-emerald-500/30 font-bold shrink-0">
+                          ✓ Activo en PDF
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="bg-slate-950 rounded-xl border border-slate-800 p-2.5 min-h-[104px] flex items-center justify-center overflow-hidden">
+                      {formData.doctorStampDataUrl ? (
+                        <div className="bg-white rounded-lg p-2.5 max-h-28 w-full flex items-center justify-center shadow-inner overflow-hidden">
+                          <img
+                            src={formData.doctorStampDataUrl}
+                            alt="Sello Médico Digitalizado"
+                            className="max-h-20 object-contain"
+                          />
+                        </div>
+                      ) : (
+                        <div className="text-center p-2 space-y-1">
+                          <p className="text-slate-400 text-xs italic">Sin sello digitalizado configurado</p>
+                          <p className="text-[10px] text-slate-500">Puedes crear un sello oficial rectangular/ovalado o subir la foto de tu sello húmedo</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowStampModal(true)}
+                      className="flex-1 py-2.5 px-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs rounded-xl transition-all cursor-pointer shadow-md flex items-center justify-center gap-1.5 active:scale-95"
+                    >
+                      <Award className="w-4 h-4" />
+                      <span>{formData.doctorStampDataUrl ? 'Cambiar o Editar Sello' : '+ Crear o Subir Sello Digitalizado'}</span>
+                    </button>
+
+                    {formData.doctorStampDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => handleSaveDoctorStamp(null)}
+                        className="py-2.5 px-3 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs rounded-xl transition-all cursor-pointer"
+                      >
+                        Quitar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
+
+        {/* Contextual non-blocking registration invitation right before PDF generation */}
+        {!isRegisteredDoctor && (
+          <div className="bg-gradient-to-r from-slate-900 via-cyan-950/80 to-emerald-950/70 border border-cyan-500/35 rounded-2xl p-4 shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/30 text-cyan-300 flex items-center justify-center shrink-0 mt-0.5">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div className="space-y-0.5">
+                <p className="text-xs sm:text-sm font-extrabold text-white">
+                  ¿Quieres que tu nombre, matrícula y firma salgan automáticamente en tus PDF?
+                </p>
+                <p className="text-[11px] text-cyan-100/80 leading-relaxed">
+                  Crea tu Carnet Médico gratuito en 15 segundos (opcional, puedes descargar tu PDF ahora mismo sin registrarte).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_user_registration'))}
+              className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-slate-950 font-black text-xs shadow-md transition-all active:scale-95 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Registrar Carnet Gratis</span>
+            </button>
+          </div>
+        )}
 
         {/* Action button bar */}
         <div className="flex flex-col items-center justify-center gap-3 pt-2">
@@ -2996,6 +3457,18 @@ export const PreanesthesiaModule: React.FC = () => {
         patientAge={formData.edad || ''}
         patientWeight={formData.peso || ''}
         patientSurgery={formData.cirugia || ''}
+      />
+
+      {/* Modal de Sello Médico Digitalizado */}
+      <DoctorStampModal
+        isOpen={showStampModal}
+        onClose={() => setShowStampModal(false)}
+        doctorName={formData.anestesio || 'Dr. Carlos Leal'}
+        doctorCedula={formData.cedula || ''}
+        doctorLicense={formData.matricula || ''}
+        doctorSpecialty={getSavedDoctorCredentials().doctorSpecialty || 'Especialista en Anestesiología y Reanimación'}
+        initialStampDataUrl={formData.doctorStampDataUrl || null}
+        onSaveStamp={handleSaveDoctorStamp}
       />
 
       {/* Modal de Previsualización y Descarga de PDF Directo */}

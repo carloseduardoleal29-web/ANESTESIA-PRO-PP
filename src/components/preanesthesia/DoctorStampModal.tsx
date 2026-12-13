@@ -41,6 +41,8 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
   const [stampShape, setStampShape] = useState<'rectangular' | 'oval'>('rectangular');
   const [inkColor, setInkColor] = useState<string>('#1e40af'); // Classic Medical Blue
   const [isTransparentBg, setIsTransparentBg] = useState<boolean>(true);
+  const [rawUploadedImage, setRawUploadedImage] = useState<string | null>(null);
+  const [removeUploadWhiteBg, setRemoveUploadWhiteBg] = useState<boolean>(true);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -48,6 +50,7 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setStampPreview(initialStampDataUrl);
+      setRawUploadedImage(null);
       setName(doctorName || 'Dr. Carlos Leal');
       setCedula(doctorCedula || '15.489.288');
       setLicense(doctorLicense || 'MP-84920');
@@ -159,18 +162,121 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
     }
   }, [stampMode, isOpen, generateStampCanvas]);
 
+  const processUploadedStampImage = useCallback((srcDataUrl: string, makeTransparent: boolean): Promise<string> => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 720;
+          let targetW = img.naturalWidth || img.width || 600;
+          let targetH = img.naturalHeight || img.height || 300;
+          if (targetW > maxDim || targetH > maxDim) {
+            const ratio = Math.min(maxDim / targetW, maxDim / targetH);
+            targetW = Math.max(1, Math.round(targetW * ratio));
+            targetH = Math.max(1, Math.round(targetH * ratio));
+          }
+
+          const tempCanvas = document.createElement('canvas');
+          tempCanvas.width = targetW;
+          tempCanvas.height = targetH;
+          const ctx = tempCanvas.getContext('2d');
+          if (!ctx) return resolve(srcDataUrl);
+
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+
+          const imageData = ctx.getImageData(0, 0, targetW, targetH);
+          const data = imageData.data;
+
+          let minX = targetW;
+          let minY = targetH;
+          let maxX = 0;
+          let maxY = 0;
+
+          for (let y = 0; y < targetH; y++) {
+            for (let x = 0; x < targetW; x++) {
+              const i = (y * targetW + x) * 4;
+              const r = data[i];
+              const g = data[i + 1];
+              const b = data[i + 2];
+              let a = data[i + 3];
+
+              if (makeTransparent && a > 0) {
+                const maxC = Math.max(r, g, b);
+                const minC = Math.min(r, g, b);
+                const sat = maxC - minC;
+                const lum = (r + g + b) / 3;
+
+                if (lum >= 225 && sat <= 42) {
+                  a = 0;
+                } else if (lum >= 195 && sat <= 42) {
+                  a = Math.round(a * (1 - (lum - 195) / 30));
+                }
+                data[i + 3] = a;
+              }
+
+              if (a > 12) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+
+          ctx.putImageData(imageData, 0, 0);
+
+          // Crop empty outer transparent margins when transparent mode finds ink bounds
+          if (makeTransparent && maxX > minX + 10 && maxY > minY + 10) {
+            const pad = 12;
+            const cropX = Math.max(0, minX - pad);
+            const cropY = Math.max(0, minY - pad);
+            const cropW = Math.min(targetW - cropX, maxX - minX + 1 + pad * 2);
+            const cropH = Math.min(targetH - cropY, maxY - minY + 1 + pad * 2);
+
+            const croppedCanvas = document.createElement('canvas');
+            croppedCanvas.width = cropW;
+            croppedCanvas.height = cropH;
+            const croppedCtx = croppedCanvas.getContext('2d');
+            if (croppedCtx) {
+              croppedCtx.drawImage(tempCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+              return resolve(croppedCanvas.toDataURL('image/png'));
+            }
+          }
+
+          resolve(tempCanvas.toDataURL('image/png'));
+        } catch {
+          resolve(srcDataUrl);
+        }
+      };
+      img.onerror = () => resolve(srcDataUrl);
+      img.src = srcDataUrl;
+    });
+  }, []);
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const result = event.target?.result as string;
       if (result) {
-        setStampPreview(result);
+        setRawUploadedImage(result);
+        const processed = await processUploadedStampImage(result, removeUploadWhiteBg);
+        setStampPreview(processed);
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleToggleUploadTransparent = async () => {
+    const nextVal = !removeUploadWhiteBg;
+    setRemoveUploadWhiteBg(nextVal);
+    if (rawUploadedImage) {
+      const processed = await processUploadedStampImage(rawUploadedImage, nextVal);
+      setStampPreview(processed);
+    }
   };
 
   const handleSave = () => {
@@ -404,8 +510,28 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
               <Upload className="w-4 h-4" />
               <span>Seleccionar Foto de mi Sello Húmedo (PNG / JPG)</span>
             </button>
+
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={handleToggleUploadTransparent}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-2 ${
+                  removeUploadWhiteBg
+                    ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-200'
+                    : 'bg-slate-900 border-slate-700 text-slate-400'
+                }`}
+              >
+                <span className={`w-3.5 h-3.5 rounded flex items-center justify-center border ${
+                  removeUploadWhiteBg ? 'bg-cyan-500 border-cyan-400 text-slate-950' : 'border-slate-600'
+                }`}>
+                  {removeUploadWhiteBg && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                </span>
+                <span>Quitar fondo blanco automáticamente (sello transparente sobre el PDF)</span>
+              </button>
+            </div>
+
             <p className="text-[11px] text-slate-400 leading-relaxed max-w-md mx-auto">
-              Toma una fotografía nítida sobre fondo blanco a tu sello médico húmedo o sube el archivo de diseño provisto por tu imprenta médica.
+              Toma una fotografía nítida sobre papel blanco a tu sello médico húmedo o sube la imagen PNG/JPG de tu sello. Se recortará y convertirá automáticamente para el PDF.
             </p>
           </div>
         )}

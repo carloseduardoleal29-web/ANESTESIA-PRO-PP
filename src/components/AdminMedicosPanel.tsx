@@ -6,10 +6,10 @@ import {
 } from 'lucide-react';
 import { RegisteredUser, getRegisteredUsersList, exportUsersToCSV } from '../lib/userRegistrationService';
 import { DigitalCredentialModal } from './DigitalCredentialModal';
-import { db, collection, onSnapshot, getDocs } from '../lib/firebase';
 import { 
   requestPushPermissionAndSubscribe, 
   triggerTestPushNotification, 
+  sendWelcomePushFromAdmin,
   getNotificationPermission, 
   isPushSupported 
 } from '../lib/pushNotificationService';
@@ -31,9 +31,10 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
   const [pushStatus, setPushStatus] = useState<NotificationPermission>(() => getNotificationPermission());
   const [isActivatingPush, setIsActivatingPush] = useState<boolean>(false);
   const [isSendingTestPush, setIsSendingTestPush] = useState<boolean>(false);
+  const [sendingWelcomeId, setSendingWelcomeId] = useState<string | null>(null);
 
   // Load and recover all registered doctors from Server + Firestore
-  const loadAndSyncDoctors = async (showToast: boolean = false) => {
+  const loadAndSyncDoctors = async (showToast: boolean = false, forceCloud: boolean = false) => {
     setIsSyncingCloud(true);
     setErrorMsg(null);
     if (showToast) {
@@ -42,7 +43,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
     const startTime = Date.now();
     try {
       // 3.5s timeout safeguard so it can never stay stuck
-      const fetchPromise = getRegisteredUsersList('2534');
+      const fetchPromise = getRegisteredUsersList('2534', forceCloud);
       const timeoutPromise = new Promise<any>((resolve) =>
         setTimeout(() => resolve({ success: true, users: medicos, isTimeout: true }), 3500)
       );
@@ -170,33 +171,35 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
     }
   };
 
+  const handleSendWelcomePush = async (doctor: RegisteredUser) => {
+    const key = doctor.id || doctor.email || doctor.fullName;
+    setSendingWelcomeId(key);
+    setErrorMsg(null);
+    try {
+      const res = await sendWelcomePushFromAdmin({
+        id: doctor.id,
+        email: doctor.email,
+        fullName: doctor.fullName,
+        specialty: doctor.specialty,
+        pin: '2534'
+      });
+      if (res.success) {
+        setSyncSuccessMessage(`🎉 ${res.message}`);
+        setTimeout(() => setSyncSuccessMessage(null), 9000);
+      } else {
+        setErrorMsg(res.message);
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Error enviando Push de bienvenida');
+    } finally {
+      setSendingWelcomeId(null);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     setLoading(true);
-    loadAndSyncDoctors(false);
-
-    // Also attach realtime listeners to Firestore collections
-    let unsub1: (() => void) | null = null;
-    let unsub2: (() => void) | null = null;
-
-    try {
-      const colRef1 = collection(db, 'registered_users');
-      unsub1 = onSnapshot(colRef1, () => {
-        loadAndSyncDoctors(false);
-      }, () => {});
-
-      const colRef2 = collection(db, 'medicos_registrados');
-      unsub2 = onSnapshot(colRef2, () => {
-        loadAndSyncDoctors(false);
-      }, () => {});
-    } catch (e) {
-      console.warn('[AdminMedicosPanel] Firestore listener fallback:', e);
-    }
-
-    return () => {
-      if (unsub1) unsub1();
-      if (unsub2) unsub2();
-    };
+    loadAndSyncDoctors(false, false);
   }, [isOpen]);
 
   // Filtered list based on search query
@@ -267,7 +270,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
             <div className="flex flex-col items-end">
               <button
-                onClick={() => loadAndSyncDoctors(true)}
+                onClick={() => loadAndSyncDoctors(true, true)}
                 disabled={isSyncingCloud}
                 className="bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold text-xs px-3.5 py-2.5 rounded-xl shadow-lg transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50 active:scale-95 border border-cyan-400/40"
                 title="Recuperar y verificar los datos de todos los médicos desde Google Cloud Firestore y el Servidor"
@@ -474,9 +477,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                   <th className="py-3 px-3">Cédula / DNI</th>
                   <th className="py-3 px-3">Especialidad & Hospital</th>
                   <th className="py-3 px-3">Contacto Directo</th>
-                  <th className="py-3 px-3">País</th>
+                  <th className="py-3 px-3">País y Dispositivo</th>
                   <th className="py-3 px-3">Carnet / Plan</th>
-                  <th className="py-3 px-3">Registro</th>
+                  <th className="py-3 px-3">Fecha y Hora de Registro</th>
                   <th className="py-3 px-3 text-center">Acciones</th>
                 </tr>
               </thead>
@@ -554,11 +557,15 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                         )}
                       </td>
 
-                      {/* País */}
-                      <td className="py-3.5 px-3 whitespace-nowrap">
+                      {/* País y Dispositivo */}
+                      <td className="py-3.5 px-3 whitespace-nowrap space-y-1">
                         <span className="bg-slate-900 border border-slate-700 px-2.5 py-1 rounded-lg text-slate-300 font-medium flex items-center gap-1.5 w-fit text-[11px]">
                           <Globe className="w-3 h-3 text-cyan-400 shrink-0" />
                           {m.country || 'Venezuela'}
+                        </span>
+                        <span className="text-[10px] text-slate-400 flex items-center gap-1 font-mono">
+                          <Smartphone className="w-3 h-3 text-indigo-400 shrink-0" />
+                          <span>{m.device || 'Dispositivo Web'}</span>
                         </span>
                       </td>
 
@@ -577,23 +584,57 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                         )}
                       </td>
 
-                      {/* Registro */}
+                      {/* Fecha y Hora de Registro */}
                       <td className="py-3.5 px-3 font-mono text-slate-300 whitespace-nowrap">
-                        <div className="flex items-center gap-1 text-[11px]">
-                          <Calendar className="w-3 h-3 text-amber-400 shrink-0" />
-                          <span>{m.registeredAt ? new Date(m.registeredAt).toLocaleDateString('es-VE') : 'Previo'}</span>
+                        <div className="space-y-0.5 text-[11px]">
+                          <div className="flex items-center gap-1 text-amber-200 font-bold">
+                            <Calendar className="w-3 h-3 text-amber-400 shrink-0" />
+                            <span>
+                              {m.registeredAt
+                                ? new Date(m.registeredAt).toLocaleDateString('es-VE', {
+                                    timeZone: 'America/Caracas',
+                                    day: '2-digit',
+                                    month: '2-digit',
+                                    year: 'numeric'
+                                  })
+                                : 'Previo'}
+                            </span>
+                          </div>
+                          {m.registeredAt && (
+                            <span className="text-[10px] text-slate-400 block pl-4">
+                              {new Date(m.registeredAt).toLocaleTimeString('es-VE', {
+                                timeZone: 'America/Caracas',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: true
+                              })}
+                            </span>
+                          )}
                         </div>
                       </td>
 
-                      {/* Botón Ver Carnet Digital */}
+                      {/* Botones de Acción: Carnet + Push Bienvenida */}
                       <td className="py-3.5 px-3 text-center whitespace-nowrap">
-                        <button
-                          onClick={() => setSelectedDoctorForCarnet(m)}
-                          className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-black text-[11px] px-2.5 py-1 rounded-lg transition-all cursor-pointer shadow-sm active:scale-95 flex items-center gap-1 mx-auto"
-                          title={`Ver Carnet Digital oficial de ${m.fullName}`}
-                        >
-                          <span>🪪 Carnet</span>
-                        </button>
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            onClick={() => setSelectedDoctorForCarnet(m)}
+                            className="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-black text-[11px] px-2.5 py-1 rounded-lg transition-all cursor-pointer shadow-sm active:scale-95 flex items-center gap-1"
+                            title={`Ver Carnet Digital oficial de ${m.fullName}`}
+                          >
+                            <span>🪪 Carnet</span>
+                          </button>
+                          {!isCarlos && (
+                            <button
+                              onClick={() => handleSendWelcomePush(m)}
+                              disabled={sendingWelcomeId === (m.id || m.email || m.fullName)}
+                              className="bg-emerald-600/90 hover:bg-emerald-500 text-white font-black text-[11px] px-2.5 py-1 rounded-lg transition-all cursor-pointer shadow-sm active:scale-95 flex items-center gap-1 disabled:opacity-50"
+                              title={`Enviar Push de Bienvenida con beneficios de la app a ${m.fullName}`}
+                            >
+                              <Bell className={`w-3 h-3 ${sendingWelcomeId === (m.id || m.email || m.fullName) ? 'animate-bounce' : ''}`} />
+                              <span>{sendingWelcomeId === (m.id || m.email || m.fullName) ? 'Enviando...' : 'Bienvenida'}</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

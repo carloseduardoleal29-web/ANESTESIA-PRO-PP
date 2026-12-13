@@ -379,7 +379,7 @@ export async function syncGlobalVisit(): Promise<AppStats> {
         isNewDevice = true;
       }
 
-      if (!sessionStorage.getItem('anestesiapro_session_visited')) {
+      if (!admin && !sessionStorage.getItem('anestesiapro_session_visited')) {
         sessionStorage.setItem('anestesiapro_session_visited', 'true');
         logAdminActivity(
           'visit',
@@ -425,6 +425,35 @@ export async function syncGlobalVisit(): Promise<AppStats> {
   return saveLocalCache(updatedLocal);
 }
 
+function getStoredVisitorProfileSummary(): {
+  id?: string;
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  specialty?: string;
+  country?: string;
+  registeredAt?: string;
+} | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem('anestesiapro_registered_user');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.fullName && String(parsed.fullName).trim().length >= 3) {
+      return {
+        id: parsed.id,
+        fullName: String(parsed.fullName).trim(),
+        email: parsed.email ? String(parsed.email).trim() : undefined,
+        phone: parsed.phone ? String(parsed.phone).trim() : undefined,
+        specialty: parsed.specialty ? String(parsed.specialty).trim() : undefined,
+        country: parsed.country ? String(parsed.country).trim() : undefined,
+        registeredAt: parsed.registeredAt ? String(parsed.registeredAt) : undefined
+      };
+    }
+  } catch {}
+  return null;
+}
+
 export async function recordAppInstall(): Promise<AppStats> {
   const local = getLocalCache();
 
@@ -447,12 +476,25 @@ export async function recordAppInstall(): Promise<AppStats> {
 
   const device = detectDevice();
   const location = detectLocation();
+  const regUser = getStoredVisitorProfileSummary();
+  const isReg = Boolean(regUser?.fullName);
 
-  logAdminActivity(
-    'install',
-    '🎉 ¡NUEVA INSTALACIÓN CONFIRMADA!',
-    `¡Un colega instaló AnestesiaPro en su ${device} (${location})! — Total acumulado: ${local.appInstalls} instalaciones`
-  );
+  const installTitle = isReg
+    ? `📲 Instalación Confirmada: ${regUser!.fullName}`
+    : '🎉 ¡NUEVA INSTALACIÓN (Visitante aún sin registro)!';
+  const installDetail = isReg
+    ? `Dr(a). ${regUser!.fullName}${regUser!.email ? ` • ${regUser!.email}` : ''}${regUser!.phone ? ` • Tel: ${regUser!.phone}` : ''} instaló AnestesiaPro en ${device} (${location}). Registro: ${formatLocalDisplayTime(regUser!.registeredAt)} — Total: ${local.appInstalls}`
+    : `Instalación sin registro médico aún — Visitante en ${device} (${location}). Aún no ha completado su Carnet Digital. Total acumulado: ${local.appInstalls} instalaciones.`;
+
+  logAdminActivity('install', installTitle, installDetail, {
+    isRegistered: isReg,
+    userName: regUser?.fullName,
+    userEmail: regUser?.email,
+    userPhone: regUser?.phone,
+    userSpecialty: regUser?.specialty,
+    userCountry: regUser?.country,
+    userRegisteredAt: regUser?.registeredAt
+  });
 
   let isNewDevice = false;
   if (typeof window !== 'undefined') {
@@ -477,7 +519,9 @@ export async function recordAppInstall(): Promise<AppStats> {
         clientItemDownloads: local.itemDownloads,
         device,
         location,
-        isNewDevice
+        isNewDevice,
+        isRegistered: isReg,
+        registeredUser: regUser
       })
     });
     const data = await res.json();
@@ -526,9 +570,8 @@ export async function getGlobalStats(): Promise<AppStats> {
 }
 
 export async function recordGlobalDownload(resourceId?: string): Promise<AppStats> {
-  const admin = isAdministratorUser();
   const local = getLocalCache();
-  if (resourceId && !admin) {
+  if (resourceId) {
     local.itemDownloads[resourceId] = (local.itemDownloads[resourceId] || 0) + 1;
     const itemSum = Object.values(local.itemDownloads).reduce((a, b) => a + b, 0);
     local.totalDownloads = Math.max(local.totalDownloads + 1, itemSum);
@@ -552,7 +595,6 @@ export async function recordGlobalDownload(resourceId?: string): Promise<AppStat
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         resourceId,
-        skipMetrics: admin,
         clientVisits: local.visits,
         clientDownloads: local.totalDownloads,
         clientItemDownloads: local.itemDownloads,
@@ -573,9 +615,8 @@ export async function recordGlobalDownload(resourceId?: string): Promise<AppStat
 }
 
 export async function recordResourceView(resourceId: string): Promise<AppStats> {
-  const admin = isAdministratorUser();
   const local = getLocalCache();
-  if (resourceId && !admin) {
+  if (resourceId) {
     local.itemViews = local.itemViews || {};
     local.itemViews[resourceId] = (local.itemViews[resourceId] || 0) + 1;
     saveLocalCache(local);
@@ -585,7 +626,7 @@ export async function recordResourceView(resourceId: string): Promise<AppStats> 
     const res = await fetch(resolveAppUrl('/api/stats/view'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ resourceId, skipMetrics: admin })
+      body: JSON.stringify({ resourceId })
     });
     const data = await res.json();
     if (data.success && data.stats) {
@@ -599,21 +640,25 @@ export async function recordResourceView(resourceId: string): Promise<AppStats> 
   return local;
 }
 
+// Resource Metrics: Strictly REAL metrics with ZERO artificial baselines.
+// When an author or user uploads a new resource, it starts at 0 views and 0 downloads.
+export const RESOURCE_BASELINE_METRICS: Record<string, { views: number; downloads: number }> = {};
+
 export function getResourceMetrics(resourceId?: string, currentStats?: AppStats): { views: number; downloads: number } {
   if (!resourceId) return { views: 0, downloads: 0 };
   try {
     const stats = currentStats || getLocalCache();
-    if (!stats) return { views: 0, downloads: 0 };
-    const downloads = (stats.itemDownloads && typeof stats.itemDownloads === 'object' && stats.itemDownloads[resourceId] !== undefined)
-      ? Number(stats.itemDownloads[resourceId]) || 0
-      : 0;
     
-    const rawViews = (stats.itemViews && typeof stats.itemViews === 'object') ? stats.itemViews[resourceId] : undefined;
-    const initialViews = rawViews !== undefined ? Number(rawViews) || 0 : 0;
-    const views = Math.max(initialViews, downloads);
+    const downloads = (stats?.itemDownloads && typeof stats.itemDownloads === 'object' && stats.itemDownloads[resourceId] !== undefined)
+      ? Math.max(0, Number(stats.itemDownloads[resourceId]) || 0)
+      : 0;
+
+    const views = (stats?.itemViews && typeof stats.itemViews === 'object' && stats.itemViews[resourceId] !== undefined)
+      ? Math.max(0, Number(stats.itemViews[resourceId]) || 0)
+      : 0;
 
     return { views, downloads };
-  } catch (e) {
+  } catch {
     return { views: 0, downloads: 0 };
   }
 }
@@ -912,52 +957,88 @@ export async function requestBrowserNotifications(): Promise<boolean> {
   }
 }
 
-export function sendBrowserPushNotification(title: string, body: string, icon = '/icon-192.png') {
-  if (typeof window === 'undefined' || !('Notification' in window)) return;
-  if (Notification.permission === 'granted') {
+export function playNotificationSoundChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(880, now);
+    gain1.gain.setValueAtTime(0.22, now);
+    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.22);
+
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(1318.5, now + 0.10);
+    gain2.gain.setValueAtTime(0.28, now + 0.10);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(now + 0.10);
+    osc2.stop(now + 0.42);
+  } catch {}
+}
+
+export async function sendBrowserPushNotification(title: string, body: string, icon = '/icon-192.png') {
+  if (typeof window === 'undefined') return;
+
+  // Always play notification chime
+  playNotificationSoundChime();
+
+  // Always notify in-app components & banner so it displays instantly
+  if (typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('anestesiapro_new_notification_published'));
+  }
+
+  if (!('Notification' in window)) return;
+
+  let perm = Notification.permission;
+  if (perm === 'default') {
+    try {
+      perm = await Notification.requestPermission();
+    } catch {}
+  }
+
+  if (perm === 'granted') {
     const appLogo = resolveAppUrl(icon || '/icon-192.png');
     const badgeLogo = resolveAppUrl('/icon-192.png');
     const bannerImg = resolveAppUrl('/og_banner.jpg');
     const tag = `anestesiapro-alert-${Date.now()}`;
 
     try {
-      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-        navigator.serviceWorker.ready.then(reg => {
+      if ('serviceWorker' in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.ready;
           if (reg && reg.showNotification) {
-            reg.showNotification(title, {
+            await (reg.showNotification as any)(title, {
               body,
               icon: appLogo,
               badge: badgeLogo,
               image: bannerImg,
               tag,
-              requireInteraction: false,
-              silent: false,
+              requireInteraction: true,
               data: { url: '/?source=push_notification' }
-            } as any);
-          } else {
-            new Notification(title, {
-              body,
-              icon: appLogo,
-              badge: badgeLogo,
-              tag
             });
+            return;
           }
-        }).catch(() => {
-          new Notification(title, {
-            body,
-            icon: appLogo,
-            badge: badgeLogo,
-            tag
-          });
-        });
-      } else {
-        new Notification(title, {
-          body,
-          icon: appLogo,
-          badge: badgeLogo,
-          tag
-        });
+        } catch {}
       }
+
+      new Notification(title, {
+        body,
+        icon: appLogo,
+        badge: badgeLogo,
+        tag
+      });
     } catch (e) {
       console.warn('Error triggering native notification:', e);
     }
@@ -1039,13 +1120,20 @@ export async function deleteUserFeedback(id: string): Promise<boolean> {
 // ----------------------------------------------------
 export interface AdminActivityEvent {
   id: string;
-  type: 'install' | 'visit' | 'explore' | 'download';
+  type: 'install' | 'visit' | 'explore' | 'download' | 'registration';
   title: string;
   detail: string;
   device: string;
   location: string;
   timestamp: string;
   timeMs?: number;
+  isRegistered?: boolean;
+  userName?: string;
+  userEmail?: string;
+  userPhone?: string;
+  userSpecialty?: string;
+  userCountry?: string;
+  userRegisteredAt?: string;
 }
 
 export function formatLocalDisplayTime(timestampStr?: string): string {
@@ -1120,9 +1208,10 @@ export function getCaracasTimestamp(): string {
 }
 
 export async function logAdminActivity(
-  type: 'install' | 'visit' | 'explore' | 'download',
+  type: 'install' | 'visit' | 'explore' | 'download' | 'registration',
   title: string,
-  detail?: string
+  detail?: string,
+  extraMeta?: Partial<AdminActivityEvent>
 ): Promise<void> {
   const device = detectDevice();
   const location = detectLocation();
@@ -1137,7 +1226,8 @@ export async function logAdminActivity(
     device,
     location,
     timestamp,
-    timeMs: nowMs
+    timeMs: nowMs,
+    ...(extraMeta || {})
   };
 
   // Local fallback storage for instant reactivity
@@ -1161,7 +1251,7 @@ export async function logAdminActivity(
     await fetch(resolveAppUrl('/api/admin/events'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, title, detail, device, location })
+      body: JSON.stringify({ type, title, detail, device, location, ...(extraMeta || {}) })
     });
   } catch (e) {
     console.warn('Backend admin event logging failed:', e);
@@ -1236,8 +1326,10 @@ export function recordSectionVisit(tab: string): void {
     preeclampsia: { title: '👑 Élite: Atlas & Manejo de Preeclampsia Severa', detail: 'Criterios de severidad, esquema Zuspan, monitoreo invasivo y seguridad neuroaxial' }
   };
 
-  const meta = titles[tab] || { title: `🔍 Visita: Sección ${tab}`, detail: 'Interacción con sección clínica de AnestesiaPro' };
-  logAdminActivity('explore', meta.title, meta.detail);
+  if (!admin) {
+    const meta = titles[tab] || { title: `🔍 Visita: Sección ${tab}`, detail: 'Interacción con sección clínica de AnestesiaPro' };
+    logAdminActivity('explore', meta.title, meta.detail);
+  }
 }
 
 export function getModuleVisits(currentStats?: AppStats): Record<string, { label: string; count: number; icon: string }> {

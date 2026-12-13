@@ -84,6 +84,9 @@ Conclusions: Implementation of the E-MOTIVE bundle resulted in a 60% reduction i
   }
 ];
 
+import { isUserEliteActive } from '../lib/userRegistrationService';
+import { EliteAccessGate } from './EliteAccessGate';
+
 export const MedicalArticleTranslator: React.FC = () => {
   // Input State
   const [inputText, setInputText] = useState<string>('');
@@ -766,6 +769,10 @@ export const MedicalArticleTranslator: React.FC = () => {
       }
     };
   }, []);
+
+  if (!isUserEliteActive()) {
+    return <EliteAccessGate moduleTitle="Traductor & Resumen Médico IA Élite" />;
+  }
 
   return (
     <div className="space-y-5 animate-fadeIn">

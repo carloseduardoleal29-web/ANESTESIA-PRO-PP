@@ -28,15 +28,28 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
-// Verify connection on boot as mandated
+// Verify connection once per session on boot without draining daily read quota
+let bootConnectionPromise: Promise<void> | null = null;
 export async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('offline')) {
-      console.warn('Firestore client offline or checking connection:', error.message);
-    }
+  if (bootConnectionPromise) return bootConnectionPromise;
+  if (typeof window !== 'undefined') {
+    try {
+      if (sessionStorage.getItem('anestesiapro_fb_boot_tested') === 'true') {
+        return;
+      }
+      sessionStorage.setItem('anestesiapro_fb_boot_tested', 'true');
+    } catch {}
   }
+  bootConnectionPromise = (async () => {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('offline')) {
+        console.warn('Firestore client offline or checking connection:', error.message);
+      }
+    }
+  })();
+  return bootConnectionPromise;
 }
 
 testConnection();
@@ -66,10 +79,33 @@ export enum OperationType {
   READ = 'read',
   UPDATE = 'update',
   DELETE = 'delete',
-  LIST = 'list'
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write'
 }
 
-export function handleFirestoreError(error: any, operation: OperationType | string, path?: string) {
+export function handleFirestoreError(error: unknown, operation: OperationType | string, path: string | null = null) {
+  const errMsg = error instanceof Error ? error.message : String(error);
+  if (errMsg.toLowerCase().includes('missing or insufficient permissions')) {
+    const errInfo = {
+      error: errMsg,
+      operationType: operation,
+      path,
+      authInfo: {
+        userId: auth.currentUser?.uid || null,
+        email: auth.currentUser?.email || null,
+        emailVerified: auth.currentUser?.emailVerified ?? null,
+        isAnonymous: auth.currentUser?.isAnonymous ?? null,
+        tenantId: auth.currentUser?.tenantId || null,
+        providerInfo: auth.currentUser?.providerData?.map((p) => ({
+          providerId: p.providerId,
+          email: p.email
+        })) || []
+      }
+    };
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+    throw new Error(JSON.stringify(errInfo));
+  }
   console.warn(`Firestore ${operation} error on ${path || 'database'}:`, error);
 }
 

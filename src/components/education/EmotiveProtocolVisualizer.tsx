@@ -584,7 +584,17 @@ export const EmotiveProtocolVisualizer: React.FC<EmotiveVisualProps> = ({ onDown
           title="🩸 Protocolo E-MOTIVE: Hemorragia Posparto (NEJM / OMS / FIGO)"
           description="Detección temprana con bolsa colectora calibrada V-Drape y respuesta médica simultánea en los primeros 15 minutos: Masaje bimanual + Uterotónicos de 1ª línea + Ácido Tranexámico 1g IV + Cristaloides tibios 37°C + Examen 4Ts + Balón de Bakri y PTM 1:1:1. Reduce en un 60% la HPP severa. Incluye Atlas visual interactivo con gráficos por cada letra, simulador cronológico y Guía Oficial descargable en PDF."
           resourceId="res-protocolo-emotive-hemorragia-posparto-2026"
-          shareText="🚨 Colega, te comparto el Protocolo E-MOTIVE (Hemorragia Posparto NEJM / OMS / FIGO) en AnestesiaPro:\n\nDetección temprana con bolsa colectora calibrada V-Drape y respuesta médica simultánea en los primeros 15 minutos: Masaje bimanual + Uterotónicos de 1ª línea + Ácido Tranexámico 1g IV + Cristaloides tibios 37°C + Examen 4Ts + Balón de Bakri y PTM 1:1:1. Reduce en un 60% la HPP severa. Incluye Atlas visual interactivo con gráficos por cada letra, simulador cronológico y Guía Oficial descargable en PDF."
+          shareText={`🩸 *PROTOCOLO E-MOTIVE (Hemorragia Posparto)*
+_Por Dr. Carlos Leal • AnestesiaPro (OMS / FIGO / NEJM)_
+
+⚡ *Algoritmo de los 15 Minutos de Oro:*
+• Detección visual objetiva con campo recolector V-Drape calibrado.
+• Respuesta bundle inmediata: Masaje + Uterotónicos + TXA 1g IV (<3h).
+• Cristaloides tibios 37°C y evaluación simultánea de las 4T.
+• Balón hidrostático de Bakri y activación de PTM 1:1:1.
+• Atlas visual interactivo, simulador cronológico y guía en PDF.
+
+📲 *Revísalo gratis aquí:*`}
           theme="rose"
         />
       </div>

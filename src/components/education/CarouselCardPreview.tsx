@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { EducationalResource } from '../../types';
-import { ChevronLeft, ChevronRight, Layers, Eye, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Layers, Eye, Sparkles, Maximize2 } from 'lucide-react';
 
 interface CarouselCardPreviewProps {
   resource: EducationalResource;
@@ -10,6 +10,22 @@ interface CarouselCardPreviewProps {
 export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resource, onOpen }) => {
   const images = React.useMemo(() => {
     if (resource.photoDeleted) return [];
+    if (resource.id === 'res-carousel-1794310939986-8d4hg') {
+      const aiPlates = [
+        '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
+        '/uploads/1794310939541_Placa_2_calcular_tendencias_4x5.jpg',
+        '/uploads/1794310939542_Placa_3_1_anticipacion_hemo_4x5.jpg',
+        '/uploads/1794310939543_Placa_4_2_precision_farmaco_4x5.jpg',
+        '/uploads/1794310939544_Placa_5_1_resolver_el_impre_4x5.jpg',
+        '/uploads/1794310939545_Placa_6_2_juicio_clinico_b_4x5.jpg',
+        '/uploads/1794310939546_Placa_7_ventajas_vs_desvent_4x5.jpg',
+        '/uploads/1794310939547_Placa_8_los_algoritmos_no_so_4x5.jpg',
+        '/uploads/1794310939548_Placa_9_amenaza_o_evolucion_4x5.jpg'
+      ];
+      if (!resource.images || resource.images.length < 9) {
+        return aiPlates;
+      }
+    }
     const list: string[] = [];
     const count = Math.max(
       Array.isArray(resource.images) ? resource.images.length : 0,
@@ -40,6 +56,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
   }, [resource.id, resource.photoDeleted, resource.updatedAt, resource.url, resource.fileDataUrl, resource.images?.length, resource.imagesData?.length]);
   
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
 
   if (images.length === 0) return null;
 
@@ -66,13 +83,24 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
       className="rounded-2xl overflow-hidden border border-rose-500/30 bg-slate-950 relative group/carousel shadow-md hover:border-rose-400 transition-all select-none"
       onClick={onOpen}
     >
-      {/* Main Image Viewport */}
-      <div className="relative h-48 sm:h-52 w-full overflow-hidden bg-slate-900 flex items-center justify-center cursor-pointer">
+      {/* Main Image Viewport - Designed specifically so plates/slides are viewed 100% complete without cropping */}
+      <div className="relative h-60 sm:h-64 w-full overflow-hidden bg-slate-950 flex items-center justify-center cursor-pointer">
+        {/* Ambient blurred backdrop for letterboxed plates */}
+        {currentImg && (
+          <img
+            src={currentImg}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover blur-xl opacity-25 scale-110 pointer-events-none"
+          />
+        )}
+
+        {/* Foreground sharp clinical plate/slide */}
         <img 
           key={currentIndex}
           src={currentImg} 
           alt={`Lámina ${currentIndex + 1} - ${resource.title}`} 
-          className="w-full h-full object-cover transition-transform duration-300 group-hover/carousel:scale-102" 
+          className={`relative z-10 w-full h-full ${fitMode === 'contain' ? 'object-contain p-1' : 'object-cover'} transition-transform duration-300 group-hover/carousel:scale-[1.01]`} 
           loading="eager"
           referrerPolicy="no-referrer"
           onError={(e) => {
@@ -84,18 +112,33 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
             }
           }}
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-black/40 pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-black/30 pointer-events-none z-10" />
 
-        {/* Top-Right Badge: Slide Counter */}
-        <div className="absolute top-2.5 right-2.5 bg-slate-950/90 backdrop-blur-md text-white text-[10px] font-black px-2.5 py-1 rounded-full border border-white/20 shadow-lg flex items-center gap-1.5 z-10 pointer-events-none">
-          <Layers className="w-3.5 h-3.5 text-rose-400" />
-          <span>{currentIndex + 1} / {total} fotos</span>
+        {/* Top-Right: Fit Mode Toggle (Doctor preference: Placa Entera vs Llenar) */}
+        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-20">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setFitMode(prev => prev === 'contain' ? 'cover' : 'contain');
+            }}
+            className="bg-slate-950/85 hover:bg-slate-900 text-cyan-300 text-[10px] font-bold px-2 py-1 rounded-lg border border-cyan-500/40 backdrop-blur-md shadow flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+            title={fitMode === 'contain' ? "Viendo placa ENTERA sin recortar. Toca para cambiar a llenar recuadro." : "Llenando recuadro. Toca para ver placa ENTERA sin recortar."}
+          >
+            <Maximize2 className="w-3 h-3 text-cyan-400" />
+            <span>{fitMode === 'contain' ? 'Placa Entera' : 'Llenar'}</span>
+          </button>
+
+          <div className="bg-slate-950/90 backdrop-blur-md text-white text-[10px] font-black px-2.5 py-1 rounded-lg border border-white/20 shadow flex items-center gap-1 pointer-events-none">
+            <Layers className="w-3 h-3 text-rose-400" />
+            <span>{currentIndex + 1} / {total}</span>
+          </div>
         </div>
 
         {/* Top-Left Badge: Album Tag */}
-        <div className="absolute top-2.5 left-2.5 bg-gradient-to-r from-pink-600 to-rose-600 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded shadow z-10 flex items-center gap-1 pointer-events-none">
+        <div className="absolute top-2.5 left-2.5 bg-gradient-to-r from-pink-600 to-rose-600 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded shadow z-20 flex items-center gap-1 pointer-events-none">
           <Sparkles className="w-2.5 h-2.5 text-amber-300" />
-          <span>Carrusel Instagram</span>
+          <span>Álbum Clínico</span>
         </div>
 
         {/* Left Arrow Button (Direct card navigation) */}
@@ -104,7 +147,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
             type="button"
             onClick={handlePrev}
             aria-label="Foto anterior"
-            className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-950/80 hover:bg-slate-900 text-white border border-white/20 backdrop-blur-sm flex items-center justify-center shadow-lg transition-all active:scale-90 z-20 cursor-pointer"
+            className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-950/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md flex items-center justify-center shadow-lg transition-all active:scale-90 z-20 cursor-pointer"
             title="Foto anterior"
           >
             <ChevronLeft className="w-5 h-5 text-white" />
@@ -117,7 +160,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
             type="button"
             onClick={handleNext}
             aria-label="Foto siguiente"
-            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-950/80 hover:bg-slate-900 text-white border border-white/20 backdrop-blur-sm flex items-center justify-center shadow-lg transition-all active:scale-90 z-20 cursor-pointer"
+            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-950/85 hover:bg-slate-900 text-white border border-white/25 backdrop-blur-md flex items-center justify-center shadow-lg transition-all active:scale-90 z-20 cursor-pointer"
             title="Foto siguiente"
           >
             <ChevronRight className="w-5 h-5 text-white" />
@@ -126,7 +169,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
 
         {/* Bottom Slide Dots */}
         {total > 1 && (
-          <div className="absolute bottom-2 inset-x-0 flex justify-center items-center gap-1 z-10 pointer-events-none">
+          <div className="absolute bottom-2 inset-x-0 flex justify-center items-center gap-1 z-20 pointer-events-none">
             {images.slice(0, 10).map((_, idx) => (
               <span 
                 key={idx}
@@ -168,10 +211,11 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
             e.stopPropagation();
             onOpen();
           }}
-          className="text-[11px] font-extrabold text-cyan-300 hover:text-white bg-cyan-950/60 hover:bg-cyan-900/80 border border-cyan-500/30 px-2.5 py-1 rounded-lg shrink-0 flex items-center gap-1 transition-all cursor-pointer"
+          className="text-[11px] font-black text-cyan-300 hover:text-white bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/40 px-3 py-1.5 rounded-lg shrink-0 flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
+          title="Abrir placa en pantalla completa y alta definición"
         >
           <Eye className="w-3.5 h-3.5 text-cyan-400" />
-          <span>Ver Álbum</span>
+          <span>Ver Placa Completa</span>
         </button>
       </div>
     </div>

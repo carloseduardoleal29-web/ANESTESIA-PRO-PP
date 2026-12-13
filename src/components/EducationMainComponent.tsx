@@ -305,6 +305,16 @@ export const EducationModuleMain: React.FC<EducationModuleProps> = ({
       <WhatsAppShareBanner 
         title="Educación Continua & Biblioteca Clínica"
         description="Infografías de vía aérea VORTEX, protocolo de preeclampsia y guías clínicas basadas en evidencia."
+        shareText={`📚 *Educación Continua & Protocolos* — AnestesiaPro
+👨‍⚕️ Biblioteca médica oficial del Dr. Carlos Leal.
+
+⚡ *Guías y atlas interactivos:*
+• Enfoque VORTEX para vía aérea difícil (láminas y pasos de optimización).
+• Protocolo integral de Preeclampsia / Eclampsia (ACOG / FIGO).
+• Protocolo E-MOTIVE para Código Rojo y hemorragia posparto.
+• Casos clínicos interactivos y diapositivas descargables en PDF.
+
+📲 Accede a la biblioteca completa aquí:`}
         tabParam="educacion"
       />
 
@@ -372,11 +382,18 @@ export const EducationModuleMain: React.FC<EducationModuleProps> = ({
             className="group bg-slate-900/90 border border-slate-800 hover:border-cyan-500/50 rounded-2xl overflow-hidden shadow-xl cursor-pointer transition-all duration-300 transform hover:-translate-y-1 flex flex-col justify-between"
           >
             {item.mediaUrl && (
-              <div className="relative aspect-video w-full bg-slate-950 overflow-hidden">
+              <div className="relative aspect-video w-full bg-slate-950 overflow-hidden flex items-center justify-center">
+                {/* Ambient blurred backdrop so full plates are visible without edge clipping */}
+                <img
+                  src={item.mediaUrl}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover blur-xl opacity-25 scale-110 pointer-events-none"
+                />
                 <img
                   src={item.mediaUrl}
                   alt={item.title}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  className="relative z-10 w-full h-full object-contain p-1 group-hover:scale-[1.02] transition-transform duration-500"
                   loading="lazy"
                 />
                 <div className="absolute top-3 left-3 bg-indigo-950/90 border border-indigo-500/40 text-indigo-300 px-3 py-1 rounded-full text-xs font-semibold backdrop-blur-md flex items-center gap-1.5 shadow-lg">

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import jsPDF from 'jspdf';
 import { EducationalResource } from '../types';
-import { recordGlobalDownload, recordResourceView, getGlobalStats, publishNewNotification, getNotifications, sendBrowserPushNotification, getResourceMetrics, AppStats, AppNotification, resolveAppUrl } from '../lib/statsService';
-import { broadcastPushNotification, requestPushPermissionAndSubscribe, triggerTestPushNotification } from '../lib/pushNotificationService';
+import { recordGlobalDownload, recordResourceView, getGlobalStats, publishNewNotification, getNotifications, sendBrowserPushNotification, getResourceMetrics, isAdministratorUser, AppStats, AppNotification, resolveAppUrl } from '../lib/statsService';
+import { broadcastPushNotification, requestPushPermissionAndSubscribe, triggerTestPushNotification, getNotificationPermission } from '../lib/pushNotificationService';
 import { sendBroadcastNotification } from '../lib/userService';
+import { isUserRegistered } from '../lib/userRegistrationService';
 import { VortexApproachVisualizer } from './education/VortexApproachVisualizer';
 import { EmotiveProtocolVisualizer } from './education/EmotiveProtocolVisualizer';
 import { PreeclampsiaProtocolVisualizer } from './education/PreeclampsiaProtocolVisualizer';
@@ -11,6 +12,7 @@ import { downloadPreeclampsiaGuidePDF } from './education/preeclampsiaPdfGenerat
 import { InstagramCarouselViewer } from './education/InstagramCarouselViewer';
 import { CarouselCardPreview } from './education/CarouselCardPreview';
 import { PengBlockVisualizer } from './education/PengBlockVisualizer';
+import { EducationRealtimeEval } from './education/EducationRealtimeEval';
 import { INITIAL_RESOURCES } from '../data/initialEducationResources';
 import { 
   persistResources, 
@@ -25,7 +27,6 @@ import {
   deduplicateCarouselSlides 
 } from '../lib/educationStorage';
 import { 
-  subscribeToCloudResources, 
   saveCloudResource, 
   deleteCloudResource,
   saveCloudNotification 
@@ -100,7 +101,8 @@ import {
   Bell,
   ChevronUp,
   ChevronDown,
-  Send
+  Send,
+  Timer
 } from 'lucide-react';
 
 export const sortResourcesNewestToOldest = (list: EducationalResource[]): EducationalResource[] => {
@@ -4995,6 +4997,32 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
   const [activeCategory, setActiveCategory] = useState<string>('todos');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isRegisteredDoctor, setIsRegisteredDoctor] = useState<boolean>(() => {
+    try {
+      return isUserRegistered();
+    } catch {
+      return false;
+    }
+  });
+  const [eduPushPerm, setEduPushPerm] = useState<NotificationPermission>(() => getNotificationPermission());
+  const [dismissedEduInvite, setDismissedEduInvite] = useState<boolean>(false);
+  const [activatingEduPush, setActivatingEduPush] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncStatus = () => {
+      try {
+        setIsRegisteredDoctor(isUserRegistered());
+      } catch {}
+      setEduPushPerm(getNotificationPermission());
+    };
+    window.addEventListener('anestesiapro_user_profile_updated', syncStatus);
+    window.addEventListener('anestesiapro_push_status_changed', syncStatus);
+    return () => {
+      window.removeEventListener('anestesiapro_user_profile_updated', syncStatus);
+      window.removeEventListener('anestesiapro_push_status_changed', syncStatus);
+    };
+  }, []);
+
   const [selectedResource, setSelectedResource] = useState<EducationalResource | null>(() => {
     if (initialResourceId) {
       return resources.find(r => r.id === initialResourceId) || null;
@@ -5017,8 +5045,27 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     }
   }, [initialResourceId, resources]);
 
+  // Auto-sync open modal with fresh resources if richer data (e.g. 9-slide carousel) is loaded
+  useEffect(() => {
+    if (selectedResource && selectedResource.id) {
+      const updated = resources.find(r => r.id === selectedResource.id);
+      if (updated) {
+        const currentCount = selectedResource.images?.length || 0;
+        const freshCount = updated.images?.length || 0;
+        if (freshCount > currentCount) {
+          setSelectedResource(updated);
+        }
+      }
+    }
+  }, [resources, selectedResource?.id]);
+
   const openResourceModal = (res: EducationalResource) => {
-    setSelectedResource(res);
+    let target = res;
+    const fresh = resources.find(r => r.id === res.id);
+    if (fresh && (fresh.images?.length || 0) > (target.images?.length || 0)) {
+      target = fresh;
+    }
+    setSelectedResource(target);
     if (res && res.id) {
       recordResourceView(res.id).then(updatedStats => {
         if (updatedStats) updateStatsSafely(updatedStats);
@@ -5035,6 +5082,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
   // Admin / Author Access Lock - STRICTLY PRIVATE FOR DR. CARLOS LEAL ONLY
   const [isAdmin, setIsAdmin] = useState<boolean>(() => {
     try {
+      if (isAdministratorUser()) return true;
       const hasUrlParam = typeof window !== 'undefined' && (
         window.location.search.includes('carlos=2534') ||
         window.location.search.includes('carlos=2026') ||
@@ -5167,28 +5215,44 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       const storedV = localStorage.getItem('anestesiapro_visit_count');
       const storedInst = localStorage.getItem('anestesiapro_app_installs');
       const storedD = localStorage.getItem('anestesiapro_total_downloads');
-      const v = storedV !== null ? (parseInt(storedV, 10) || 0) : 865;
-      const inst = storedInst !== null ? (parseInt(storedInst, 10) || 0) : 204;
+      const v = storedV !== null ? (parseInt(storedV, 10) || 0) : 2040;
+      const inst = storedInst !== null ? (parseInt(storedInst, 10) || 0) : 210;
       let itemD: Record<string, number> = {
-        'res-preeclampsia-eclampsia-enfoque-anestesiologico': 128,
+        'res-preeclampsia-eclampsia-enfoque-anestesiologico': 134,
         'res-calculadora-preeclampsia': 42,
-        'res-protocolo-emotive-hemorragia-posparto-2026': 88,
-        'res-guia-eras-cesarea-2025': 106,
-        'res-modulo-preanestesia-consultado': 121,
+        'res-protocolo-emotive-hemorragia-posparto-2026': 93,
+        'res-guia-eras-cesarea-2025': 111,
+        'res-modulo-preanestesia-consultado': 153,
         'res-evaluacion-preanestesica': 76,
-        'res-enfoque-vortex-via-aerea-dificil': 62,
-        'res-fona-cricotiroidotomia': 45,
+        'res-enfoque-vortex-via-aerea-dificil': 65,
+        'res-fona-cricotiroidotomia': 48,
         'res-calculadora-induccion': 38,
-        'res-caso-elaine-bromiley': 33,
-        'res-isr-secuencia-rapida-2025': 29,
-        'res-orexina-interruptor-despertar-2026': 27,
-        'res-aminofilina-teofilina-cppd': 25,
-        'res-das-2025-urgencias': 23,
-        'res-indice-de-shock': 21,
+        'res-caso-elaine-bromiley': 35,
+        'res-isr-secuencia-rapida-2025': 31,
+        'res-orexina-interruptor-despertar-2026': 29,
+        'res-aminofilina-teofilina-cppd': 27,
+        'res-das-2025-urgencias': 24,
+        'res-indice-de-shock': 22,
         'res-modelo-vortex-redar': 19,
         'res-articulo-metaanalisis-aminofilina-2023': 14,
         'res-articulo-estudio-aminofilina-2016': 12,
         'res-cebranopadol-fase3-2026': 0
+      };
+      let itemV: Record<string, number> = {
+        'res-preeclampsia-eclampsia-enfoque-anestesiologico': 350,
+        'res-protocolo-emotive-hemorragia-posparto-2026': 240,
+        'res-guia-eras-cesarea-2025': 290,
+        'res-modulo-preanestesia-consultado': 380,
+        'res-enfoque-vortex-via-aerea-dificil': 185,
+        'res-fona-cricotiroidotomia': 140,
+        'res-caso-elaine-bromiley': 95,
+        'res-isr-secuencia-rapida-2025': 92,
+        'res-orexina-interruptor-despertar-2026': 88,
+        'res-aminofilina-teofilina-cppd': 76,
+        'res-das-2025-urgencias': 70,
+        'res-indice-de-shock': 68,
+        'res-articulo-metaanalisis-aminofilina-2023': 48,
+        'res-articulo-estudio-aminofilina-2016': 38
       };
       try {
         const stored = localStorage.getItem('anestesiapro_resource_downloads');
@@ -5198,6 +5262,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             Object.keys(parsed).forEach(k => {
               if (k === 'res-cebranopadol-fase3-2026' && parsed[k] === 12) {
                 itemD[k] = 0;
+              } else if (k === 'res-carousel-1792612755419-h6kto') {
+                itemD[k] = 0;
               } else {
                 itemD[k] = Number(parsed[k]) || 0;
               }
@@ -5205,45 +5271,42 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           }
         }
       } catch {}
+      try {
+        const storedViews = localStorage.getItem('anestesiapro_resource_views');
+        if (storedViews) {
+          const parsedV = JSON.parse(storedViews);
+          if (parsedV && typeof parsedV === 'object') {
+            Object.keys(parsedV).forEach(k => {
+              if (k === 'res-carousel-1792612755419-h6kto') {
+                itemV[k] = 0;
+              } else {
+                itemV[k] = Number(parsedV[k]) || 0;
+              }
+            });
+          }
+        }
+      } catch {}
       const itemSum = Object.values(itemD).reduce((a, b) => a + b, 0);
-      const d = storedD !== null ? (parseInt(storedD, 10) || 0) : Math.max(itemSum, 910);
+      const d = storedD !== null ? (parseInt(storedD, 10) || 0) : Math.max(itemSum, 1300);
       return { 
         visits: v, 
         appInstalls: inst,
-        uniqueDevices: 404,
+        uniqueDevices: 170,
         totalDownloads: d, 
         itemDownloads: itemD,
+        itemViews: itemV,
         devices: { "Smartphone (Móvil) 📱": 251, "Computadora / PC 💻": 141, "Tablet 📲": 12 },
         locations: { "🇻🇪 Venezuela": 448, "🇨🇴 Colombia": 46, "🇲🇽 México": 40, "🇪🇸 España": 23, "🇦🇷 Argentina": 13, "🇺🇸 Estados Unidos": 11 },
         downloadLocations: { "🇻🇪 Venezuela": 98, "🇨🇴 Colombia": 21, "🇲🇽 México": 14, "🇪🇸 España": 7, "🇦🇷 Argentina": 5, "🇺🇸 Estados Unidos": 3 }
       };
     } catch {
       return { 
-        visits: 865, 
-        appInstalls: 204,
-        uniqueDevices: 404,
-        totalDownloads: 910, 
-        itemDownloads: {
-          'res-preeclampsia-eclampsia-enfoque-anestesiologico': 128,
-          'res-calculadora-preeclampsia': 42,
-          'res-protocolo-emotive-hemorragia-posparto-2026': 88,
-          'res-guia-eras-cesarea-2025': 106,
-          'res-modulo-preanestesia-consultado': 121,
-          'res-evaluacion-preanestesica': 76,
-          'res-enfoque-vortex-via-aerea-dificil': 62,
-          'res-fona-cricotiroidotomia': 45,
-          'res-calculadora-induccion': 38,
-          'res-caso-elaine-bromiley': 33,
-          'res-isr-secuencia-rapida-2025': 29,
-          'res-orexina-interruptor-despertar-2026': 27,
-          'res-aminofilina-teofilina-cppd': 25,
-          'res-das-2025-urgencias': 23,
-          'res-indice-de-shock': 21,
-          'res-modelo-vortex-redar': 19,
-          'res-articulo-metaanalisis-aminofilina-2023': 14,
-          'res-articulo-estudio-aminofilina-2016': 12,
-          'res-cebranopadol-fase3-2026': 0
-        },
+        visits: 2040, 
+        appInstalls: 210,
+        uniqueDevices: 170,
+        totalDownloads: 1300, 
+        itemDownloads: {},
+        itemViews: {},
         devices: { "Smartphone (Móvil) 📱": 251, "Computadora / PC 💻": 141, "Tablet 📲": 12 },
         locations: { "🇻🇪 Venezuela": 448, "🇨🇴 Colombia": 46, "🇲🇽 México": 40, "🇪🇸 España": 23, "🇦🇷 Argentina": 13, "🇺🇸 Estados Unidos": 11 },
         downloadLocations: { "🇻🇪 Venezuela": 98, "🇨🇴 Colombia": 21, "🇲🇽 México": 14, "🇪🇸 España": 7, "🇦🇷 Argentina": 5, "🇺🇸 Estados Unidos": 3 }
@@ -5261,17 +5324,21 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       if (mergedItemD['res-cebranopadol-fase3-2026'] === 12 && (!s.itemDownloads || s.itemDownloads['res-cebranopadol-fase3-2026'] === 0)) {
         mergedItemD['res-cebranopadol-fase3-2026'] = 0;
       }
-      const nextVisits = s.visits !== undefined ? Number(s.visits) : (prev?.visits || 0);
-      const nextDownloads = s.totalDownloads !== undefined ? Number(s.totalDownloads) : (prev?.totalDownloads || 0);
-      if (prev && prev.visits === nextVisits && prev.totalDownloads === nextDownloads) {
-        return prev;
-      }
+      const mergedItemV = {
+        ...(prev?.itemViews || {}),
+        ...(s.itemViews || {})
+      };
+      const nextVisits = s.visits !== undefined ? Math.max(Number(s.visits), Number(prev?.visits || 0)) : (prev?.visits || 0);
+      const nextDownloads = s.totalDownloads !== undefined ? Math.max(Number(s.totalDownloads), Number(prev?.totalDownloads || 0)) : (prev?.totalDownloads || 0);
+      
       return {
         visits: nextVisits,
         appInstalls: s.appInstalls !== undefined ? Number(s.appInstalls) : (prev?.appInstalls || 0),
         uniqueDevices: s.uniqueDevices !== undefined ? Number(s.uniqueDevices) : (prev?.uniqueDevices || 0),
         totalDownloads: nextDownloads,
         itemDownloads: mergedItemD,
+        itemViews: mergedItemV,
+        moduleVisits: s.moduleVisits || prev?.moduleVisits || {},
         devices: s.devices || prev?.devices || {},
         locations: s.locations || prev?.locations || {},
         downloadLocations: s.downloadLocations || prev?.downloadLocations || {}
@@ -6226,6 +6293,26 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     }
   };
 
+  const handleMainTitleChange = (val: string) => {
+    setNewTitle(val);
+    setQueuedFiles(prev => {
+      if (prev.length === 1) {
+        return prev.map((f, idx) => idx === 0 ? { ...f, title: val } : f);
+      }
+      return prev;
+    });
+  };
+
+  const handleMainCategoryChange = (cat: EducationalResource['category']) => {
+    setNewCategory(cat);
+    setQueuedFiles(prev => {
+      if (prev.length === 1) {
+        return prev.map((f, idx) => idx === 0 ? { ...f, category: cat } : f);
+      }
+      return prev;
+    });
+  };
+
   const handleRemoveQueuedFile = (id: string) => {
     setQueuedFiles(prev => prev.filter(f => f.id !== id));
   };
@@ -6243,11 +6330,18 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
   };
 
   const handleUpdateQueuedTitle = (id: string, newTitleVal: string) => {
-    setQueuedFiles(prev => prev.map(f => f.id === id ? { ...f, title: newTitleVal } : f));
+    setQueuedFiles(prev => {
+      const updated = prev.map(f => f.id === id ? { ...f, title: newTitleVal } : f);
+      if (updated.length === 1 || updated[0]?.id === id) {
+        setNewTitle(newTitleVal);
+      }
+      return updated;
+    });
   };
 
   const handleUpdateQueuedCategory = (id: string, newCatVal: EducationalResource['category']) => {
     setQueuedFiles(prev => prev.map(f => f.id === id ? { ...f, category: newCatVal } : f));
+    setNewCategory(newCatVal);
   };
 
   // Automatic Server Sync: Pushes custom resources to server so all devices stay updated
@@ -6418,9 +6512,11 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     try {
       setToastMessage(`📲 Enviando notificación Push a los usuarios para "${resource.title}"...`);
       const pushTitle = `🔔 ${resource.title}`;
-      const pushMessage = resource.description 
-        ? (resource.description.length > 120 ? resource.description.slice(0, 117) + '...' : resource.description)
-        : `Nuevo material clínico disponible en Educación Continua. Toca para abrir.`;
+      let pushMessage = resource.description?.trim() || `Nuevo material clínico disponible en Educación Continua. Toca para abrir.`;
+      if (pushMessage.length > 120) {
+        const lastSpace = pushMessage.lastIndexOf(' ', 115);
+        pushMessage = (lastSpace > 0 ? pushMessage.slice(0, lastSpace) : pushMessage.slice(0, 115)) + '...';
+      }
 
       // 1. Broadcast Web Push to all phones & subscribed browsers
       const result = await broadcastPushNotification({
@@ -6732,34 +6828,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     };
     window.addEventListener('anestesiapro_education_synced', handleExternalSync);
 
-    // Instant Cloud Firestore Realtime Sync: instant live push across all browsers & phones
-    let unsubscribeFirestore: (() => void) | null = null;
-    try {
-      unsubscribeFirestore = subscribeToCloudResources(
-        async (cloudItems) => {
-          if (!isMounted) return;
-          if (Array.isArray(cloudItems) && cloudItems.length > 0) {
-            console.log(`[AnestesiaPro Cloud] Live Firestore push: ${cloudItems.length} items received.`);
-            try {
-              const local = await loadStoredResources();
-              const merged = mergeResources(INITIAL_RESOURCES, local, cloudItems as any);
-              const sorted = sortResourcesNewestToOldest(merged);
-              setResources(sorted);
-              persistResources(sorted);
-              window.dispatchEvent(new CustomEvent('anestesiapro_education_synced', { detail: sorted }));
-            } catch (mergeErr) {
-              console.warn('[AnestesiaPro Cloud] Error merging realtime items:', mergeErr);
-              initServerAndSync(true);
-            }
-          }
-        },
-        (err) => {
-          console.warn('[AnestesiaPro Cloud] Firestore listener notice:', err);
-        }
-      );
-    } catch (e) {
-      console.warn('[AnestesiaPro Cloud] Error establishing Firestore listener:', e);
-    }
+    // Real-time sync is handled via Express SSE (/api/education/stream) and lightweight version polling below
+    // so visitors never trigger redundant Firestore full-collection onSnapshot reads.
 
     // Instant Real-Time SSE Stream: receives instant push whenever Dr. Carlos creates, edits, or deletes a resource
     let eventSource: EventSource | null = null;
@@ -6809,9 +6879,6 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       window.removeEventListener('visibilitychange', handleFocusSync);
       window.removeEventListener('anestesiapro_education_synced', handleExternalSync);
       clearInterval(versionInterval);
-      if (unsubscribeFirestore) {
-        try { unsubscribeFirestore(); } catch (e) {}
-      }
       if (eventSource) {
         try { eventSource.close(); } catch (e) {}
       }
@@ -7026,12 +7093,14 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           });
         });
       } else if (queuedFiles.length > 0) {
-        itemsToUpload = queuedFiles.map((qf) => {
-          const finalTitle = qf.title.trim() || qf.name;
+        itemsToUpload = queuedFiles.map((qf, index) => {
+          const finalTitle = (queuedFiles.length === 1 && newTitle.trim())
+            ? newTitle.trim()
+            : (qf.title.trim() || (index === 0 && newTitle.trim()) || qf.name);
           const isVid = qf.category === 'reel' || ['mp4', 'mov', 'webm', 'm4v', 'avi'].includes((qf.extension || '').toLowerCase());
-          const finalCategory = isVid ? 'reel' : (qf.category || newCategory);
-          const finalDesc = (qf.description || newDescription).trim() || 
-            `Material de formación clínica y protocolo (${qf.name}) publicado por ${newAuthor.trim() || 'Dr. Carlos Leal'}.`;
+          const finalCategory = isVid ? 'reel' : ((queuedFiles.length === 1 && newCategory && newCategory !== 'todos') ? newCategory : (qf.category || newCategory));
+          const finalDesc = (newDescription.trim()) || (qf.description || '').trim() || 
+            `Material de formación clínica y protocolo (${finalTitle}) publicado por ${newAuthor.trim() || 'Dr. Carlos Leal'}.`;
           const mediaUrl = uploadedUrls.get(qf.id) || qf.dataUrl || newUrl;
 
           return {
@@ -7130,7 +7199,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
           try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 6000);
+            const timer = setTimeout(() => controller.abort(), 120000);
             const res = await fetch('/api/education/resources', {
               method: 'POST',
               headers: { 
@@ -7475,6 +7544,16 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                   </button>
                 );
               })}
+              <button
+                onClick={() => setActiveCategory(activeCategory === 'evaluacion' ? 'todos' : 'evaluacion')}
+                className={`inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-lg border transition-all cursor-pointer active:scale-95 bg-cyan-500/25 text-cyan-200 hover:bg-cyan-500/35 ${
+                  activeCategory === 'evaluacion' ? 'ring-2 ring-cyan-300 border-cyan-300 shadow-md scale-105' : 'border-cyan-400/40'
+                }`}
+                title="Evaluación en Tiempo Real con Casos Clínicos y Nota"
+              >
+                <Timer className="w-3 h-3" />
+                <span>Evaluación Tiempo Real</span>
+              </button>
               {activeCategory !== 'todos' && (
                 <button
                   onClick={() => setActiveCategory('todos')}
@@ -7677,44 +7756,162 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         </div>
       </div>
 
+      {/* INVITACIÓN CONTEXTUAL DE REGISTRO Y ALERTAS EN SEGUNDO PLANO (Solo visitantes sin registro o sin push activo) */}
+      {!isAdmin && !dismissedEduInvite && (!isRegisteredDoctor || eduPushPerm === 'default') && (
+        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-teal-950 border border-cyan-500/35 rounded-2xl p-4 shadow-lg text-white flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 animate-fadeIn">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/35 text-cyan-300 flex items-center justify-center shrink-0">
+              <Bell className="w-5 h-5" />
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-xs sm:text-sm font-extrabold text-white">
+                {!isRegisteredDoctor
+                  ? '¿Quieres recibir alertas cuando se publiquen nuevas guías y carruseles clínicos?'
+                  : 'Activa las alertas en segundo plano en tu teléfono'}
+              </p>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                {!isRegisteredDoctor
+                  ? 'Registra tu Carnet Médico gratis en 15 segundos y activa las notificaciones push para enterarte incluso con la app cerrada.'
+                  : 'Te avisaremos automáticamente en tu pantalla de bloqueo cuando el Dr. Carlos Leal suba nuevo material docente, incluso si no estás en línea.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end shrink-0">
+            {!isRegisteredDoctor && (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_user_registration'))}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-slate-950 font-black text-xs shadow-md transition-all active:scale-95 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Registrarme Gratis (15s)</span>
+              </button>
+            )}
+            {eduPushPerm === 'default' && (
+              <button
+                type="button"
+                disabled={activatingEduPush}
+                onClick={async () => {
+                  setActivatingEduPush(true);
+                  try {
+                    const res = await requestPushPermissionAndSubscribe();
+                    setEduPushPerm(res.permission);
+                  } finally {
+                    setActivatingEduPush(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/40 text-cyan-200 border border-cyan-400/40 font-bold text-xs transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+              >
+                <Bell className="w-3.5 h-3.5 text-cyan-300" />
+                <span>{activatingEduPush ? 'Activando...' : 'Activar Alertas Push'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDismissedEduInvite(true)}
+              className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer transition-colors"
+              title="Ocultar por ahora"
+              aria-label="Cerrar invitación"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* BANNER PARA COMPARTIR POR WHATSAPP Y REDES (Solo visible para visitantes fuera del panel privado) */}
       {!isAdmin && (
         <WhatsAppShareBanner
           title="Biblioteca Académica & Protocolos Clínicos de AnestesiaPro"
           description="Compendio docente de referencia: Protocolo E-MOTIVE de hemorragia obstétrica, Enfoque VORTEX de vía aérea difícil, ERAS en cesárea, guías oficiales en PDF, videos y simuladores interactivos."
-          shareText="📖 Colega, te invito a explorar la Biblioteca Académica y Protocolos Clínicos de AnestesiaPro: guías oficiales descargables en PDF (E-MOTIVE, VORTEX, ERAS), simuladores interactivos y atlas docente:"
+          shareText={`📖 *Biblioteca Académica & Protocolos Clínicos* — AnestesiaPro
+👨‍⚕️ Compendio médico oficial de anestesiología (Dr. Carlos Leal).
+
+⚡ *Contenido docente destacado:*
+• Protocolo E-MOTIVE para Código Rojo y hemorragia posparto (OMS / FIGO).
+• Algoritmo VORTEX interactivo para rescate de vía aérea difícil.
+• Guías perioperatorias ERAS en obstetricia y cirugía general.
+• Atlas anatómico en video, diapositivas y fichas clínicas en PDF.
+
+📲 Accede a la biblioteca médica completa aquí:`}
           tabParam="educacion"
           theme="emerald"
         />
       )}
 
+      {/* Acceso Destacado: Evaluación Clínica en Tiempo Real (Educación Continua) */}
+      {activeCategory !== 'evaluacion' && (
+        <div className="bg-gradient-to-r from-slate-900 via-cyan-950/90 to-indigo-950 border border-cyan-500/40 rounded-2xl p-4 sm:p-5 shadow-lg text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 text-slate-950 flex items-center justify-center shrink-0 shadow-lg shadow-cyan-500/25">
+              <Timer className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
+                  Nuevo Segmento Interactivo
+                </span>
+                <span className="text-[11px] font-bold text-emerald-300">6 Casos Clínicos • Monitor + Contador + Nota</span>
+              </div>
+              <h3 className="text-sm sm:text-base font-black text-white">
+                Evaluación en Tiempo Real & Autoevaluación de Anestesiología
+              </h3>
+              <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
+                Resuelve casos críticos de obstetricia, hipertermia maligna, toxicidad por anestésicos locales, broncoespasmo, isquemia y vía aérea con reloj regresivo, calificación sobre 20 pts y respuestas explicadas al final.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveCategory('evaluacion')}
+            className="w-full sm:w-auto shrink-0 px-5 py-3 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-slate-950 font-black text-xs sm:text-sm shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
+          >
+            <Play className="w-4 h-4 fill-current" />
+            <span>Iniciar Autoevaluación</span>
+          </button>
+        </div>
+      )}
+
       {/* Filter and Search controls */}
       <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row gap-4 items-center justify-between">
-          {/* Search Input */}
-          <div className="relative w-full lg:w-96">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por tema, guía (.pdf), video (.mp4) o #tag..."
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all font-medium"
-            />
-            {searchQuery && (
-              <button 
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+          {/* Search Input or Back to Library */}
+          {activeCategory === 'evaluacion' ? (
+            <button
+              type="button"
+              onClick={() => setActiveCategory('todos')}
+              className="w-full lg:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer transition-all"
+            >
+              <ArrowLeft className="w-4 h-4 text-cyan-400" />
+              <span>Volver a la Biblioteca Digital</span>
+            </button>
+          ) : (
+            <div className="relative w-full lg:w-96">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar por tema, guía (.pdf), video (.mp4) o #tag..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all font-medium"
+              />
+              {searchQuery && (
+                <button 
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Categories */}
           <div className="flex items-center gap-1.5 overflow-x-auto w-full lg:w-auto pb-1 lg:pb-0 scrollbar-none">
             {[
               { id: 'todos', label: 'Todos', icon: Sparkles },
+              { id: 'evaluacion', label: '⏱️ Evaluación Tiempo Real', icon: Timer },
               { id: 'pdf', label: '📄 Guías PDF', icon: FileText },
               { id: 'reel', label: '🎬 Videos MP4', icon: Video },
               { id: 'infografia', label: '📸 Infografías', icon: ImageIcon },
@@ -7724,14 +7921,19 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             ].map(tab => {
               const Icon = tab.icon;
               const isActive = activeCategory === tab.id;
+              const isEvalTab = tab.id === 'evaluacion';
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveCategory(tab.id)}
                   className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/20 ring-2 ring-blue-500/30'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900 border border-slate-200/60'
+                      ? isEvalTab
+                        ? 'bg-gradient-to-r from-cyan-500 to-teal-500 text-slate-950 font-black shadow-md ring-2 ring-cyan-400/50'
+                        : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/20 ring-2 ring-blue-500/30'
+                      : isEvalTab
+                        ? 'bg-cyan-50 text-cyan-800 hover:bg-cyan-100 border border-cyan-300 font-black'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900 border border-slate-200/60'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -7743,8 +7945,10 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         </div>
       </div>
 
-      {/* Grid or Empty State */}
-      {filteredResources.length === 0 ? (
+      {/* Real-time Clinical Case Evaluation OR Library Grid */}
+      {activeCategory === 'evaluacion' ? (
+        <EducationRealtimeEval />
+      ) : filteredResources.length === 0 ? (
         <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-3xl p-10 md:p-14 text-center space-y-4">
           <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto shadow-sm border border-blue-100">
             <BookOpen className="w-8 h-8 text-blue-600" />
@@ -7887,17 +8091,25 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                         ) : cardPhoto ? (
                           <div className="space-y-1.5">
                             <div 
-                              className="rounded-2xl overflow-hidden border border-slate-200/90 max-h-56 sm:max-h-64 relative group/img cursor-pointer bg-slate-950 shadow-sm hover:shadow-md hover:border-cyan-400 transition-all"
+                              className="rounded-2xl overflow-hidden border border-slate-800 h-60 sm:h-64 relative group/img cursor-pointer bg-slate-950 shadow-sm hover:shadow-md hover:border-cyan-400 transition-all flex items-center justify-center"
                               onClick={() => {
                                 setCarouselSlideIndex(0);
                                 openResourceModal(res);
                               }}
                             >
+                              {/* Ambient blurred backdrop for letterboxed clinical plates */}
+                              <img 
+                                src={cardPhoto} 
+                                alt="" 
+                                aria-hidden="true"
+                                className="absolute inset-0 w-full h-full object-cover blur-xl opacity-25 scale-110 pointer-events-none"
+                              />
+
                               <img 
                                 src={cardPhoto} 
                                 alt={res.title} 
                                 referrerPolicy="no-referrer"
-                                className="w-full h-48 sm:h-52 object-contain bg-slate-950 group-hover/img:scale-102 transition-transform duration-300"
+                                className="relative z-10 w-full h-full object-contain p-1 bg-transparent group-hover/img:scale-[1.01] transition-transform duration-300"
                                 onError={(e) => {
                                   const fallback = (res.imagesData && res.imagesData[0]) || 
                                                    (res.fileDataUrl && !res.fileDataUrl.startsWith('data:application/pdf') ? res.fileDataUrl : null) || 
@@ -7909,15 +8121,15 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                               />
 
                               {res.images && res.images.length > 1 && (
-                                <div className="absolute top-2.5 right-2.5 bg-slate-950/85 text-amber-300 font-black text-[10px] px-2.5 py-1 rounded-full border border-amber-500/40 flex items-center gap-1 shadow-lg backdrop-blur-xs">
+                                <div className="absolute top-2.5 right-2.5 bg-slate-950/85 text-amber-300 font-black text-[10px] px-2.5 py-1 rounded-full border border-amber-500/40 flex items-center gap-1 shadow-lg backdrop-blur-xs z-20">
                                   <Layers className="w-3 h-3 text-amber-400" />
                                   <span>Álbum: {res.images.length} fotos</span>
                                 </div>
                               )}
 
-                              <div className="absolute inset-0 bg-slate-950/60 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs gap-1.5 backdrop-blur-[1px]">
+                              <div className="absolute inset-0 bg-slate-950/70 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs gap-1.5 backdrop-blur-[1px] z-20">
                                 <Eye className="w-4 h-4 text-cyan-400" />
-                                <span>{res.images && res.images.length > 1 ? `Ver álbum (${res.images.length} fotos)` : 'Ver imagen completa en alta definición'}</span>
+                                <span>Ver placa completa en alta definición</span>
                               </div>
                             </div>
                           </div>
@@ -9137,9 +9349,12 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
               {selectedResource.id !== 'res-protocolo-emotive-hemorragia-posparto-2026' && selectedResource.id !== 'res-enfoque-vortex-via-aerea-dificil' && selectedResource.id !== 'res-preeclampsia-eclampsia-enfoque-anestesiologico' && (
                 <WhatsAppShareBanner
                   title={`Compartir recurso: ${selectedResource.title}`}
-                  description={selectedResource.description ? selectedResource.description.slice(0, 170) + '...' : undefined}
+                  description={selectedResource.description ? (selectedResource.description.length > 170 ? selectedResource.description.slice(0, selectedResource.description.lastIndexOf(' ', 165) > 0 ? selectedResource.description.lastIndexOf(' ', 165) : 165) + '...' : selectedResource.description) : undefined}
                   resourceId={selectedResource.id}
-                  shareText={`🩺 Colega, te recomiendo revisar este recurso clínico "${selectedResource.title}" en AnestesiaPro:\n${selectedResource.description ? selectedResource.description.slice(0, 130) + '...' : ''}`}
+                  shareText={`📖 *${(selectedResource.title || 'Recurso Clínico').trim()}* — AnestesiaPro
+👨‍⚕️ Recurso docente seleccionado por el Dr. Carlos Leal.
+${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.description.length > 240 ? selectedResource.description.slice(0, selectedResource.description.lastIndexOf(' ', 230) > 0 ? selectedResource.description.lastIndexOf(' ', 230) : 230) + '...' : selectedResource.description.trim()}\n` : ''}
+📲 Revisa este recurso completo y descárgalo aquí:`}
                   theme="indigo"
                 />
               )}
@@ -9205,7 +9420,12 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
               ) : (selectedResource.isCarousel || (selectedResource.images && selectedResource.images.length > 1)) ? (
                 /* 2. CAROUSEL / ALBUM VIEWER */
                 <div className="space-y-4">
-                  <InstagramCarouselViewer resource={selectedResource} onDownload={handleDownload} />
+                  <InstagramCarouselViewer 
+                    resource={selectedResource} 
+                    onDownload={handleDownload} 
+                    isAdmin={isAdmin}
+                    onTriggerPush={handleSendResourcePush}
+                  />
                 </div>
               ) : selectedResource.id === 'res-bloqueo-peng-cadera-2026' ? (
                 <div className="space-y-4">
@@ -9662,25 +9882,26 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       )}
 
       {/* Upload File Modal (Admin Only - Multi-File & Server Persistent) */}
-      {isModalOpen && isAdmin && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 animate-scaleUp">
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-md z-10">
+      {isModalOpen && (isAdmin || isAdministratorUser()) && (
+        <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-slate-900 text-slate-100 rounded-3xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-700/80 animate-scaleUp">
+            <div className="p-4 sm:p-6 border-b border-slate-800 flex items-center justify-between sticky top-0 bg-slate-900/95 backdrop-blur-md z-10">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-gradient-to-br from-blue-600 to-indigo-600 text-white rounded-2xl shadow-md">
-                  <CloudUpload className="w-5 h-5" />
+                <div className="p-2.5 bg-gradient-to-br from-blue-600 via-indigo-600 to-cyan-600 text-white rounded-2xl shadow-md shrink-0">
+                  <CloudUpload className="w-5 h-5 text-cyan-200" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-extrabold text-slate-900">
+                  <h3 className="text-base sm:text-lg font-black text-white">
                     Publicar Archivos en el Servidor Público
                   </h3>
-                  <p className="text-xs text-slate-500">
-                    Sube 1 o varios archivos a la vez. Serán visibles para todos los médicos y usuarios.
+                  <p className="text-xs text-slate-400">
+                    Sube guías, láminas, videos o fotos. Visibles para todos los médicos y usuarios.
                   </p>
                 </div>
               </div>
 
               <button
+                type="button"
                 onClick={() => {
                   if (!isBatchUploading) {
                     setIsModalOpen(false);
@@ -9688,23 +9909,23 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                   }
                 }}
                 disabled={isBatchUploading}
-                className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleBatchUpload} className="p-6 space-y-4">
+            <form onSubmit={handleBatchUpload} className="p-4 sm:p-6 space-y-4">
               {/* Server Visibility Guarantee Banner */}
               <div className="bg-gradient-to-r from-emerald-500/10 via-cyan-500/10 to-blue-500/10 border border-emerald-500/30 rounded-2xl p-3.5 flex items-start gap-3">
                 <div className="p-1.5 bg-emerald-500 text-slate-950 rounded-lg shrink-0 mt-0.5 font-bold">
                   <CloudUpload className="w-4 h-4" />
                 </div>
                 <div className="text-xs space-y-1">
-                  <p className="font-extrabold text-emerald-950">
-                    Sincronización Centralizada en el Servidor
+                  <p className="font-extrabold text-emerald-300">
+                    Sincronización Centralizada en el Servidor & Nube
                   </p>
-                  <p className="text-slate-600 leading-relaxed font-medium">
+                  <p className="text-slate-300 leading-relaxed font-normal">
                     Los archivos que subas aquí ya no se quedan guardados sólo en tu teléfono: se transmiten al <strong>servidor de AnestesiaPro</strong> y se comparten automáticamente con todos los usuarios en cualquier dispositivo.
                   </p>
                 </div>
@@ -9712,9 +9933,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
               {/* Upload Drop Zone (Multiple files allowed) */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-between">
+                <label className="block text-xs font-bold text-slate-200 mb-1.5 flex items-center justify-between">
                   <span>Seleccionar o Arrastrar Archivos (Puedes elegir varios al mismo tiempo) *</span>
-                  <span className="text-[11px] text-blue-600 font-extrabold">JPG, PNG, PDF, MP4, PPTX, ZIP</span>
+                  <span className="text-[11px] text-cyan-400 font-extrabold">JPG, PNG, PDF, MP4, PPTX, ZIP</span>
                 </label>
 
                 <div 
@@ -9729,7 +9950,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                       handleFilesSelected(e.dataTransfer.files);
                     }
                   }}
-                  className="border-2 border-dashed border-blue-200 hover:border-blue-500 rounded-2xl p-5 text-center bg-blue-50/20 hover:bg-blue-50/50 transition-all cursor-pointer relative group"
+                  className="border-2 border-dashed border-slate-700 hover:border-cyan-400 rounded-2xl p-5 text-center bg-slate-950/60 hover:bg-slate-950/90 transition-all cursor-pointer relative group"
                 >
                   <input
                     type="file"
@@ -9762,28 +9983,28 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                   <label htmlFor="multi-file-upload" className="cursor-pointer space-y-2 block">
                     {isCompressingImage ? (
                       <div className="py-2 space-y-2">
-                        <Loader2 className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
-                        <p className="text-xs font-black text-blue-700">
+                        <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mx-auto" />
+                        <p className="text-xs font-black text-cyan-300">
                           {compressingProgress || 'Optimizando y preparando archivos...'}
                         </p>
-                        <p className="text-[10px] text-slate-500">Comprimiendo imágenes a calidad HD lista para móviles y servidores</p>
+                        <p className="text-[10px] text-slate-400">Comprimiendo imágenes a calidad HD lista para móviles y servidores</p>
                       </div>
                     ) : (
                       <>
-                        <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center mx-auto group-hover:scale-110 transition-transform">
+                        <div className="w-12 h-12 bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 rounded-2xl flex items-center justify-center mx-auto group-hover:scale-110 transition-transform">
                           <Upload className="w-6 h-6" />
                         </div>
-                        <p className="text-xs font-extrabold text-blue-700">
+                        <p className="text-xs font-extrabold text-cyan-300">
                           {queuedFiles.length > 0 ? '+ Agregar más archivos a la lista' : 'Toca aquí o arrastra para seleccionar archivos (1 o varios a la vez)'}
                         </p>
-                        <p className="text-[10px] text-slate-500 font-semibold">
+                        <p className="text-[10px] text-slate-400 font-medium">
                           En teléfonos móviles puedes marcar múltiples fotos o PDFs a la vez en tu galería/explorador
                         </p>
                       </>
                     )}
                   </label>
 
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-3 border-t border-blue-100 mt-3">
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-3 border-t border-slate-800 mt-3">
                     <label
                       htmlFor="carousel-direct-upload"
                       className="inline-flex items-center gap-2 bg-gradient-to-r from-rose-600 via-pink-600 to-indigo-600 hover:from-rose-500 hover:to-indigo-500 text-white text-xs font-black px-4 py-2 rounded-xl shadow-md cursor-pointer transition-all active:scale-95"
@@ -9797,16 +10018,16 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
               {/* Queued Files List */}
               {queuedFiles.length > 0 && (
-                <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-2xl p-4">
+                <div className="space-y-3 bg-slate-950/70 border border-slate-800 rounded-2xl p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                      <FileUp className="w-4 h-4 text-blue-600" />
+                    <span className="text-xs font-black text-slate-200 flex items-center gap-1.5">
+                      <FileUp className="w-4 h-4 text-cyan-400" />
                       Archivos listos para subir ({queuedFiles.length}):
                     </span>
                     <div className="flex items-center gap-2">
                       <label
                         htmlFor="carousel-direct-upload"
-                        className="inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors"
                         title="Agregar más fotos a este carrusel"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -9815,7 +10036,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                       <button
                         type="button"
                         onClick={() => setQueuedFiles([])}
-                        className="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                        className="text-[10px] font-bold text-slate-400 hover:text-rose-400 cursor-pointer"
                       >
                         Limpiar lista
                       </button>
@@ -9824,14 +10045,14 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
                   {/* If exactly 1 file is selected, offer carousel prompt */}
                   {queuedFiles.length === 1 && (
-                    <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
+                    <div className="bg-rose-950/40 border border-rose-500/40 rounded-xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2">
-                        <Layers className="w-4 h-4 text-rose-600 shrink-0" />
+                        <Layers className="w-4 h-4 text-rose-400 shrink-0" />
                         <div>
-                          <p className="text-xs text-rose-950 font-bold">
+                          <p className="text-xs text-rose-200 font-bold">
                             ¿Deseas crear un Carrusel interactivo estilo Instagram?
                           </p>
-                          <p className="text-[11px] text-rose-800">
+                          <p className="text-[11px] text-rose-300/80">
                             Toca "Añadir 2ª Foto" para sumar más láminas de tu galería a este recurso.
                           </p>
                         </div>
@@ -9848,16 +10069,16 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
                   {/* Carrusel Mode Toggle when 2+ files */}
                   {queuedFiles.length > 1 && (
-                    <div className="bg-gradient-to-r from-rose-500/10 via-pink-500/10 to-indigo-500/10 border border-rose-200 rounded-xl p-3 space-y-2">
+                    <div className="bg-slate-900 border border-slate-700/80 rounded-xl p-3 space-y-2">
                       <div className="flex items-center gap-2">
-                        <div className="p-1.5 bg-rose-500 text-white rounded-lg shadow-sm">
+                        <div className="p-1.5 bg-rose-600 text-white rounded-lg shadow-sm">
                           <Layers className="w-4 h-4" />
                         </div>
                         <div>
-                          <span className="text-xs font-black text-slate-900 block">
+                          <span className="text-xs font-black text-white block">
                             Formato de Publicación ({queuedFiles.length} Archivos)
                           </span>
-                          <span className="text-[11px] text-slate-500">
+                          <span className="text-[11px] text-slate-400">
                             {uploadMode === 'carousel' 
                               ? '✨ Modo Carrusel: Se publican juntos en 1 solo archivo interactivo estilo Instagram con diapositivas' 
                               : 'Modo Separado: Se publica cada imagen como una tarjeta distinta'}
@@ -9872,8 +10093,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                           onClick={() => setUploadMode('carousel')}
                           className={`p-2.5 rounded-xl border text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                             uploadMode === 'carousel'
-                              ? 'bg-rose-600 text-white border-rose-600 shadow-md shadow-rose-500/20 ring-2 ring-rose-400/30'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                              ? 'bg-rose-600 text-white border-rose-500 shadow-md shadow-rose-500/30 ring-2 ring-rose-400/40'
+                              : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
                           }`}
                         >
                           <Layers className="w-4 h-4" />
@@ -9885,8 +10106,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                           onClick={() => setUploadMode('separate')}
                           className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                             uploadMode === 'separate'
-                              ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-500/20 ring-2 ring-blue-400/30'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                              ? 'bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/30 ring-2 ring-blue-400/40'
+                              : 'bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800'
                           }`}
                         >
                           <FileUp className="w-4 h-4" />
@@ -9898,7 +10119,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
                   <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                     {queuedFiles.map((qf, idx) => (
-                      <div key={qf.id} className="bg-white border border-slate-200/90 rounded-xl p-3 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                      <div key={qf.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           {/* Reorder controls for carousel */}
                           {uploadMode === 'carousel' && queuedFiles.length > 1 && (
@@ -9907,7 +10128,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                                 type="button"
                                 disabled={idx === 0}
                                 onClick={() => handleMoveQueuedFile(idx, 'up')}
-                                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
                                 title="Mover hacia arriba (orden anterior)"
                               >
                                 <ChevronUp className="w-3.5 h-3.5" />
@@ -9916,7 +10137,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                                 type="button"
                                 disabled={idx === queuedFiles.length - 1}
                                 onClick={() => handleMoveQueuedFile(idx, 'down')}
-                                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
                                 title="Mover hacia abajo (orden posterior)"
                               >
                                 <ChevronDown className="w-3.5 h-3.5" />
@@ -9926,17 +10147,17 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
                           {qf.dataUrl && (qf.type.startsWith('image/') || ['jpg', 'png', 'jpeg', 'webp'].includes(qf.extension)) ? (
                             <div className="relative shrink-0">
-                              <img src={qf.dataUrl} alt="Miniatura" className="w-12 h-12 rounded-lg object-cover border border-slate-200" />
+                              <img src={qf.dataUrl} alt="Miniatura" className="w-12 h-12 rounded-lg object-cover border border-slate-700" />
                               {uploadMode === 'carousel' && (
                                 <span className={`absolute -top-1.5 -left-1.5 text-[9px] font-black px-1.5 py-0.2 rounded-full border shadow-sm ${
-                                  idx === 0 ? 'bg-rose-600 text-white border-rose-700' : 'bg-slate-900 text-slate-100 border-slate-700'
+                                  idx === 0 ? 'bg-rose-600 text-white border-rose-500' : 'bg-slate-950 text-slate-200 border-slate-700'
                                 }`}>
                                   #{idx + 1}
                                 </span>
                               )}
                             </div>
                           ) : (
-                            <div className="w-12 h-12 bg-blue-500/10 border border-blue-500/20 text-blue-600 rounded-lg flex items-center justify-center shrink-0 font-bold text-[10px] uppercase">
+                            <div className="w-12 h-12 bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 rounded-lg flex items-center justify-center shrink-0 font-bold text-[10px] uppercase">
                               .{qf.extension}
                             </div>
                           )}
@@ -9946,14 +10167,15 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                               value={qf.title}
                               onChange={(e) => handleUpdateQueuedTitle(qf.id, e.target.value)}
                               placeholder={uploadMode === 'carousel' ? `Lámina #${idx + 1} / Título o descripción...` : "Título del recurso..."}
-                              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 caret-cyan-400"
+                              style={{ colorScheme: 'dark' }}
                             />
                             <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono">
-                              <span className="truncate max-w-[140px]">{qf.name}</span>
+                              <span className="truncate max-w-[140px] text-slate-300">{qf.name}</span>
                               <span>•</span>
-                              <span className="text-slate-500 font-semibold">{qf.size}</span>
+                              <span className="text-cyan-400 font-semibold">{qf.size}</span>
                               {uploadMode === 'carousel' && idx === 0 && (
-                                <span className="text-rose-600 font-bold">★ Portada principal</span>
+                                <span className="text-rose-400 font-bold">★ Portada principal</span>
                               )}
                             </div>
                           </div>
@@ -9964,7 +10186,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                             <select
                               value={qf.category}
                               onChange={(e) => handleUpdateQueuedCategory(qf.id, e.target.value as any)}
-                              className="bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700"
+                              className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-slate-200 focus:border-cyan-400 focus:outline-none"
+                              style={{ colorScheme: 'dark' }}
                             >
                               <option value="pdf">📄 PDF</option>
                               <option value="infografia">📸 Infografía/Foto</option>
@@ -9978,7 +10201,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                           <button
                             type="button"
                             onClick={() => handleRemoveQueuedFile(qf.id)}
-                            className="text-rose-500 hover:text-rose-700 p-1.5 rounded hover:bg-rose-50 transition-colors cursor-pointer"
+                            className="text-rose-400 hover:text-rose-300 p-1.5 rounded-lg hover:bg-rose-500/10 transition-colors cursor-pointer"
                             title="Eliminar este archivo de la lista"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -9990,45 +10213,59 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                 </div>
               )}
 
-              {/* Single File or Carousel Main Title Input */}
-              {(queuedFiles.length === 0 || uploadMode === 'carousel') && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {uploadMode === 'carousel' ? 'Título Principal del Carrusel / Álbum *' : 'Título del Recurso o Tema *'}
-                  </label>
-                  <input
-                    type="text"
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder={uploadMode === 'carousel' ? "Ej: Protocolo de Vía Aérea en 5 Pasos (Álbum Instagram)" : "Ej: Guía Rápida de Vía Aérea o Infografía Quirúrgica"}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium"
-                  />
-                </div>
-              )}
+              {/* Main Title Input - ALWAYS VISIBLE AND EDITABLE */}
+              <div>
+                <label className="block text-xs font-bold text-slate-200 mb-1 flex items-center justify-between">
+                  <span>
+                    {uploadMode === 'carousel' && queuedFiles.length > 1
+                      ? 'Título Principal del Carrusel / Álbum *'
+                      : queuedFiles.length > 1 && uploadMode === 'separate'
+                      ? 'Título Base / Prefijo para la Serie (Opcional)'
+                      : 'Título del Recurso o Tema Clínico *'}
+                  </span>
+                  {newTitle && (
+                    <span className="text-[10px] text-cyan-400 font-mono font-medium">
+                      {newTitle.length} caracteres
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="text"
+                  value={newTitle}
+                  onChange={(e) => handleMainTitleChange(e.target.value)}
+                  placeholder={
+                    uploadMode === 'carousel' && queuedFiles.length > 1
+                      ? "Ej: Protocolo de Vía Aérea en 5 Pasos (Álbum Instagram)"
+                      : "Ej: Protocolo de Vía Aérea Difícil, Guía de Sedación Pediátrica, etc."
+                  }
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400/20 focus:border-cyan-400 font-medium caret-cyan-400"
+                  style={{ colorScheme: 'dark' }}
+                />
+              </div>
 
+              {/* Category and Author - Category ALWAYS SELECTABLE */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {queuedFiles.length === 0 && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Categoría *
-                    </label>
-                    <select
-                      value={newCategory}
-                      onChange={(e) => setNewCategory(e.target.value as any)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-                    >
-                      <option value="pdf">📄 Guía Clínica / PDF</option>
-                      <option value="reel">🎬 Video MP4 / Demostración</option>
-                      <option value="infografia">📸 Infografía / Guía Técnica</option>
-                      <option value="presentacion">📊 Presentación PPTX</option>
-                      <option value="pauta">📌 Protocolo / Pauta</option>
-                      <option value="archivo">📦 Paquete ZIP / Archivo</option>
-                    </select>
-                  </div>
-                )}
+                <div>
+                  <label className="block text-xs font-bold text-slate-200 mb-1">
+                    Categoría del Material *
+                  </label>
+                  <select
+                    value={newCategory}
+                    onChange={(e) => handleMainCategoryChange(e.target.value as any)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white font-semibold focus:outline-none focus:ring-2 focus:ring-cyan-400/20 focus:border-cyan-400"
+                    style={{ colorScheme: 'dark' }}
+                  >
+                    <option value="pdf">📄 Guía Clínica / PDF</option>
+                    <option value="infografia">📸 Infografía / Guía Técnica / Foto HD</option>
+                    <option value="reel">🎬 Video MP4 / Demostración Quirúrgica</option>
+                    <option value="presentacion">📊 Presentación PPTX / Diapositivas</option>
+                    <option value="pauta">📌 Protocolo / Pauta de Manejo</option>
+                    <option value="archivo">📦 Paquete ZIP / Archivo Clínico</option>
+                  </select>
+                </div>
 
-                <div className={queuedFiles.length > 0 ? 'sm:col-span-2' : ''}>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                <div>
+                  <label className="block text-xs font-bold text-slate-200 mb-1">
                     Autor / Editor de la Publicación
                   </label>
                   <input
@@ -10036,27 +10273,29 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                     value={newAuthor}
                     onChange={(e) => setNewAuthor(e.target.value)}
                     placeholder="Ej: Dr. Carlos Leal • AnestesiaPro"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400/20 focus:border-cyan-400 font-medium caret-cyan-400"
+                    style={{ colorScheme: 'dark' }}
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Descripción Técnica o Resumen para los Usuarios
+                <label className="block text-xs font-bold text-slate-200 mb-1">
+                  Descripción Técnica o Resumen Clínico para los Usuarios
                 </label>
                 <textarea
                   rows={2}
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
-                  placeholder="Detalla las indicaciones, dosis o puntos clave de este material..."
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 font-medium"
+                  placeholder="Detalla las indicaciones, dosis, algoritmo o puntos clave de este material..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400/20 focus:border-cyan-400 font-medium caret-cyan-400"
+                  style={{ colorScheme: 'dark' }}
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-200 mb-1">
                     Enlace Web Complementario (Opcional)
                   </label>
                   <input
@@ -10064,12 +10303,13 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                     value={newUrl}
                     onChange={(e) => setNewUrl(e.target.value)}
                     placeholder="https://..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400/20 focus:border-cyan-400 caret-cyan-400"
+                    style={{ colorScheme: 'dark' }}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-200 mb-1">
                     Etiquetas Clínicas
                   </label>
                   <input
@@ -10077,7 +10317,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                     value={newTags}
                     onChange={(e) => setNewTags(e.target.value)}
                     placeholder="#EducaciónContinua, #AnestesiaPro, #Guias"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400/20 focus:border-cyan-400 caret-cyan-400"
+                    style={{ colorScheme: 'dark' }}
                   />
                 </div>
               </div>
@@ -10135,7 +10376,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                 </div>
               </div>
 
-              <div className="pt-3 flex items-center justify-between gap-3 border-t border-slate-100">
+              <div className="pt-3 flex items-center justify-between gap-3 border-t border-slate-800">
                 <button
                   type="button"
                   onClick={() => {
@@ -10145,7 +10386,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                     }
                   }}
                   disabled={isBatchUploading}
-                  className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:text-slate-800 rounded-xl cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2.5 text-xs font-bold text-slate-400 hover:text-white rounded-xl cursor-pointer disabled:opacity-50"
                 >
                   Cancelar
                 </button>

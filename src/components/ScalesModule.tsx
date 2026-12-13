@@ -249,7 +249,16 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
       <WhatsAppShareBanner
         title="Escalas Clínicas en Anestesiología & URPA"
         description="Baremación estandarizada: Estado Físico ASA I-VI con ejemplos clínicos, Escala de Riesgo de Caprini (TEV/TVP/TEP), Criterios de Aldrete modificado para alta URPA, escala de dolor EVA, bloqueo de Bromage y sedación de Ramsay/RASS."
-        shareText="📋 Colega, te recomiendo revisar las Escalas Clínicas de Anestesiología en AnestesiaPro: clasificación ASA I-VI, Escala de Caprini (tromboprofilaxis perioperatoria), criterios de alta URPA (Aldrete modificado), Bromage, EVA y sedación Ramsay/RASS:"
+        shareText={`📋 *Escalas Clínicas de Anestesiología & URPA* — AnestesiaPro
+👨‍⚕️ Compendio médico oficial para valoración y recuperación (Dr. Carlos Leal).
+
+⚡ *Escalas interactivas incluidas:*
+• Estado Físico ASA I a VI con criterios clínicos detallados.
+• Score de Caprini para profilaxis de trombosis venosa profunda (TEV).
+• Criterios de Aldrete modificado para alta segura de URPA.
+• Escalas de Bromage (bloqueo motor), EVA (dolor) y Ramsay/RASS (sedación).
+
+📲 Explora las escalas interactivas:`}
         tabParam="escalas"
         theme="cyan"
       />

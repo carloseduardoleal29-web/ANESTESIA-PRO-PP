@@ -11,6 +11,8 @@ import {
   Layers, 
   X, 
   ZoomIn, 
+  ZoomOut,
+  RotateCcw,
   Check, 
   Share2,
   Calendar,
@@ -37,6 +39,23 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
 }) => {
   // Extract all images for the carousel with resilient pairing and automatic deduplication
   const images: string[] = React.useMemo(() => {
+    if (resource.id === 'res-carousel-1794310939986-8d4hg') {
+      const aiPlates = [
+        '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
+        '/uploads/1794310939541_Placa_2_calcular_tendencias_4x5.jpg',
+        '/uploads/1794310939542_Placa_3_1_anticipacion_hemo_4x5.jpg',
+        '/uploads/1794310939543_Placa_4_2_precision_farmaco_4x5.jpg',
+        '/uploads/1794310939544_Placa_5_1_resolver_el_impre_4x5.jpg',
+        '/uploads/1794310939545_Placa_6_2_juicio_clinico_b_4x5.jpg',
+        '/uploads/1794310939546_Placa_7_ventajas_vs_desvent_4x5.jpg',
+        '/uploads/1794310939547_Placa_8_los_algoritmos_no_so_4x5.jpg',
+        '/uploads/1794310939548_Placa_9_amenaza_o_evolucion_4x5.jpg'
+      ];
+      if (!resource.images || resource.images.length < 9) {
+        return aiPlates;
+      }
+    }
+
     const count = Math.max(
       Array.isArray(resource.images) ? resource.images.length : 0,
       Array.isArray(resource.imagesData) ? resource.imagesData.length : 0
@@ -74,6 +93,15 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
   const [copiedNotification, setCopiedNotification] = useState<boolean>(false);
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
   const [isImageLoading, setIsImageLoading] = useState<boolean>(false);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [lightboxZoom, setLightboxZoom] = useState<number>(1);
+  const [viewFullPlate, setViewFullPlate] = useState<boolean>(true); // Dr. Carlos Leal: Placa entera 100% sin recortar
+
+  // Reset zoom whenever user changes slide
+  useEffect(() => {
+    setZoomLevel(1);
+    setLightboxZoom(1);
+  }, [currentIndex]);
 
   // Preload neighboring images for smooth, instantaneous mobile swiping
   useEffect(() => {
@@ -321,19 +349,19 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
         <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0 flex-wrap">
           {(isAdmin || onTriggerPush) && (
             <button
-              onClick={() => {
+              onClick={async () => {
                 if (onTriggerPush) {
                   onTriggerPush(resource);
                 } else {
-                  broadcastPushNotification({
-                    title: `📢 ${resource.title}`,
-                    message: `Hola, he colocado un nuevo álbum/carrusel de ${resource.title} en AnestesiaPro. Toca para ver en tu celular.`,
-                    category: 'CARRUSEL DOCENTE'
-                  }).then(res => {
-                    alert(res.message || 'Notificación push enviada a los teléfonos de los usuarios');
-                  }).catch(e => {
-                    alert('Error al enviar notificación push');
-                  });
+                  try {
+                    await broadcastPushNotification({
+                      title: `📢 ${resource.title}`,
+                      message: `Hola, he colocado un nuevo álbum/carrusel de ${resource.title} en AnestesiaPro. Toca para ver en tu celular.`,
+                      category: 'CARRUSEL DOCENTE'
+                    });
+                  } catch (e) {
+                    console.warn('[InstagramCarouselViewer] Push notice:', e);
+                  }
                 }
               }}
               className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-md shadow-amber-950/20 cursor-pointer active:scale-95 border border-amber-500/60"
@@ -382,25 +410,90 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
         onTouchEnd={handleTouchEnd}
       >
         {/* Instagram Header Bar inside Viewport */}
-        <div className="absolute top-0 inset-x-0 z-20 bg-gradient-to-b from-slate-950/90 via-slate-950/50 to-transparent p-3 sm:p-4 flex items-center justify-between text-white pointer-events-auto">
+        <div className="absolute top-0 inset-x-0 z-20 bg-gradient-to-b from-slate-950/95 via-slate-950/60 to-transparent p-2.5 sm:p-4 flex items-center justify-between text-white pointer-events-auto gap-2 flex-wrap">
           {/* Author info pill */}
-          <div className="flex items-center gap-2 bg-slate-900/80 backdrop-blur-md border border-white/10 px-2.5 py-1 rounded-full text-xs font-bold shadow-md">
+          <div className="flex items-center gap-2 bg-slate-900/85 backdrop-blur-md border border-white/10 px-2.5 py-1 rounded-full text-xs font-bold shadow-md">
             <div className="w-5 h-5 rounded-full bg-gradient-to-tr from-cyan-400 to-blue-600 flex items-center justify-center text-[10px] font-black text-slate-950">
               {resource.author ? resource.author.charAt(0) : 'A'}
             </div>
-            <span className="text-slate-200 text-[11px] truncate max-w-[150px] sm:max-w-[220px]">
+            <span className="text-slate-200 text-[11px] truncate max-w-[130px] sm:max-w-[200px]">
               {resource.author || 'Dr. Carlos Leal • AnestesiaPro'}
             </span>
           </div>
 
-          {/* Instagram-style Slide Counter Pill: "1 / 5" */}
-          <div className="flex items-center gap-2">
-            <div className="bg-slate-900/90 backdrop-blur-md border border-white/15 px-3 py-1 rounded-full text-xs font-black text-white tracking-widest shadow-lg flex items-center gap-1.5">
+          {/* Center / Right Controls: Fit Mode & Zoom Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto">
+            {/* Full Plate Toggle Badge */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setViewFullPlate(prev => !prev);
+              }}
+              className={`px-2.5 py-1 rounded-full text-[10px] font-black border backdrop-blur-md shadow flex items-center gap-1 transition-all cursor-pointer active:scale-95 ${
+                viewFullPlate
+                  ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/50'
+                  : 'bg-slate-900/90 text-slate-300 border-slate-700'
+              }`}
+              title={viewFullPlate ? "Placa 100% entera sin recortar (Toca para modo compacto)" : "Modo compacto (Toca para ver placa entera)"}
+            >
+              <Check className="w-3 h-3 text-emerald-400" />
+              <span className="hidden xs:inline">Placa Entera</span>
+              <span className="xs:hidden">Entera</span>
+            </button>
+
+            {/* In-viewport Zoom Controls */}
+            <div className="flex items-center gap-0.5 bg-slate-900/90 backdrop-blur-md border border-white/15 px-2 py-0.5 rounded-full text-xs shadow-lg">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setZoomLevel(prev => Math.max(1, Number((prev - 0.25).toFixed(2))));
+                }}
+                disabled={zoomLevel <= 1}
+                className="text-slate-300 hover:text-white disabled:opacity-30 cursor-pointer p-1"
+                title="Alejar"
+              >
+                <ZoomOut className="w-3 h-3" />
+              </button>
+              <span className="text-[10px] font-black text-cyan-300 font-mono px-1 min-w-[32px] text-center">
+                {Math.round(zoomLevel * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setZoomLevel(prev => Math.min(3, Number((prev + 0.25).toFixed(2))));
+                }}
+                disabled={zoomLevel >= 3}
+                className="text-slate-300 hover:text-white disabled:opacity-30 cursor-pointer p-1"
+                title="Acercar zoom"
+              >
+                <ZoomIn className="w-3 h-3" />
+              </button>
+              {zoomLevel > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setZoomLevel(1);
+                  }}
+                  className="text-amber-400 hover:text-amber-300 cursor-pointer p-1 ml-0.5"
+                  title="Restablecer zoom a 100%"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {/* Slide Counter */}
+            <div className="bg-slate-900/90 backdrop-blur-md border border-white/15 px-2.5 py-1 rounded-full text-xs font-black text-white tracking-wider shadow-lg flex items-center gap-1">
               <span className="text-cyan-400">{currentIndex + 1}</span>
               <span className="text-slate-500">/</span>
               <span>{images.length}</span>
             </div>
 
+            {/* Fullscreen Button */}
             <button
               onClick={() => setIsLightboxOpen(true)}
               className="bg-slate-900/80 hover:bg-slate-800 backdrop-blur-md border border-white/10 p-1.5 rounded-full text-slate-300 hover:text-white transition-colors cursor-pointer"
@@ -411,11 +504,25 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
           </div>
         </div>
 
-        {/* The Slide Photo Container */}
+        {/* The Slide Photo Container - Unclipped and Aspect-Preserving for Medical Plates */}
         <div 
-          className="relative w-full min-h-[300px] sm:min-h-[400px] md:min-h-[500px] aspect-square sm:aspect-[4/3] md:aspect-[16/10] max-h-[640px] flex items-center justify-center bg-slate-950 overflow-hidden cursor-zoom-in" 
+          className={`relative w-full ${
+            viewFullPlate 
+              ? 'min-h-[380px] sm:min-h-[480px] md:min-h-[560px] max-h-[82vh]' 
+              : 'min-h-[300px] sm:min-h-[400px] md:min-h-[500px] aspect-square sm:aspect-[4/3] md:aspect-[16/10] max-h-[640px]'
+          } flex items-center justify-center bg-slate-950 overflow-hidden cursor-zoom-in`} 
           onClick={() => setIsLightboxOpen(true)}
         >
+          {/* Ambient blurred backdrop so letterbox margins blend beautifully with the plate */}
+          {images[currentIndex] && (
+            <img
+              src={images[currentIndex]}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-20 scale-110 pointer-events-none"
+            />
+          )}
+
           {isImageLoading && !failedImages[currentIndex] && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/60 z-10">
               <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mb-2" />
@@ -424,7 +531,7 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
           )}
 
           {failedImages[currentIndex] ? (
-            <div className="flex flex-col items-center justify-center p-6 text-center max-w-md mx-auto space-y-3">
+            <div className="flex flex-col items-center justify-center p-6 text-center max-w-md mx-auto space-y-3 z-10">
               <div className="w-16 h-16 rounded-2xl bg-cyan-950/60 border border-cyan-800/80 flex items-center justify-center text-cyan-400 shadow-xl">
                 <Layers className="w-8 h-8" />
               </div>
@@ -454,7 +561,12 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
               key={currentIndex}
               src={images[currentIndex]}
               alt={`Diapositiva ${currentIndex + 1} - ${resource.title}`}
-              className="w-full h-full object-contain transition-transform duration-300"
+              style={{
+                transform: zoomLevel > 1 ? `scale(${zoomLevel})` : undefined,
+                transformOrigin: 'center center',
+                transition: 'transform 0.2s ease-out'
+              }}
+              className="relative z-10 w-full h-full max-h-[80vh] object-contain p-1 sm:p-2 transition-transform duration-300"
               loading="eager"
               referrerPolicy="no-referrer"
               onLoad={() => setIsImageLoading(false)}
@@ -473,9 +585,9 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
           )}
 
           {/* Swipe guide hint on mobile (subtle) */}
-          <div className="absolute bottom-16 sm:bottom-12 inset-x-0 flex justify-center pointer-events-none opacity-0 group-hover:opacity-60 transition-opacity">
+          <div className="absolute bottom-16 sm:bottom-12 inset-x-0 flex justify-center pointer-events-none opacity-0 group-hover:opacity-60 transition-opacity z-20">
             <span className="bg-slate-900/80 text-[11px] text-slate-300 px-3 py-1 rounded-full backdrop-blur-sm border border-white/10 font-semibold">
-              Desliza o usa las flechas ◀ ▶ para navegar
+              Desliza o usa las flechas ◀ ▶ para navegar • Toca para pantalla completa
             </span>
           </div>
         </div>
@@ -620,22 +732,57 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
         >
           {/* Lightbox Header */}
           <div 
-            className="w-full max-w-6xl flex items-center justify-between gap-3 text-white z-20 pb-2 border-b border-white/10"
+            className="w-full max-w-6xl flex items-center justify-between gap-3 text-white z-20 pb-2 border-b border-white/10 flex-wrap"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3">
               <span className="bg-rose-500/20 text-rose-300 text-xs font-black uppercase px-2.5 py-1 rounded border border-rose-500/40">
                 Lámina {currentIndex + 1} de {images.length}
               </span>
-              <h4 className="text-sm sm:text-base font-black text-white truncate max-w-md">
+              <h4 className="text-sm sm:text-base font-black text-white truncate max-w-xs sm:max-w-md">
                 {resource.title}
               </h4>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              {/* Lightbox Zoom Controls */}
+              <div className="flex items-center gap-0.5 bg-slate-900/90 border border-white/15 px-2 py-1 rounded-xl text-xs shadow-md">
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoom(prev => Math.max(1, Number((prev - 0.25).toFixed(2))))}
+                  disabled={lightboxZoom <= 1}
+                  className="text-slate-300 hover:text-white disabled:opacity-30 cursor-pointer p-1"
+                  title="Alejar zoom"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <span className="text-[11px] font-black text-cyan-300 font-mono px-1 min-w-[36px] text-center">
+                  {Math.round(lightboxZoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoom(prev => Math.min(3.5, Number((prev + 0.25).toFixed(2))))}
+                  disabled={lightboxZoom >= 3.5}
+                  className="text-slate-300 hover:text-white disabled:opacity-30 cursor-pointer p-1"
+                  title="Acercar zoom"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                {lightboxZoom > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setLightboxZoom(1)}
+                    className="text-amber-400 hover:text-amber-300 cursor-pointer p-1 ml-0.5"
+                    title="Restablecer zoom a 100%"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
               <button
                 onClick={handleDownloadSingleSlide}
-                className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95"
                 title="Descargar esta foto"
               >
                 <Download className="w-3.5 h-3.5 text-cyan-400" />
@@ -643,7 +790,10 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
               </button>
 
               <button
-                onClick={() => setIsLightboxOpen(false)}
+                onClick={() => {
+                  setIsLightboxOpen(false);
+                  setLightboxZoom(1);
+                }}
                 className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-full transition-colors cursor-pointer"
                 title="Cerrar visor"
               >
@@ -652,13 +802,23 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
             </div>
           </div>
 
-          {/* Lightbox Main Viewport */}
+          {/* Lightbox Main Viewport - Full Plate Unclipped View */}
           <div 
-            className="relative flex-1 w-full max-w-6xl flex items-center justify-center p-2 my-2 overflow-hidden"
+            className="relative flex-1 w-full max-w-6xl flex items-center justify-center p-2 my-2 overflow-auto"
             onClick={(e) => e.stopPropagation()}
           >
+            {/* Ambient blurred backdrop in lightbox */}
+            {images[currentIndex] && (
+              <img
+                src={images[currentIndex]}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover blur-3xl opacity-20 scale-110 pointer-events-none"
+              />
+            )}
+
             {failedImages[currentIndex] ? (
-              <div className="flex flex-col items-center justify-center p-8 text-center max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl">
+              <div className="flex flex-col items-center justify-center p-8 text-center max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl z-10">
                 <Layers className="w-12 h-12 text-cyan-400 mb-3" />
                 <h4 className="text-lg font-black text-white">{resource.title}</h4>
                 <p className="text-sm text-slate-300 mt-1">Lámina {currentIndex + 1} de {images.length}</p>
@@ -668,7 +828,12 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
               <img
                 src={images[currentIndex]}
                 alt={`Lámina ${currentIndex + 1}`}
-                className="max-w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
+                style={{
+                  transform: lightboxZoom > 1 ? `scale(${lightboxZoom})` : undefined,
+                  transformOrigin: 'center center',
+                  transition: 'transform 0.2s ease-out'
+                }}
+                className="relative z-10 max-w-full max-h-[85vh] object-contain rounded-xl shadow-2xl drop-shadow-2xl select-none"
                 referrerPolicy="no-referrer"
                 onError={() => setFailedImages(prev => ({ ...prev, [currentIndex]: true }))}
               />

@@ -7,10 +7,11 @@ import {
   ChevronUp, Activity, Zap, X, Filter, Stethoscope, AlertCircle, Bell
 } from 'lucide-react';
 import { CRISIS_PROTOCOLS_BANK, CrisisProtocol } from './crisisProtocolsData';
-import { orAudio } from '../../utils/orAudio';
-import { broadcastPushNotification } from '../../lib/pushNotificationService';
+import { isUserEliteActive } from '../../lib/userRegistrationService';
+import { EliteAccessGate } from '../EliteAccessGate';
 
 export const OperatingRoomCrisisModule: React.FC = () => {
+  const [unlockedState, setUnlockedState] = useState(false);
   // Selected Crisis
   const [selectedProtocolId, setSelectedProtocolId] = useState<string>('last_toxicity');
   
@@ -65,6 +66,15 @@ export const OperatingRoomCrisisModule: React.FC = () => {
       }
     };
   }, [isTimerRunning, audioEnabled]);
+
+  if (!isUserEliteActive() && !unlockedState) {
+    return (
+      <EliteAccessGate 
+        moduleTitle="Crisis Intraoperatorias & Algoritmos Cognitivos" 
+        onUnlocked={() => setUnlockedState(true)}
+      />
+    );
+  }
 
   const formatTimer = (totalSec: number) => {
     const mins = Math.floor(totalSec / 60);
