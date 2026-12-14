@@ -7979,6 +7979,57 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         </div>
       ) : (
         <div id="educational-resources-grid" className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {activeCategory === 'todos' && (
+            <div className="md:col-span-2 bg-gradient-to-r from-slate-950 via-cyan-950 to-indigo-950 border-2 border-cyan-400/60 rounded-3xl p-6 shadow-2xl text-white flex flex-col md:flex-row items-center justify-between gap-5 relative overflow-hidden">
+              <div className="absolute -right-10 -bottom-10 w-48 h-48 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+              <div className="space-y-2 z-10">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
+                    ⏱️ Módulo Destacado de Autoevaluación
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                    🏆 Calificación Sobre 20 + Solucionario
+                  </span>
+                </div>
+                <h3 className="text-xl sm:text-2xl font-black text-white">
+                  Simulador de Casos Clínicos en Tiempo Real & Test Anestésico
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">
+                  Enfrenta emergencias y casos reales de quirófano con monitor multiparámetro, contador regresivo, nota oficial y solucionario completo al terminar. El administrador puede monitorear qué médico realiza el test.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-center gap-2.5 z-10 shrink-0 w-full md:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setActiveCategory('evaluacion')}
+                  className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-400 to-teal-400 hover:from-cyan-300 hover:to-teal-300 text-slate-950 font-black text-xs sm:text-sm shadow-xl flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                >
+                  <Timer className="w-4 h-4" />
+                  <span>Entrar al Simulador & Test</span>
+                </button>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const title = '🩺 Simulador de Casos Clínicos y Autoevaluación';
+                      const msg = 'Entra a resolver los nuevos casos clínicos con cronómetro, nota final sobre 20 y solucionario detallado en Educación Continua.';
+                      await sendBrowserPushNotification(title, msg);
+                      await publishNewNotification({ title, message: msg, badge: 'AUTOEVALUACIÓN ⏱️', resourceId: 'res-educacion-continua' });
+                      alert('¡Notificación push de autoevaluación enviada con éxito a todos los usuarios!');
+                    }}
+                    className="w-full sm:w-auto px-5 py-3.5 rounded-2xl bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white font-black text-xs sm:text-sm shadow-xl flex items-center justify-center gap-2 cursor-pointer active:scale-95 border border-purple-400/40"
+                    title="Enviar notificación push de autoevaluación a todos los usuarios"
+                  >
+                    <Bell className="w-4 h-4 fill-current animate-bounce" />
+                    <span>📲 Enviar Push</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {filteredResources.map((res) => {
             const badge = getCategoryBadge(res.category);
             const BadgeIcon = badge.icon;

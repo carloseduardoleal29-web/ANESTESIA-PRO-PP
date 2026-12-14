@@ -10,10 +10,9 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import multer from "multer";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import mammoth from "mammoth";
-import * as pdfParseModule from "pdf-parse";
+import { extractText as extractPdfText, getDocumentProxy } from "unpdf";
 import webPush from "web-push";
 import { initializeApp } from "firebase/app";
 import { 
@@ -4349,42 +4348,16 @@ async function startServer() {
       } else if (isPdf) {
         try {
           const buffer = Buffer.from(pureBase64, "base64");
-          const PDFParseClass = (pdfParseModule as any).PDFParse || (pdfParseModule as any).default?.PDFParse;
-          const pdfParseFn = typeof (pdfParseModule as any) === "function" ? (pdfParseModule as any) : (pdfParseModule as any).default;
-
-          // 1. Try class constructor PDFParse with load()
-          if (PDFParseClass) {
-            try {
-              const parser = new PDFParseClass({ verbosity: 0, data: buffer });
-              if (typeof parser.load === 'function') {
-                await parser.load();
-              }
-              const result = await parser.getText();
-              const extracted = result?.text || (typeof result === "string" ? result : "");
-              if (extracted && extracted.trim().length > 20) {
-                rawText = extracted.trim();
-                isFromPdf = true;
-                console.log(`[AnestesiaPro Server] PDFParse extracted ${rawText.length} chars from ${fileName}`);
-              }
-            } catch (err: any) {
-              console.warn("[AnestesiaPro Server] PDFParse class attempt notice:", err?.message);
-            }
-          }
-          // 2. Fallback to direct function call
-          if (!rawText && typeof pdfParseFn === "function") {
-            try {
-              const pdfData = await pdfParseFn(buffer);
-              if (pdfData && pdfData.text && pdfData.text.trim().length > 20) {
-                rawText = pdfData.text.trim();
-                isFromPdf = true;
-                console.log(`[AnestesiaPro Server] pdf-parse (fn) extracted ${rawText.length} chars from ${fileName}`);
-              }
-            } catch (err: any) {
-              console.warn("[AnestesiaPro Server] pdf-parse fn attempt notice:", err?.message);
-            }
+          const pdf = await getDocumentProxy(new Uint8Array(buffer));
+          const { text: extractedPdfText } = await extractPdfText(pdf, { mergePages: true });
+          const textStr = Array.isArray(extractedPdfText) ? extractedPdfText.join("\n") : (extractedPdfText || "");
+          if (textStr.trim().length > 20) {
+            rawText = textStr.trim();
+            isFromPdf = true;
+            console.log(`[AnestesiaPro Server] unpdf extracted ${rawText.length} chars from ${fileName}`);
           }
         } catch (e: any) {
-          console.warn("[AnestesiaPro Server] PDF extraction root notice:", e?.message);
+          console.warn("[AnestesiaPro Server] PDF extraction notice:", e?.message);
         }
       } else if (mimeType && (mimeType.includes("text") || mimeType.includes("markdown"))) {
         try {
@@ -4951,6 +4924,7 @@ ${chunk.text}
 
   // Vite middleware for development vs static in production
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

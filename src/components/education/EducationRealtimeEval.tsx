@@ -37,6 +37,8 @@ import { OperatingRoomMonitor } from '../OperatingRoomMonitor';
 import { orAudio } from '../../utils/orAudio';
 import { getStoredUserProfile } from '../../lib/userRegistrationService';
 
+import { isAdministratorUser, logAdminActivity, sendBrowserPushNotification, publishNewNotification } from '../../lib/statsService';
+
 interface SelfEvalScoreRecord {
   id: string;
   doctorName: string;
@@ -54,6 +56,7 @@ interface SelfEvalScoreRecord {
 }
 
 const STORAGE_EDU_EVAL_SCORES_KEY = 'anestesiapro_edu_self_eval_scores_v1';
+const ADMIN_TEST_RECORDS_KEY = 'anestesiapro_admin_test_records_v1';
 
 const loadSelfEvalScores = (): SelfEvalScoreRecord[] => {
   if (typeof window === 'undefined') return [];
@@ -74,8 +77,30 @@ const persistSelfEvalScores = (scores: SelfEvalScoreRecord[]) => {
   } catch {}
 };
 
+const loadAdminTestRecords = (): SelfEvalScoreRecord[] => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(ADMIN_TEST_RECORDS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch {}
+  return [];
+};
+
+const persistAdminTestRecord = (record: SelfEvalScoreRecord) => {
+  if (typeof window === 'undefined') return;
+  try {
+    const current = loadAdminTestRecords();
+    const updated = [record, ...current].slice(0, 150);
+    localStorage.setItem(ADMIN_TEST_RECORDS_KEY, JSON.stringify(updated));
+  } catch {}
+};
+
 export const EducationRealtimeEval: React.FC = () => {
-  const [viewMode, setViewMode] = useState<'simulador' | 'historial'>('simulador');
+  const isAdmin = isAdministratorUser();
+  const [viewMode, setViewMode] = useState<'simulador' | 'historial' | 'admin_evals'>('simulador');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isBlindMode, setIsBlindMode] = useState<boolean>(true);
   const [answersAtEndOnly, setAnswersAtEndOnly] = useState<boolean>(true);
@@ -101,6 +126,7 @@ export const EducationRealtimeEval: React.FC = () => {
   }>({});
   const [isCaseCompleted, setIsCaseCompleted] = useState<boolean>(false);
   const [scoresHistory, setScoresHistory] = useState<SelfEvalScoreRecord[]>(() => loadSelfEvalScores());
+  const [adminTestRecords, setAdminTestRecords] = useState<SelfEvalScoreRecord[]>(() => loadAdminTestRecords());
 
   // Timer states
   const [timerDuration, setTimerDuration] = useState<number>(90);
@@ -289,6 +315,14 @@ export const EducationRealtimeEval: React.FC = () => {
     const updated = [newRecord, ...scoresHistory];
     setScoresHistory(updated);
     persistSelfEvalScores(updated);
+
+    persistAdminTestRecord(newRecord);
+    setAdminTestRecords(loadAdminTestRecords());
+    logAdminActivity(
+      'explore',
+      `📝 Test Clínico Completado: ${newRecord.doctorName}`,
+      `Dr(a). ${newRecord.doctorName} completó "${currentCase.title}" con nota ${finalGrade20}/20 (${finalPercent}%, ${finalCorrect}/${finalTotal} aciertos) en ${formatTime(totalElapsedSec)}`
+    );
   };
 
   const handleConfirmDecision = () => {
@@ -514,7 +548,7 @@ export const EducationRealtimeEval: React.FC = () => {
           </div>
         </div>
 
-        {/* Sub-nav: Simulador Activo vs Mi Historial de Notas */}
+        {/* Sub-nav: Simulador Activo vs Mi Historial de Notas vs Admin Monitoreo */}
         <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-slate-800/80">
           <button
             type="button"
@@ -541,6 +575,37 @@ export const EducationRealtimeEval: React.FC = () => {
             <ClipboardList className="w-4 h-4" />
             <span>Mi Historial de Notas ({scoresHistory.length})</span>
           </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setViewMode('admin_evals')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                viewMode === 'admin_evals'
+                  ? 'bg-rose-500 text-white shadow-md'
+                  : 'bg-slate-900/80 text-slate-300 hover:text-white border border-slate-700'
+              }`}
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>Admin: Quién hizo el Test ({adminTestRecords.length})</span>
+            </button>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={async () => {
+                const title = '🩺 Nuevo Caso Clínico Interactivo';
+                const msg = 'Se ha publicado un nuevo caso clínico y simulador con autoevaluación en Educación Continua. ¡Entra a resolverlo y obtener tu nota!';
+                await sendBrowserPushNotification(title, msg);
+                await publishNewNotification({ title, message: msg, badge: 'CASO CLÍNICO 🩺', resourceId: 'res-educacion-continua' });
+                alert('¡Notificación push enviada con éxito a todos los usuarios conectados!');
+              }}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white shadow-md transition-all cursor-pointer ml-auto"
+            >
+              <span>📢 Enviar Push de Casos Clínicos</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1336,6 +1401,92 @@ export const EducationRealtimeEval: React.FC = () => {
                     <div className="text-right">
                       <span
                         className={`text-base font-black font-mono block ${
+                          rec.scorePercent >= 85
+                            ? 'text-emerald-400'
+                            : rec.scorePercent >= 70
+                              ? 'text-amber-400'
+                              : 'text-rose-400'
+                        }`}
+                      >
+                        {rec.gradeOver20} / 20 ({rec.scorePercent}%)
+                      </span>
+                      <span className="text-[10px] text-slate-400 block">
+                        {rec.correctCount}/{rec.totalQuestions} aciertos • {formatTime(rec.elapsedSeconds)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* VIEW 3: ADMIN MONITOREO DE MÉDICOS QUE HAN HECHO EL TEST */}
+      {viewMode === 'admin_evals' && isAdmin && (
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl text-white animate-fadeIn">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-sm sm:text-base font-black text-white">
+                  Admin: Monitoreo de Médicos que han Hecho el Test ({adminTestRecords.length} Registros)
+                </h4>
+                <p className="text-xs text-slate-400">
+                  Como administrador, puedes ver aquí en tiempo real qué médico ha entrado, qué caso clínico resolvió, su nota sobre 20 y fecha.
+                </p>
+              </div>
+            </div>
+
+            {adminTestRecords.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm('¿Deseas limpiar el registro de exámenes de médicos?')) {
+                    localStorage.removeItem(ADMIN_TEST_RECORDS_KEY);
+                    setAdminTestRecords([]);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl bg-slate-950 border border-rose-500/30 hover:bg-rose-950/40 text-rose-400 font-bold text-xs flex items-center gap-1.5 cursor-pointer self-end sm:self-center"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Limpiar Registros Admin</span>
+              </button>
+            )}
+          </div>
+
+          {adminTestRecords.length === 0 ? (
+            <div className="text-center py-8 bg-slate-950 rounded-xl border border-slate-800 space-y-2.5">
+              <UserCheck className="w-8 h-8 text-slate-600 mx-auto" />
+              <p className="text-xs text-slate-400 font-medium">Aún no hay médicos registrados completando tests clínicos en la red.</p>
+            </div>
+          ) : (
+            <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
+              {adminTestRecords.map((rec) => (
+                <div
+                  key={rec.id}
+                  className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-cyan-300 font-black text-sm">Dr(a). {rec.doctorName}</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 text-[10px] font-bold">
+                        {rec.category}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 text-[10px] font-bold">
+                        {rec.feedbackLevel}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">{rec.date}</span>
+                    </div>
+                    <p className="text-slate-200 font-bold truncate">{rec.caseTitle}</p>
+                  </div>
+
+                  <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+                    <div className="text-right">
+                      <span
+                        className={`text-lg font-black font-mono block ${
                           rec.scorePercent >= 85
                             ? 'text-emerald-400'
                             : rec.scorePercent >= 70
