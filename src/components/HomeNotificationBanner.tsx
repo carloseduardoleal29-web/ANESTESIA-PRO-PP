@@ -2,12 +2,14 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { ArrowRight, X, MessageCircle, Zap, Layers, Sparkles } from 'lucide-react';
 import { getCanonicalAppOrigin, AppNotification } from '../lib/statsService';
 import { getDeletedResourceIds } from '../lib/educationStorage';
+import { useTranslation } from '../lib/i18nService';
 
 interface HomeNotificationBannerProps {
   onOpenResource: (resourceId: string) => void;
 }
 
 export const HomeNotificationBanner: React.FC<HomeNotificationBannerProps> = ({ onOpenResource }) => {
+  const { t } = useTranslation();
   const [activeNotification, setActiveNotification] = useState<AppNotification | null>(null);
   const [isVisible, setIsVisible] = useState<boolean>(false);
 
@@ -135,7 +137,7 @@ export const HomeNotificationBanner: React.FC<HomeNotificationBannerProps> = ({ 
                   {activeNotification.badge || '¡NOVEDAD DESTACADA!'}
                 </span>
                 <span className="text-[11px] font-bold text-cyan-300 bg-cyan-950/80 border border-cyan-500/40 px-2 py-0.5 rounded-full">
-                  Educación Continua 2026
+                  {t('homeNotifTag')}
                 </span>
               </div>
 
@@ -158,11 +160,11 @@ export const HomeNotificationBanner: React.FC<HomeNotificationBannerProps> = ({ 
               title="Compartir con colegas por WhatsApp"
             >
               <MessageCircle className="w-3.5 h-3.5 fill-current" />
-              <span className="hidden md:inline">Compartir</span>
+              <span className="hidden md:inline">{t('homeNotifShare')}</span>
             </button>
 
             <div className="inline-flex items-center gap-1 bg-gradient-to-r from-amber-400 to-amber-300 text-slate-950 font-black text-xs px-3.5 py-2 rounded-xl shadow-md hover:from-amber-300 hover:to-amber-200 transition-all">
-              <span>Explorar</span>
+              <span>{t('homeNotifExplore')}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </div>
 

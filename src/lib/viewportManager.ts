@@ -12,7 +12,7 @@ export interface ViewportStatus {
 }
 
 const LOCKED_VIEWPORT_CONTENT =
-  'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, shrink-to-fit=no, interactive-widget=resizes-content';
+  'width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content';
 
 /**
  * Enforces the strict responsive viewport settings on the DOM

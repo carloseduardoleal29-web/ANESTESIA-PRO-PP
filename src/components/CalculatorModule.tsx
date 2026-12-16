@@ -1,10 +1,24 @@
 import React, { useState, useEffect } from 'react';
-import { Calculator, ChevronDown, ChevronUp, AlertCircle, Zap } from 'lucide-react';
+import { Calculator, ChevronDown, ChevronUp, AlertCircle, Zap, Crown, Lock } from 'lucide-react';
 import { recordCalculatorUsage } from '../lib/statsService';
+import { isUserEliteActive } from '../lib/userRegistrationService';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
+import { useTranslation } from '../lib/i18nService';
 
 export const CalculatorModule: React.FC = () => {
+  const { t } = useTranslation();
   const [peso, setPeso] = useState<number | ''>(70);
+  const [isElite, setIsElite] = useState<boolean>(() => isUserEliteActive());
+
+  useEffect(() => {
+    const refreshElite = () => setIsElite(isUserEliteActive());
+    window.addEventListener('anestesiapro_elite_unlocked', refreshElite);
+    window.addEventListener('anestesiapro_user_profile_updated', refreshElite);
+    return () => {
+      window.removeEventListener('anestesiapro_elite_unlocked', refreshElite);
+      window.removeEventListener('anestesiapro_user_profile_updated', refreshElite);
+    };
+  }, []);
 
   // Track calculator usage
   useEffect(() => {
@@ -64,46 +78,11 @@ export const CalculatorModule: React.FC = () => {
             <Calculator className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-xl font-black text-white">Calculadora de Inducción Anestésica</h2>
+            <h2 className="text-xl font-black text-white">{t('calcTitle')}</h2>
             <p className="text-xs text-slate-400">
-              Cálculo de dosis farmacológicas de inducción anestésica ajustadas por peso corporal en miligramos y mililitros
+              {t('calcSubtitle')}
             </p>
           </div>
-        </div>
-      </div>
-
-      {/* QUICK DIRECT LINK TO PEDIATRIC & SPECIALIZED CALCULATORS */}
-      <div className="bg-gradient-to-r from-amber-500/20 via-slate-900 to-indigo-950 border border-amber-400/40 rounded-2xl p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-xl bg-amber-400 text-slate-950 shrink-0 font-black text-lg">
-            👶
-          </div>
-          <div>
-            <h3 className="text-xs sm:text-sm font-black text-white">¿Necesitas la Calculadora PEDIÁTRICA Anestésica?</h3>
-            <p className="text-[11px] text-slate-300">
-              Cálculo de tubos TET c/s cuff, LMA, Dosis PALS, Inducción, Lidocaína, Clonidina, AINEs, Esteroides y Regla 4-2-1.
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'pediatric' } }));
-            }}
-            className="w-full sm:w-auto bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs px-3.5 py-2 rounded-xl shadow-lg transition-all cursor-pointer text-center"
-          >
-            <span>👶 Pediátrica</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'mabl' } }));
-            }}
-            className="w-full sm:w-auto bg-rose-500 hover:bg-rose-400 text-white font-black text-xs px-3.5 py-2 rounded-xl shadow-lg transition-all cursor-pointer text-center"
-          >
-            <span>🩸 MABL Sangre</span>
-          </button>
         </div>
       </div>
 
@@ -128,10 +107,10 @@ export const CalculatorModule: React.FC = () => {
       <div className="bg-gradient-to-br from-indigo-950/80 via-slate-900 to-slate-900 border border-indigo-700/50 rounded-2xl p-5 shadow-md flex flex-col sm:flex-row items-center justify-between gap-4">
         <div>
           <label className="text-xs font-black uppercase tracking-wider text-cyan-300 block mb-1">
-            Peso Corporal del Paciente (KG)
+            {t('calcWeightLabel')}
           </label>
           <p className="text-xs text-slate-300">
-            Todos los cálculos de hipnóticos, opioides y relajantes se actualizan automáticamente en tiempo real.
+            {t('calcIdealRef')}
           </p>
         </div>
 
@@ -162,7 +141,7 @@ export const CalculatorModule: React.FC = () => {
             className="w-full flex items-center justify-between p-4 bg-slate-900 hover:bg-slate-800/80 transition-all text-left"
           >
             <span className="text-sm font-bold text-white flex items-center gap-2">
-              🔹 1. Agentes Hipnóticos (Seleccionar 1)
+              🔹 {t('calcSec1Title')}
             </span>
             {openSubmenu.famInductores ? <ChevronUp className="w-4 h-4 text-cyan-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
           </button>
@@ -293,7 +272,7 @@ export const CalculatorModule: React.FC = () => {
             className="w-full flex items-center justify-between p-4 bg-slate-900 hover:bg-slate-800/80 transition-all text-left"
           >
             <span className="text-sm font-bold text-white flex items-center gap-2">
-              🔹 2. Opioides Analgésicos (Seleccionar 1)
+              🔹 {t('calcSec2Title')}
             </span>
             {openSubmenu.famOpioides ? <ChevronUp className="w-4 h-4 text-cyan-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
           </button>
@@ -385,7 +364,7 @@ export const CalculatorModule: React.FC = () => {
             className="w-full flex items-center justify-between p-4 bg-slate-900 hover:bg-slate-800/80 transition-all text-left"
           >
             <span className="text-sm font-bold text-white flex items-center gap-2">
-              🔹 3. Bloqueantes Neuromusculares (Seleccionar 1)
+              🔹 {t('calcSec3Title')}
             </span>
             {openSubmenu.famRelajantes ? <ChevronUp className="w-4 h-4 text-cyan-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
           </button>
@@ -526,7 +505,7 @@ export const CalculatorModule: React.FC = () => {
             className="w-full flex items-center justify-between p-4 bg-slate-900 hover:bg-slate-800/80 transition-all text-left"
           >
             <span className="text-sm font-bold text-white flex items-center gap-2">
-              🔹 4. Anestésico Local (Lidocaína 1% IV)
+              🔹 {t('calcSec4Title')}
             </span>
             {openSubmenu.famAnestesicoLocal ? <ChevronUp className="w-4 h-4 text-cyan-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
           </button>
@@ -571,7 +550,7 @@ export const CalculatorModule: React.FC = () => {
             className="w-full flex items-center justify-between p-4 bg-slate-900 hover:bg-slate-800/80 transition-all text-left"
           >
             <span className="text-sm font-bold text-white flex items-center gap-2">
-              ⚡ 5. Reversión de Bloqueo Neuromuscular (Sugammadex, Neostigmina, Atropina)
+              ⚡ {t('calcSec5Title')}
             </span>
             {openSubmenu.famReversion ? <ChevronUp className="w-4 h-4 text-cyan-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
           </button>
@@ -612,7 +591,7 @@ export const CalculatorModule: React.FC = () => {
                       : 'bg-slate-900 text-slate-400 border-slate-800'
                   }`}
                 >
-                  Sin Reversión
+                  {t('calcNoneLabel')}
                 </button>
               </div>
 
@@ -681,10 +660,10 @@ export const CalculatorModule: React.FC = () => {
       <div className="bg-indigo-950/80 border-2 border-indigo-600/60 rounded-2xl p-5 shadow-xl space-y-3">
         <div className="flex items-center justify-between border-b border-indigo-800/60 pb-3">
           <h3 className="text-base font-black text-white flex items-center gap-2">
-            <Zap className="w-5 h-5 text-cyan-400" /> Esquema Calculado para {safePeso} kg
+            <Zap className="w-5 h-5 text-cyan-400" /> {t('calcResultsTitle')} <span className="notranslate">{safePeso} kg</span>
           </h3>
-          <span className="text-xs font-extrabold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-3 py-1 rounded-full">
-            Dosis Ajustadas
+          <span className="notranslate text-xs font-extrabold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-3 py-1 rounded-full">
+            mg / mL
           </span>
         </div>
 
@@ -984,8 +963,39 @@ export const CalculatorModule: React.FC = () => {
 
         <div className="flex items-center gap-2 text-[11px] text-indigo-300 pt-1 border-t border-indigo-800/50">
           <AlertCircle className="w-4 h-4 shrink-0 text-cyan-400" />
-          <span>Titular siempre la dosis según el estado hemodinámico, edad y comorbilidades del paciente.</span>
+          <span>{t('calcTitrateNote')}</span>
         </div>
+      </div>
+
+      {/* PLAN ÉLITE GATE FOR PEDIATRIC & ADVANCED CALCULATORS */}
+      <div className="bg-gradient-to-r from-amber-500/15 via-slate-900 to-indigo-950 border border-amber-400/40 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-amber-400/20 text-amber-300 border border-amber-400/40 shrink-0">
+            {isElite ? <Crown className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+          </div>
+          <div>
+            <h3 className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5">
+              <span>{t('calcEliteAdvancedBadge')}</span>
+            </h3>
+            <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
+              {isElite ? t('calcEliteAdvancedDescUnlocked') : t('calcEliteAdvancedDescLocked')}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (isElite) {
+              window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas'));
+            } else {
+              window.dispatchEvent(new CustomEvent('anestesiapro_open_plan_elite_modal'));
+            }
+          }}
+          className="w-full sm:w-auto shrink-0 bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
+        >
+          <Crown className="w-4 h-4" />
+          <span>{isElite ? t('calcOpenEliteSuiteBtn') : t('calcActivateEliteBtn')}</span>
+        </button>
       </div>
     </div>
   );

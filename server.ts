@@ -22,7 +22,12 @@ import {
   getDoc, 
   getDocs, 
   setDoc, 
-  deleteDoc 
+  deleteDoc,
+  query,
+  orderBy,
+  limit,
+  where,
+  getCountFromServer
 } from "firebase/firestore";
 
 async function startServer() {
@@ -205,8 +210,33 @@ async function startServer() {
       else if (meta.includes("jpeg") || meta.includes("jpg")) ext = "jpg";
       else if (meta.includes("png")) ext = "png";
       else if (meta.includes("webp")) ext = "webp";
-      else if (meta.includes("mp4") || meta.includes("video")) ext = "mp4";
+      else if (meta.includes("gif")) ext = "gif";
+      else if (meta.includes("svg")) ext = "svg";
+      else if (meta.includes("avif")) ext = "avif";
+      else if (meta.includes("heic")) ext = "heic";
+      else if (meta.includes("heif")) ext = "heif";
+      else if (meta.includes("bmp")) ext = "bmp";
+      else if (meta.includes("tiff")) ext = "tiff";
+      else if (meta.includes("mp4")) ext = "mp4";
       else if (meta.includes("quicktime")) ext = "mov";
+      else if (meta.includes("webm")) ext = "webm";
+      else if (meta.includes("x-msvideo") || meta.includes("avi")) ext = "avi";
+      else if (meta.includes("matroska")) ext = "mkv";
+      else if (meta.includes("video")) ext = "mp4";
+      else if (meta.includes("mpeg") && meta.includes("audio")) ext = "mp3";
+      else if (meta.includes("mp3")) ext = "mp3";
+      else if (meta.includes("wav")) ext = "wav";
+      else if (meta.includes("ogg")) ext = "ogg";
+      else if (meta.includes("presentationml")) ext = "pptx";
+      else if (meta.includes("ms-powerpoint")) ext = "ppt";
+      else if (meta.includes("wordprocessingml")) ext = "docx";
+      else if (meta.includes("msword")) ext = "doc";
+      else if (meta.includes("spreadsheetml")) ext = "xlsx";
+      else if (meta.includes("ms-excel")) ext = "xls";
+      else if (meta.includes("csv")) ext = "csv";
+      else if (meta.includes("zip")) ext = "zip";
+      else if (meta.includes("rar")) ext = "rar";
+      else if (meta.includes("text/plain")) ext = "txt";
 
       const safeDiskName = `${Date.now()}_${prefix}_${Math.random().toString(36).substring(2, 6)}.${ext}`;
       const targetPath = path.join(uploadsDir, safeDiskName);
@@ -580,7 +610,8 @@ async function startServer() {
   }
 
   const CHUNK_CHAR_LIMIT = 350000;
-  const MAX_INLINE_MEDIA_SIZE = 400000;
+  const MAX_INLINE_MEDIA_SIZE = 320000;
+  const MAX_FIRESTORE_CHUNKABLE_CHARS = 14000000; // ~10.5 MB raw file limit for Firestore backup
 
   // Load and reassemble media chunks from Firestore subcollection on the backend
   async function loadBackendMediaChunks(resourceId: string): Promise<string | null> {
@@ -639,26 +670,33 @@ async function startServer() {
     }
   }
 
-  // Save large file data URL as subcollection chunks on the backend
+  // Save large file data URL as subcollection chunks on the backend in parallel batches
   async function saveBackendMediaChunks(resourceId: string, fullDataUrl: string): Promise<number> {
     if (!db) return 0;
     const chunksCol = collection(db, "education_resources", resourceId, 'media_chunks');
     const totalChunks = Math.ceil(fullDataUrl.length / CHUNK_CHAR_LIMIT);
-    
-    for (let i = 0; i < totalChunks; i++) {
-      const chunkStr = fullDataUrl.substring(i * CHUNK_CHAR_LIMIT, (i + 1) * CHUNK_CHAR_LIMIT);
-      const chunkRef = doc(chunksCol, `chunk_${i}`);
-      await setDoc(chunkRef, {
-        index: i,
-        totalChunks,
-        data: chunkStr,
-        updatedAt: new Date().toISOString()
-      });
+    const nowIso = new Date().toISOString();
+
+    const indices = Array.from({ length: totalChunks }, (_, idx) => idx);
+    for (let start = 0; start < indices.length; start += 4) {
+      const batchSlice = indices.slice(start, start + 4);
+      await Promise.all(
+        batchSlice.map((i) => {
+          const chunkStr = fullDataUrl.substring(i * CHUNK_CHAR_LIMIT, (i + 1) * CHUNK_CHAR_LIMIT);
+          const chunkRef = doc(chunksCol, `chunk_${i}`);
+          return setDoc(chunkRef, {
+            index: i,
+            totalChunks,
+            data: chunkStr,
+            updatedAt: nowIso
+          });
+        })
+      );
     }
     return totalChunks;
   }
 
-  // Save carousel slides as individual subcollection docs on the backend
+  // Save carousel slides as individual subcollection docs on the backend in parallel batches
   async function saveBackendCarouselSlides(
     resourceId: string, 
     images: string[], 
@@ -668,32 +706,184 @@ async function startServer() {
     if (!db) return 0;
     const slidesCol = collection(db, "education_resources", resourceId, 'carousel_slides');
     const count = Math.max(images.length, (imagesData?.length || 0));
-    
-    for (let i = 0; i < count; i++) {
-      const slideRef = doc(slidesCol, `slide_${i}`);
-      const imgUrl = images[i] || '';
-      const imgData = (imagesData && imagesData[i] && imagesData[i].startsWith('data:'))
-        ? imagesData[i]
-        : (imgUrl.startsWith('data:') ? imgUrl : '');
+    const nowIso = new Date().toISOString();
 
-      const slideData: Record<string, any> = {
-        index: i,
-        imageUrl: imgUrl || imgData,
-        caption: (captions && captions[i]) || `Lámina ${i + 1}`,
-        updatedAt: new Date().toISOString()
-      };
-      if (imgData) {
-        slideData.imageData = imgData;
-      }
-      await setDoc(slideRef, slideData);
+    const indices = Array.from({ length: count }, (_, idx) => idx);
+    for (let start = 0; start < indices.length; start += 4) {
+      const batchSlice = indices.slice(start, start + 4);
+      await Promise.all(
+        batchSlice.map((i) => {
+          const slideRef = doc(slidesCol, `slide_${i}`);
+          const imgUrl = images[i] || '';
+          const imgData = (imagesData && imagesData[i] && imagesData[i].startsWith('data:'))
+            ? imagesData[i]
+            : (imgUrl.startsWith('data:') ? imgUrl : '');
+
+          const safeSlideUrl = (imgUrl && !imgUrl.startsWith('data:')) ? imgUrl : (imgData.length <= 750000 ? imgData : '');
+          const safeSlideData = (imgData && imgData.length <= 750000) ? imgData : '';
+
+          const slideData: Record<string, any> = {
+            index: i,
+            imageUrl: safeSlideUrl || safeSlideData,
+            caption: (captions && captions[i]) || `Lámina ${i + 1}`,
+            updatedAt: nowIso
+          };
+          if (safeSlideData) {
+            slideData.imageData = safeSlideData;
+          }
+          return setDoc(slideRef, slideData);
+        })
+      );
     }
     return count;
+  }
+
+  // Safely backup one education resource to Cloud Firestore with strict <1MB parent doc protection
+  async function persistEducationResourceToFirestore(item: any): Promise<boolean> {
+    if (!db || !item || !item.id || Date.now() <= backendFirestoreQuotaExceededUntil) return false;
+    try {
+      const docRef = doc(db, "education_resources", item.id);
+      let payload: any = { ...item };
+
+      let hasMediaChunks = Boolean(payload.hasMediaChunks);
+      let hasCarouselSlides = Boolean(payload.hasCarouselSlides);
+      let mediaChunksCount = Number(payload.mediaChunksCount || 0);
+
+      // If item has /uploads/ file without fileDataUrl and is <= 10.5MB on disk, read from disk so Firestore has full backup!
+      if ((!payload.fileDataUrl || typeof payload.fileDataUrl !== 'string') && typeof payload.url === 'string' && payload.url.startsWith('/uploads/')) {
+        try {
+          const localName = payload.url.replace(/^\/uploads\//, '').split('?')[0];
+          const diskPath = path.join(uploadsDir, localName);
+          if (fs.existsSync(diskPath)) {
+            const stat = fs.statSync(diskPath);
+            if (stat.size > 0 && stat.size <= 10 * 1024 * 1024) {
+              const ext = path.extname(localName).replace('.', '').toLowerCase() || 'bin';
+              const mimeMap: Record<string, string> = {
+                pdf: 'application/pdf',
+                jpg: 'image/jpeg',
+                jpeg: 'image/jpeg',
+                png: 'image/png',
+                webp: 'image/webp',
+                gif: 'image/gif',
+                svg: 'image/svg+xml',
+                mp4: 'video/mp4',
+                mov: 'video/quicktime',
+                webm: 'video/webm',
+                mp3: 'audio/mpeg',
+                wav: 'audio/wav',
+                pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                ppt: 'application/vnd.ms-powerpoint',
+                docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                doc: 'application/msword',
+                xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                zip: 'application/zip'
+              };
+              const mime = payload.fileType || mimeMap[ext] || 'application/octet-stream';
+              const b64 = fs.readFileSync(diskPath).toString('base64');
+              payload.fileDataUrl = `data:${mime};base64,${b64}`;
+            }
+          }
+        } catch (diskReadErr) {
+          console.warn(`[AnestesiaPro Server] Notice reading disk file for Firestore backup (${item.id}):`, diskReadErr);
+        }
+      }
+
+      // Handle large single file (PDF, DOCX, PPTX, video, heavy photo)
+      if (payload.fileDataUrl && typeof payload.fileDataUrl === 'string' && payload.fileDataUrl.length > MAX_INLINE_MEDIA_SIZE) {
+        if (payload.fileDataUrl.length <= MAX_FIRESTORE_CHUNKABLE_CHARS) {
+          try {
+            mediaChunksCount = await saveBackendMediaChunks(payload.id, payload.fileDataUrl);
+            hasMediaChunks = mediaChunksCount > 0;
+            payload.hasMediaChunks = hasMediaChunks;
+            payload.mediaChunksCount = mediaChunksCount;
+          } catch (chunkErr) {
+            console.warn(`[AnestesiaPro Server] Error saving backend media chunks for ${item.id}:`, chunkErr);
+          }
+        }
+        payload.fileDataUrl = (payload.url && !String(payload.url).startsWith('data:')) ? payload.url : '';
+      }
+
+      if (typeof payload.url === 'string' && payload.url.startsWith('data:') && payload.url.length > MAX_INLINE_MEDIA_SIZE) {
+        payload.url = '';
+      }
+      if (typeof payload.videoUrl === 'string' && payload.videoUrl.startsWith('data:') && payload.videoUrl.length > MAX_INLINE_MEDIA_SIZE) {
+        payload.videoUrl = '';
+      }
+
+      // Handle multi-image carousels
+      if (
+        payload.isCarousel || 
+        (Array.isArray(payload.images) && payload.images.length > 1) ||
+        (Array.isArray(payload.imagesData) && payload.imagesData.length > 1)
+      ) {
+        try {
+          const rawImages = payload.images || [];
+          const rawImagesData = payload.imagesData || [];
+          const captions = payload.imageCaptions || [];
+          
+          const slidesCount = await saveBackendCarouselSlides(payload.id, rawImages, rawImagesData, captions);
+          hasCarouselSlides = slidesCount > 0 || hasCarouselSlides;
+          payload.hasCarouselSlides = hasCarouselSlides;
+
+          const compactUrls = rawImages.filter((u: any) => typeof u === 'string' && (!u.startsWith('data:') || u.length <= MAX_INLINE_MEDIA_SIZE));
+          const firstData = (rawImagesData[0] && typeof rawImagesData[0] === 'string' && rawImagesData[0].startsWith('data:') && rawImagesData[0].length <= MAX_INLINE_MEDIA_SIZE)
+            ? rawImagesData[0]
+            : ((rawImages[0]?.startsWith('data:') && rawImages[0].length <= MAX_INLINE_MEDIA_SIZE) ? rawImages[0] : '');
+
+          payload.images = compactUrls.length > 0 ? compactUrls.slice(0, 20) : rawImages.filter((u: any) => typeof u === 'string' && !u.startsWith('data:')).slice(0, 20);
+          payload.imagesData = firstData ? [firstData] : [];
+          if (!payload.url && payload.images[0]) {
+            payload.url = payload.images[0];
+          }
+        } catch (slideErr) {
+          console.warn(`[AnestesiaPro Server] Error saving backend carousel slides for ${item.id}:`, slideErr);
+        }
+      } else if (Array.isArray(payload.imagesData)) {
+        payload.imagesData = payload.imagesData.filter((d: any) => typeof d === 'string' && (!d.startsWith('data:') || d.length <= MAX_INLINE_MEDIA_SIZE)).slice(0, 1);
+      }
+
+      let cleanedPayload = sanitizeForFirestore({
+        ...payload,
+        hasMediaChunks,
+        hasCarouselSlides,
+        mediaChunksCount,
+        images: Array.isArray(payload.images) ? payload.images : [],
+        imagesData: Array.isArray(payload.imagesData) ? payload.imagesData : [],
+        imageCaptions: Array.isArray(payload.imageCaptions) ? payload.imageCaptions : []
+      });
+
+      // Strict final 850KB parent-doc safety guard
+      try {
+        if (JSON.stringify(cleanedPayload).length > 850000) {
+          cleanedPayload = {
+            ...cleanedPayload,
+            fileDataUrl: (cleanedPayload.url && !String(cleanedPayload.url).startsWith('data:')) ? cleanedPayload.url : '',
+            imagesData: [],
+            images: Array.isArray(cleanedPayload.images)
+              ? cleanedPayload.images.filter((u: string) => typeof u === 'string' && !u.startsWith('data:'))
+              : []
+          };
+        }
+      } catch {}
+
+      await setDoc(docRef, cleanedPayload, { merge: true });
+      console.log(`[AnestesiaPro Server] Successfully backed up to Cloud Firestore: ${item.id}`);
+      return true;
+    } catch (fbSaveErr: any) {
+      if (fbSaveErr?.message?.includes('Quota') || fbSaveErr?.code === 'resource-exhausted') {
+        backendFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
+        console.warn("[AnestesiaPro Server] Firestore quota reached during backup. Halting Firestore writes for 15min.");
+      } else {
+        console.warn("[AnestesiaPro Server] Notice saving to Cloud Firestore:", fbSaveErr?.message);
+      }
+      return false;
+    }
   }
 
   // In-memory cache for Firestore educational resources to bypass daily read quota limits (50k/day)
   let cachedFirestoreResources: any[] | null = null;
   let lastFirestoreFetchTime = 0;
-  const FIRESTORE_CACHE_TTL = 10 * 60 * 1000; // 10 minutes cache TTL
+  const FIRESTORE_CACHE_TTL = 2 * 60 * 1000; // 2 minutes cache TTL for real-time cross-instance freshness
 
   function invalidateFirestoreCache() {
     cachedFirestoreResources = null;
@@ -703,12 +893,12 @@ async function startServer() {
 
   let backendFirestoreQuotaExceededUntil = 0;
 
-  // Fetch all resources stored in Cloud Firestore from the backend, automatically assembling chunked media & slides
-  async function fetchResourcesFromFirestoreBackend(): Promise<any[]> {
+  // Fetch all resources stored in Cloud Firestore from the backend, hydrating carousel slides cleanly
+  async function fetchResourcesFromFirestoreBackend(forceRefresh = false): Promise<any[]> {
     if (!db) return [];
     
     const now = Date.now();
-    if (cachedFirestoreResources && (now - lastFirestoreFetchTime < FIRESTORE_CACHE_TTL)) {
+    if (!forceRefresh && cachedFirestoreResources && (now - lastFirestoreFetchTime < FIRESTORE_CACHE_TTL)) {
       return cachedFirestoreResources;
     }
     if (now < backendFirestoreQuotaExceededUntil) {
@@ -731,30 +921,20 @@ async function startServer() {
         const deletedIds = getDeletedIds();
         const filtered = rawList.filter(item => item && item.id && (!deletedIds.includes(item.id) || PROTECTED_RESOURCE_IDS.has(item.id)));
 
-        // Hydrate only items missing their media with 800ms limit per item
+        // Hydrate carousel slides when parent doc has <= 1 slide (media_chunks are loaded on demand via /:id/media)
         const hydratedList = await Promise.all(
           filtered.map(async (item) => {
             let hydrated = { ...item };
             try {
-              if (item.hasCarouselSlides && (!Array.isArray(item.images) || item.images.length === 0)) {
+              if (item.hasCarouselSlides && (!Array.isArray(item.images) || item.images.length <= 1)) {
                 const slidesPromise = loadBackendCarouselSlides(item.id);
-                const timeoutP = new Promise<null>(r => setTimeout(() => r(null), 800));
+                const timeoutP = new Promise<null>(r => setTimeout(() => r(null), 2000));
                 const slidesData = await Promise.race([slidesPromise, timeoutP]);
                 if (slidesData && slidesData.images.length > 0) {
                   hydrated.images = slidesData.images;
                   if (slidesData.imagesData.length > 0) hydrated.imagesData = slidesData.imagesData;
                   if (slidesData.captions.length > 0) hydrated.imageCaptions = slidesData.captions;
                   if (!hydrated.url && slidesData.images[0]) hydrated.url = slidesData.images[0];
-                }
-              }
-
-              if (item.hasMediaChunks && (!item.fileDataUrl || item.fileDataUrl.length < 50)) {
-                const mediaPromise = loadBackendMediaChunks(item.id);
-                const timeoutP = new Promise<null>(r => setTimeout(() => r(null), 800));
-                const fullMedia = await Promise.race([mediaPromise, timeoutP]);
-                if (fullMedia) {
-                  hydrated.fileDataUrl = fullMedia;
-                  if (!hydrated.url) hydrated.url = fullMedia;
                 }
               }
             } catch (hErr) {
@@ -772,7 +952,7 @@ async function startServer() {
       const timeoutLimit = new Promise<any[]>((resolve) =>
         setTimeout(() => {
           resolve(cachedFirestoreResources || []);
-        }, 1500)
+        }, 8000)
       );
 
       return await Promise.race([fetchWithTimeout(), timeoutLimit]);
@@ -798,6 +978,15 @@ async function startServer() {
     if (clientApp === "anestesiapro") return true;
     // Default to true for app requests so uploads from Dr. Carlos Leal succeed reliably
     return true;
+  }
+
+  const STRICT_ADMIN_PINS = ["2534", "2026"];
+  function isStrictAdminPin(req: express.Request): boolean {
+    const headerPin = req.headers["x-author-pin"] as string;
+    const bodyPin = req.body?.authorPin || req.body?.pin;
+    const queryPin = req.query?.pin as string;
+    const candidate = (headerPin || bodyPin || queryPin || "").toString().trim().toUpperCase();
+    return STRICT_ADMIN_PINS.includes(candidate);
   }
 
   // Active SSE clients for instant real-time synchronization across all devices
@@ -866,11 +1055,12 @@ async function startServer() {
   });
 
   let isBackgroundFirestoreSyncing = false;
-  const syncFirestoreToDiskInBackground = async () => {
+  let hasInitialFirestoreEducationSync = false;
+  const syncFirestoreToDiskInBackground = async (forceRefresh = false) => {
     if (!db || isBackgroundFirestoreSyncing) return;
     isBackgroundFirestoreSyncing = true;
     try {
-      const firestoreList = await fetchResourcesFromFirestoreBackend();
+      const firestoreList = await fetchResourcesFromFirestoreBackend(forceRefresh);
       if (firestoreList.length > 0) {
         let currentList = readEducationResources();
         const deletedIds = getDeletedIds();
@@ -902,7 +1092,10 @@ async function startServer() {
         selfHealMediaFiles(mergedList);
         writeJsonFile(educationResourcesFile, mergedList);
         writeJsonFile(educationBackupFile, mergedList);
+        inMemoryEducationResources = mergedList;
+        inMemoryEducationCacheTime = Date.now();
       }
+      hasInitialFirestoreEducationSync = true;
     } catch (e) {
       console.warn("[AnestesiaPro Server] Background Firestore sync warning:", e);
     } finally {
@@ -910,21 +1103,66 @@ async function startServer() {
     }
   };
 
-  // Get all shared education resources (Instantaneous ~5ms response)
-  app.get("/api/education/resources", async (_req, res) => {
+  // Get all shared education resources (Syncs Firestore cleanly on cold start or refresh=1)
+  app.get("/api/education/resources", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
     res.setHeader("Surrogate-Control", "no-store");
-    
+
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    if (!hasInitialFirestoreEducationSync || forceRefresh) {
+      await Promise.race([
+        syncFirestoreToDiskInBackground(forceRefresh),
+        new Promise<void>((resolve) => setTimeout(resolve, 3500))
+      ]);
+    } else {
+      setTimeout(() => { syncFirestoreToDiskInBackground(false).catch(() => {}); }, 10);
+    }
+
     let list = readEducationResources();
     const deletedIds = getDeletedIds();
     list = list.filter((r) => r && r.id && !deletedIds.includes(r.id) && !r.id.includes("ciprofol"));
 
-    // Fire non-blocking background sync with Firestore so disk stays up to date
-    setTimeout(() => { syncFirestoreToDiskInBackground().catch(() => {}); }, 10);
-    
     return res.json({ success: true, resources: list, deletedIds, serverTime: Date.now() });
+  });
+
+  // Lazy media recovery endpoint: restores missing /uploads/ files from Firestore media_chunks on demand
+  app.get("/api/education/resources/:id/media", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const list = readEducationResources();
+      const target = list.find((r) => r && r.id === id);
+
+      if (target && typeof target.url === "string" && target.url.startsWith("/uploads/")) {
+        const localName = target.url.replace(/^\/uploads\//, "").split("?")[0];
+        const diskPath = path.join(uploadsDir, localName);
+        if (fs.existsSync(diskPath)) {
+          return res.json({ success: true, url: target.url, fileDataUrl: target.fileDataUrl || "" });
+        }
+      }
+
+      if (target?.fileDataUrl && typeof target.fileDataUrl === "string" && target.fileDataUrl.startsWith("data:")) {
+        const saved = saveBase64ToDisk(target.fileDataUrl, "healed", target.fileExtension || "bin");
+        if (saved) target.url = saved;
+        return res.json({ success: true, url: saved || target.url, fileDataUrl: target.fileDataUrl });
+      }
+
+      const chunksData = await loadBackendMediaChunks(id);
+      if (chunksData) {
+        const saved = saveBase64ToDisk(chunksData, "healed", target?.fileExtension || "bin");
+        if (target && saved) {
+          target.url = saved;
+          writeJsonFile(educationResourcesFile, list);
+          writeJsonFile(educationBackupFile, list);
+        }
+        return res.json({ success: true, url: saved || target?.url || chunksData, fileDataUrl: chunksData });
+      }
+
+      return res.status(404).json({ success: false, error: "Archivo multimedia no encontrado en servidor o nube." });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || "Error recuperando media" });
+    }
   });
 
   // Batch or Single Resource Upload & Persistence (Author Protected)
@@ -1148,90 +1386,29 @@ async function startServer() {
       invalidateFirestoreCache();
       broadcastEducationUpdate('create');
 
-      // Send ultra-fast response to client (<20ms) so phones and PCs never freeze
+      // Await Cloud Firestore persistence (up to 6s) so cross-instance/Play Store sync is guaranteed before returning
+      let cloudSynced = false;
+      if (db && processedResources.length > 0 && Date.now() > backendFirestoreQuotaExceededUntil) {
+        const cloudBackupPromise = Promise.all(
+          processedResources.map((item) => persistEducationResourceToFirestore(item))
+        ).then((results) => results.some(Boolean));
+
+        cloudSynced = await Promise.race([
+          cloudBackupPromise,
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000))
+        ]);
+      }
+
       res.json({
         success: true,
+        cloudSynced,
         count: processedResources.length,
         uploaded: processedResources,
         allResources: existingResources
       });
 
-      // Execute Firestore backup and push notifications asynchronously in background
+      // Automatically broadcast notification for all devices ONLY on explicit fresh manual upload, not on background sync
       setImmediate(async () => {
-        // Automatically back up to Cloud Firestore from the backend Node.js environment
-        if (db && processedResources.length > 0 && Date.now() > backendFirestoreQuotaExceededUntil) {
-          for (const newOrUpdated of processedResources) {
-            try {
-              const docRef = doc(db, "education_resources", newOrUpdated.id);
-              let payload: any = { ...newOrUpdated };
-
-              let hasMediaChunks = false;
-              let hasCarouselSlides = false;
-              let mediaChunksCount = 0;
-
-              // Handle large single file (PDF, video, heavy photo) on backend
-              if (payload.fileDataUrl && payload.fileDataUrl.length > MAX_INLINE_MEDIA_SIZE) {
-                try {
-                  mediaChunksCount = await saveBackendMediaChunks(payload.id, payload.fileDataUrl);
-                  hasMediaChunks = true;
-                  payload.hasMediaChunks = true;
-                  payload.mediaChunksCount = mediaChunksCount;
-                  payload.fileDataUrl = payload.url || '';
-                } catch (chunkErr) {
-                  console.warn(`[AnestesiaPro Server] Error saving backend media chunks for ${newOrUpdated.id}:`, chunkErr);
-                }
-              }
-
-              // Handle multi-image carousels on backend
-              if (
-                payload.isCarousel || 
-                (Array.isArray(payload.images) && payload.images.length > 1) ||
-                (Array.isArray(payload.imagesData) && payload.imagesData.length > 1)
-              ) {
-                try {
-                  const rawImages = payload.images || [];
-                  const rawImagesData = payload.imagesData || [];
-                  const captions = payload.imageCaptions || [];
-                  
-                  await saveBackendCarouselSlides(payload.id, rawImages, rawImagesData, captions);
-                  hasCarouselSlides = true;
-                  payload.hasCarouselSlides = true;
-
-                  // Keep only first slide on main doc for instant cover card preview
-                  payload.images = rawImages.slice(0, 1);
-                  payload.imagesData = rawImagesData.slice(0, 1);
-                  if (!payload.url && rawImages[0]) {
-                    payload.url = rawImages[0];
-                  }
-                } catch (slideErr) {
-                  console.warn(`[AnestesiaPro Server] Error saving backend carousel slides for ${newOrUpdated.id}:`, slideErr);
-                }
-              }
-
-              const cleanedPayload = {
-                ...payload,
-                hasMediaChunks,
-                hasCarouselSlides,
-                mediaChunksCount,
-                images: payload.images || [],
-                imagesData: payload.imagesData || [],
-                imageCaptions: payload.imageCaptions || []
-              };
-
-              await setDoc(docRef, cleanedPayload, { merge: true });
-              console.log(`[AnestesiaPro Server] Successfully backed up to Cloud Firestore: ${newOrUpdated.id}`);
-            } catch (fbSaveErr: any) {
-              if (fbSaveErr?.message?.includes('Quota') || fbSaveErr?.code === 'resource-exhausted') {
-                backendFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
-                console.warn("[AnestesiaPro Server] Firestore quota reached during upload backup. Halting Firestore writes for 15min.");
-                break;
-              }
-              console.warn("[AnestesiaPro Server] Notice saving to Cloud Firestore:", fbSaveErr?.message);
-            }
-          }
-        }
-
-        // Automatically broadcast notification for all devices ONLY on explicit fresh manual upload, not on background sync
         if (processedResources.length > 0 && !isSyncRequest) {
           try {
             const currentNotifs = readJsonFile<any[]>(notificationsFile, []);
@@ -1366,77 +1543,14 @@ async function startServer() {
       console.log(`[AnestesiaPro Server] Resource updated on server: ${id}`);
 
       const responseResource = existingResources[idx === -1 ? 0 : idx];
-      res.json({ success: true, resource: responseResource, allResources: existingResources });
-
-      // Back up updated resource to Cloud Firestore asynchronously in background
-      setImmediate(async () => {
-        if (db && Date.now() > backendFirestoreQuotaExceededUntil) {
-          try {
-            const docRef = doc(db, "education_resources", id);
-            let payload: any = { ...mergedUpdate, id };
-
-            let hasMediaChunks = false;
-            let hasCarouselSlides = false;
-            let mediaChunksCount = 0;
-
-            if (payload.fileDataUrl && payload.fileDataUrl.length > MAX_INLINE_MEDIA_SIZE) {
-              try {
-                mediaChunksCount = await saveBackendMediaChunks(payload.id, payload.fileDataUrl);
-                hasMediaChunks = true;
-                payload.hasMediaChunks = true;
-                payload.mediaChunksCount = mediaChunksCount;
-                payload.fileDataUrl = payload.url || '';
-              } catch (chunkErr) {
-                console.warn(`[AnestesiaPro Server] Error saving backend media chunks for ${id}:`, chunkErr);
-              }
-            }
-
-            if (
-              payload.isCarousel || 
-              (Array.isArray(payload.images) && payload.images.length > 1) ||
-              (Array.isArray(payload.imagesData) && payload.imagesData.length > 1)
-            ) {
-              try {
-                const rawImages = payload.images || [];
-                const rawImagesData = payload.imagesData || [];
-                const captions = payload.imageCaptions || [];
-                
-                await saveBackendCarouselSlides(payload.id, rawImages, rawImagesData, captions);
-                hasCarouselSlides = true;
-                payload.hasCarouselSlides = true;
-
-                payload.images = rawImages.slice(0, 1);
-                payload.imagesData = rawImagesData.slice(0, 1);
-                if (!payload.url && rawImages[0]) {
-                  payload.url = rawImages[0];
-                }
-              } catch (slideErr) {
-                console.warn(`[AnestesiaPro Server] Error saving backend carousel slides for ${id}:`, slideErr);
-              }
-            }
-
-            const cleanedPayload = {
-              ...payload,
-              hasMediaChunks,
-              hasCarouselSlides,
-              mediaChunksCount,
-              images: payload.images || [],
-              imagesData: payload.imagesData || [],
-              imageCaptions: payload.imageCaptions || []
-            };
-
-            await setDoc(docRef, cleanedPayload, { merge: true });
-            console.log(`[AnestesiaPro Server] Successfully updated backup in Cloud Firestore: ${id}`);
-          } catch (fbPutErr: any) {
-            if (fbPutErr?.message?.includes('Quota') || fbPutErr?.code === 'resource-exhausted') {
-              backendFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
-              console.warn("[AnestesiaPro Server] Firestore quota reached during PUT backup. Halting Firestore writes for 15min.");
-            } else {
-              console.warn("[AnestesiaPro Server] Notice updating backup in Cloud Firestore:", fbPutErr?.message);
-            }
-          }
-        }
-      });
+      let cloudSynced = false;
+      if (db && Date.now() > backendFirestoreQuotaExceededUntil) {
+        cloudSynced = await Promise.race([
+          persistEducationResourceToFirestore({ ...mergedUpdate, id }),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000))
+        ]);
+      }
+      res.json({ success: true, cloudSynced, resource: responseResource, allResources: existingResources });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || "Error al actualizar recurso" });
     }
@@ -2388,8 +2502,8 @@ async function startServer() {
 
   const handleGetStats = async (_req: express.Request, res: express.Response) => {
     const localStats = getCleanStats();
-    // Periodically merge fresh Firestore stats (60s TTL + quota backoff guard)
-    if (canQueryFirestore() && Date.now() - lastCloudStatsFetchAt > 60000) {
+    // Periodically merge fresh Firestore stats (5-min TTL + quota backoff guard)
+    if (canQueryFirestore() && Date.now() - lastCloudStatsFetchAt > 300000) {
       lastCloudStatsFetchAt = Date.now();
       try {
         const snap: any = await Promise.race([
@@ -2674,14 +2788,14 @@ async function startServer() {
     }
   });
 
-  // Admin activity events log (synced with Firestore eventos_anestesiapro with 60s cache + quota guard)
+  // Admin activity events log (synced with Firestore eventos_anestesiapro with 5-min cache + bounded limit + quota guard)
   app.get("/api/admin/events", async (_req, res) => {
     let events = readJsonFile<any[]>(adminEventsFile, []);
-    if (canQueryFirestore() && Date.now() - lastCloudEventsFetchAt > 60000) {
+    if (canQueryFirestore() && Date.now() - lastCloudEventsFetchAt > 300000) {
       lastCloudEventsFetchAt = Date.now();
       try {
         const snap: any = await Promise.race([
-          getDocs(collection(db, "eventos_anestesiapro")),
+          getDocs(query(collection(db, "eventos_anestesiapro"), limit(150))),
           new Promise((resolve) => setTimeout(() => resolve(null), 2500))
         ]);
         if (snap && !snap.empty) {
@@ -2850,7 +2964,14 @@ async function startServer() {
         uId === 'usr_carlos_leal_admin';
     };
 
-    const validUsers = rawUsers.filter(u => u && !isDeleted(u));
+    const validUsers = rawUsers.filter(u => {
+      if (!u || !u.fullName || String(u.fullName).trim().length < 3) return false;
+      const lowerName = String(u.fullName).toLowerCase().trim();
+      if (lowerName === 'colega visitante' || lowerName === 'colega anónimo' || lowerName === 'visitante' || lowerName.includes('usuario de prueba')) {
+        return false;
+      }
+      return !isDeleted(u);
+    });
     const carlosRecords = validUsers.filter(isCarlosLeal);
     const otherUsers = validUsers.filter(u => !isCarlosLeal(u));
 
@@ -2945,27 +3066,44 @@ async function startServer() {
         return idMatch || cedulaMatch || emailMatch || phoneMatch || nameMatch;
       });
 
+      const pickBestElite = (a: any, b: any) => {
+        if (a?.status === 'active') return a;
+        if (b?.status === 'active') return b;
+        if (a?.status === 'pending') return a;
+        if (b?.status === 'pending') return b;
+        return a || b || {
+          status: 'inactive',
+          planType: 'standard',
+          expiresAt: 'Plan Estándar Gratuito'
+        };
+      };
+
       if (existingIdx !== -1) {
-        // Merge records, preserving the most complete fields
+        // Merge records, preserving the most complete fields and active Elite status
         const existing = deduplicatedOthers[existingIdx];
+        const mergedEmail = (existing.email && !existing.email.endsWith('@anestesiapro.app'))
+          ? existing.email
+          : (userEmail || existing.email || '');
         deduplicatedOthers[existingIdx] = {
           ...existing,
           ...user,
           id: existing.id || user.id,
-          fullName: existing.fullName || user.fullName,
-          email: existing.email || user.email,
-          idNumber: existing.idNumber || user.idNumber,
-          phone: existing.phone || user.phone,
-          workplace: existing.workplace || user.workplace,
-          specialty: existing.specialty || user.specialty,
-          digitalSignatureUrl: existing.digitalSignatureUrl || user.digitalSignatureUrl,
+          fullName: (existing.fullName && existing.fullName.length >= (user.fullName || '').length) ? existing.fullName : (user.fullName || existing.fullName),
+          email: mergedEmail,
+          idNumber: (!existing.idNumber || existing.idNumber === 'V-REGISTRADO') ? (user.idNumber || existing.idNumber || '') : existing.idNumber,
+          phone: existing.phone || user.phone || '',
+          workplace: existing.workplace || user.workplace || '',
+          specialty: existing.specialty || user.specialty || 'Médico Especialista en Anestesiología',
+          country: existing.country || user.country || '🇻🇪 Venezuela',
+          medicalLicenseNumber: (user.medicalLicenseNumber || '').trim() || existing.medicalLicenseNumber || '',
+          collegeRegistration: (user.collegeRegistration || '').trim() || existing.collegeRegistration || '',
+          subspecialty: (user.subspecialty || '').trim() || existing.subspecialty || '',
+          digitalSignatureUrl: user.digitalSignatureUrl || existing.digitalSignatureUrl,
+          digitalStampUrl: user.digitalStampUrl || existing.digitalStampUrl,
+          autoSendConfig: user.autoSendConfig || existing.autoSendConfig,
           role: 'user',
           isAdmin: false,
-          elitePlan: {
-            status: 'inactive',
-            planType: 'standard',
-            expiresAt: 'Plan Estándar Gratuito'
-          },
+          elitePlan: pickBestElite(existing.elitePlan, user.elitePlan),
           registeredAt: existing.registeredAt && user.registeredAt
             ? (new Date(existing.registeredAt).getTime() < new Date(user.registeredAt).getTime() ? existing.registeredAt : user.registeredAt)
             : (existing.registeredAt || user.registeredAt || new Date().toISOString()),
@@ -2977,11 +3115,7 @@ async function startServer() {
           role: 'user',
           isAdmin: false,
           email: userEmail,
-          elitePlan: {
-            status: 'inactive',
-            planType: 'standard',
-            expiresAt: 'Plan Estándar Gratuito'
-          },
+          elitePlan: pickBestElite(user.elitePlan, undefined),
           registeredAt: user.registeredAt || new Date().toISOString(),
           lastActiveAt: user.lastActiveAt || new Date().toISOString()
         });
@@ -2989,6 +3123,161 @@ async function startServer() {
     }
 
     return [unifiedCarlos, ...deduplicatedOthers];
+  }
+
+  // Reconstruct doctor profiles from registration events, notifications, push subscriptions, or direct user docs
+  function extractDoctorRecordFromSource(data: any, docId: string = '', sourceLabel: string = 'cloud'): any | null {
+    if (!data || typeof data !== 'object') return null;
+
+    const isInvalidName = (name?: string) => {
+      if (!name) return true;
+      const n = String(name).trim().toLowerCase();
+      return (
+        n.length < 4 ||
+        n === 'colega visitante' ||
+        n === 'colega anónimo' ||
+        n === 'colega anonimo' ||
+        n === 'visitante' ||
+        n === 'médico' ||
+        n === 'medico' ||
+        n.includes('usuario de prueba') ||
+        n.includes('prueba cloud') ||
+        n.includes('test verification')
+      );
+    };
+
+    const parseRegistrationText = (text: string) => {
+      const emailMatch = text.match(/Correo:\s*([^\s•|,;]+@[^\s•|,;]+)/i) || text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+      const ciMatch = text.match(/C\.?I\.?:\s*([A-Z0-9.-]{4,20})/i);
+      const phoneMatch = text.match(/Tel(?:[ée]fono)?:\s*([^•|\n]+)/i);
+      const deviceMatch = text.match(/Dispositivo:\s*([^•|\n]+)/i);
+      const specMatch = text.match(/•\s*(M[ée]dico[^•\n]+|Anestesi[^•\n]+|Residente[^•\n]+|Licenciad[^•\n]+|Estudiante[^•\n]+)/i);
+      const countryMatch = text.match(/((?:🇻🇪|🇨🇴|🇲🇽|🇪🇸|🇦🇷|🇨🇱|🇵🇪|🇪🇨|🇩🇴|🇵🇦|🇺🇸|🇨🇷|🇬🇹|🇧🇴|🇺🇾|🇵🇾|🇭🇳|🇸🇻|🇳🇮|🇧🇷|🌍)\s*[A-Za-zÁÉÍÓÚáéíóúñÑ\s]{3,25})/);
+
+      const rawPhone = phoneMatch ? phoneMatch[1].trim() : '';
+      const cleanPhone = rawPhone && !rawPhone.toLowerCase().includes('no especificado') ? rawPhone : '';
+      return {
+        email: emailMatch ? emailMatch[1].trim().toLowerCase() : '',
+        idNumber: ciMatch ? ciMatch[1].trim().toUpperCase() : '',
+        phone: cleanPhone,
+        device: deviceMatch ? deviceMatch[1].trim() : '',
+        specialty: specMatch ? specMatch[1].trim() : '',
+        country: countryMatch ? countryMatch[1].trim() : ''
+      };
+    };
+
+    // Case 1: Direct doctor profile document
+    if (data.fullName && !isInvalidName(data.fullName)) {
+      const hasContact = Boolean(data.email || data.phone || data.idNumber || data.medicalId || docId);
+      if (hasContact) {
+        return {
+          ...data,
+          id: data.id || docId || `usr_cloud_${cleanDoctorName(data.fullName)}`,
+          fullName: String(data.fullName).trim(),
+          idNumber: data.idNumber || data.medicalId || '',
+          email: (data.email || '').toLowerCase().trim(),
+          phone: data.phone || '',
+          country: data.country || '🇻🇪 Venezuela',
+          specialty: data.specialty || 'Médico Especialista en Anestesiología',
+          workplace: data.workplace || '',
+          device: data.device || 'Dispositivo Web',
+          registeredAt: data.registeredAt || data.createdAt || data.updatedAt || new Date().toISOString(),
+          lastActiveAt: data.lastActiveAt || data.updatedAt || data.registeredAt || new Date().toISOString()
+        };
+      }
+    }
+
+    // Case 2: Event or Push subscription with userName
+    if (data.userName && !isInvalidName(data.userName)) {
+      const combinedText = `${data.title || ''} ${data.detail || ''} ${data.message || ''}`;
+      const parsed = parseRegistrationText(combinedText);
+      const isRegistrationTrace = Boolean(
+        data.type === 'registration' ||
+        data.isRegistered === true ||
+        data.userRegisteredAt ||
+        (data.userEmail && !String(data.userEmail).startsWith('visitante@')) ||
+        data.userPhone ||
+        combinedText.toLowerCase().includes('nuevo colega registrado')
+      );
+      if (isRegistrationTrace) {
+        const regAt = data.userRegisteredAt || data.timestamp || data.createdAt || data.updatedAt || new Date().toISOString();
+        const safeEmail = (data.userEmail && !String(data.userEmail).startsWith('visitante@'))
+          ? String(data.userEmail).toLowerCase().trim()
+          : (parsed.email || '');
+        return {
+          id: data.userId || `usr_evt_${cleanDoctorName(data.userName) || Date.now()}`,
+          fullName: String(data.userName).trim(),
+          idNumber: data.idNumber || parsed.idNumber || '',
+          email: safeEmail,
+          phone: data.userPhone || parsed.phone || '',
+          country: data.userCountry || data.location || parsed.country || '🇻🇪 Venezuela',
+          specialty: data.userSpecialty || parsed.specialty || 'Médico Especialista en Anestesiología',
+          workplace: data.workplace || '',
+          device: data.device || parsed.device || 'Smartphone / Web',
+          registeredAt: regAt,
+          lastActiveAt: data.timestamp || data.updatedAt || regAt,
+          recoveredFrom: sourceLabel
+        };
+      }
+    }
+
+    // Case 3: Notification or Event title indicating a colleague registered ("NUEVO COLEGA REGISTRADO: Dra. ...")
+    const titleStr = String(data.title || '');
+    const msgStr = String(data.detail || data.message || '');
+    const titleMatch =
+      titleStr.match(/NUEVO COLEGA REGISTRADO:\s*(.+?)(?:!|$)/i) ||
+      titleStr.match(/Nuevo Registro(?:\s+M[ée]dico)?:\s*(.+?)(?:!|$)/i);
+
+    if (titleMatch && titleMatch[1]) {
+      const candidateName = titleMatch[1].replace(/[¡!🎉👤🚨]/g, '').trim();
+      if (!isInvalidName(candidateName)) {
+        const parsed = parseRegistrationText(`${titleStr} ${msgStr}`);
+        const derivedId = docId.startsWith('notif-user-')
+          ? docId.replace('notif-user-', '')
+          : `usr_notif_${cleanDoctorName(candidateName) || Date.now()}`;
+        const regAt = data.userRegisteredAt || data.timestamp || (data.date ? `${data.date}T12:00:00.000Z` : new Date().toISOString());
+        return {
+          id: derivedId,
+          fullName: candidateName,
+          idNumber: parsed.idNumber || '',
+          email: parsed.email || '',
+          phone: parsed.phone || '',
+          country: data.location || parsed.country || '🇻🇪 Venezuela',
+          specialty: parsed.specialty || 'Médico Especialista en Anestesiología',
+          workplace: '',
+          device: data.device || parsed.device || 'Smartphone / Web',
+          registeredAt: regAt,
+          lastActiveAt: regAt,
+          recoveredFrom: sourceLabel
+        };
+      }
+    }
+
+    // Case 4: Push subscription with valid non-visitor userEmail
+    if (data.userEmail && !String(data.userEmail).startsWith('visitante@') && !String(data.userEmail).includes('@anestesiapro.app')) {
+      const emailStr = String(data.userEmail).toLowerCase().trim();
+      const rawUserName = data.userName && !isInvalidName(data.userName)
+        ? String(data.userName).trim()
+        : emailStr.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      if (!isInvalidName(rawUserName)) {
+        return {
+          id: `usr_push_${cleanDoctorName(rawUserName) || Date.now()}`,
+          fullName: rawUserName,
+          idNumber: '',
+          email: emailStr,
+          phone: '',
+          country: '🇻🇪 Venezuela',
+          specialty: 'Médico Especialista en Anestesiología',
+          workplace: '',
+          device: data.device || 'Smartphone / Web (Push)',
+          registeredAt: data.createdAt || data.updatedAt || new Date().toISOString(),
+          lastActiveAt: data.updatedAt || data.createdAt || new Date().toISOString(),
+          recoveredFrom: sourceLabel
+        };
+      }
+    }
+
+    return null;
   }
 
   const readRegisteredUsers = (): any[] => {
@@ -3000,35 +3289,78 @@ async function startServer() {
 
   const handleGetUsersList = async (req: express.Request, res: express.Response) => {
     try {
-      if (!isAuthorizedAuthor(req)) {
-        return res.status(403).json({ error: "Acceso denegado. Solo el Dr. Carlos Leal (Administrador) puede ver la lista de usuarios." });
+      if (!isStrictAdminPin(req)) {
+        return res.status(403).json({ success: false, error: "Acceso denegado. PIN de administrador requerido." });
       }
 
+      const forceCloud = String(req.query.forceCloud || '').toLowerCase() === 'true';
+      const pageLimit = Math.min(Math.max(Number(req.query.limit) || 100, 20), 250);
       let users = readRegisteredUsers();
 
-      // Dynamically fetch and merge from Cloud Firestore with 60s cache + quota guard
-      if (canQueryFirestore() && Date.now() - lastCloudUsersFetchAt > 60000) {
+      // Merge local disk registration traces without touching Firestore
+      const localTraces: any[] = [];
+      for (const [arr, label] of [
+        [readJsonFile<any[]>(adminEventsFile, []), 'local_events'],
+        [readJsonFile<any[]>(notificationsFile, []), 'local_notifs'],
+        [readJsonFile<any[]>(notificationsBackupFile, []), 'local_notifs_backup'],
+        [readJsonFile<any[]>(pushSubscriptionsFile, []), 'local_push'],
+        [readJsonFile<any[]>(pushSubscriptionsBackupFile, []), 'local_push_backup']
+      ] as [any[], string][]) {
+        if (Array.isArray(arr)) {
+          arr.forEach((item) => {
+            const extracted = extractDoctorRecordFromSource(item, String(item?.id || ''), label);
+            if (extracted) localTraces.push(extracted);
+          });
+        }
+      }
+      if (localTraces.length > 0) {
+        users = deduplicateUserRecords([...users, ...localTraces]);
+      }
+
+      let cloudStatus: 'cloud' | 'server_cache' | 'quota_limited' = 'server_cache';
+      let cloudTotalCount = 0;
+
+      if (Date.now() < firestoreQuotaBackoffUntil) {
+        cloudStatus = 'quota_limited';
+      } else if (canQueryFirestore() && (forceCloud || Date.now() - lastCloudUsersFetchAt > 180000)) {
         lastCloudUsersFetchAt = Date.now();
         try {
           const firestoreList: any[] = [];
-          const userCollections = ["registered_users", "medicos_registrados", "usuarios_anestesiapro"];
-          const snaps = await Promise.allSettled(
-            userCollections.map((colName) => getDocs(collection(db, colName)))
-          );
-          let quotaHit = false;
-          snaps.forEach((result) => {
-            if (result.status === "fulfilled" && result.value && !result.value.empty) {
-              result.value.forEach((d: any) => {
-                const data = d.data();
-                if (data) {
-                  firestoreList.push({ ...data, id: data.id || d.id });
-                }
-              });
-            } else if (result.status === "rejected" && !quotaHit) {
-              quotaHit = true;
-              handleFirestoreQuotaError(result.reason, "users_list_read");
+          const colRef = collection(db, "registered_users");
+          let snap: any = null;
+          try {
+            snap = await Promise.race([
+              getDocs(query(colRef, orderBy("registeredAt", "desc"), limit(pageLimit))),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("Firestore timeout")), 5500))
+            ]);
+          } catch {
+            snap = await Promise.race([
+              getDocs(query(colRef, limit(pageLimit))),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("Firestore timeout")), 5500))
+            ]);
+          }
+
+          if (snap && !snap.empty) {
+            snap.forEach((d: any) => {
+              const data = d.data();
+              if (data) {
+                const extracted = extractDoctorRecordFromSource(data, d.id, "firestore:registered_users");
+                if (extracted) firestoreList.push(extracted);
+              }
+            });
+          }
+
+          try {
+            const countSnap: any = await Promise.race([
+              getCountFromServer(colRef),
+              new Promise((resolve) => setTimeout(() => resolve(null), 2500))
+            ]);
+            if (countSnap && typeof countSnap.data === "function") {
+              cloudTotalCount = Number(countSnap.data()?.count || 0);
             }
-          });
+          } catch {}
+
+          cloudStatus = 'cloud';
           if (firestoreList.length > 0) {
             users = deduplicateUserRecords([...users, ...firestoreList]);
             writeJsonFile(registeredUsersFile, users);
@@ -3036,6 +3368,7 @@ async function startServer() {
           }
         } catch (fbErr) {
           handleFirestoreQuotaError(fbErr, "users_list_read");
+          cloudStatus = Date.now() < firestoreQuotaBackoffUntil ? 'quota_limited' : 'server_cache';
         }
       }
 
@@ -3043,32 +3376,57 @@ async function startServer() {
       users.sort((a, b) => new Date(b.registeredAt || 0).getTime() - new Date(a.registeredAt || 0).getTime());
 
       // Compute statistics summary
-      const standardDoctors = users.filter(u => !(u.id === 'usr_carlos_leal_admin' || (u.email || '').toLowerCase().includes('carloseduardoleal'))).length;
-      const adminCount = users.filter(u => u.id === 'usr_carlos_leal_admin' || (u.email || '').toLowerCase().includes('carloseduardoleal')).length || 1;
-      
+      const realDoctorsList = users.filter(u => !(u.id === 'usr_carlos_leal_admin' || (u.email || '').toLowerCase().includes('carloseduardoleal')));
+      const adminCount = users.length - realDoctorsList.length || 1;
+      const now = Date.now();
+      const oneDayAgo = now - 24 * 60 * 60 * 1000;
+      const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+
       const countriesCount: Record<string, number> = {};
       const specialtiesCount: Record<string, number> = {};
+      let activeToday = 0;
+      let newLast7Days = 0;
+      let playStoreUsers = 0;
+      let lastRegistration: string | undefined;
 
       users.forEach(u => {
-        if (u.country) {
-          countriesCount[u.country] = (countriesCount[u.country] || 0) + 1;
-        }
-        if (u.specialty) {
-          specialtiesCount[u.specialty] = (specialtiesCount[u.specialty] || 0) + 1;
+        if (u.country) countriesCount[u.country] = (countriesCount[u.country] || 0) + 1;
+        if (u.specialty) specialtiesCount[u.specialty] = (specialtiesCount[u.specialty] || 0) + 1;
+        const regMs = u.registeredAt ? new Date(u.registeredAt).getTime() : 0;
+        const activeMs = u.lastActiveAt ? new Date(u.lastActiveAt).getTime() : regMs;
+        if (activeMs >= oneDayAgo) activeToday += 1;
+        if (regMs >= sevenDaysAgo && u.id !== 'usr_carlos_leal_admin') newLast7Days += 1;
+        if (u.installSource === 'play_store' || (u.platform === 'android' && u.isInstalledPWA)) playStoreUsers += 1;
+        if (u.id !== 'usr_carlos_leal_admin' && u.registeredAt && (!lastRegistration || regMs > new Date(lastRegistration).getTime())) {
+          lastRegistration = u.registeredAt;
         }
       });
 
+      const activeEliteCount = users.filter(u => u.elitePlan?.status === 'active').length;
+      const pendingEliteCount = users.filter(u => u.elitePlan?.status === 'pending').length;
+      const totalUsers = Math.max(users.length, cloudTotalCount);
+
       return res.json({
         success: true,
+        cloudStatus,
+        totalUsers,
         users,
         stats: {
-          totalUsers: users.length,
-          standardDoctors,
+          totalUsers,
+          realDoctors: realDoctorsList.length,
+          standardDoctors: realDoctorsList.length,
           adminCount,
-          activeElite: 0,
-          pendingElite: 0,
-          inactiveElite: standardDoctors,
+          eliteUsers: activeEliteCount,
+          activeElite: activeEliteCount,
+          pendingElite: pendingEliteCount,
+          inactiveElite: Math.max(0, users.length - activeEliteCount - pendingEliteCount),
+          activeToday,
+          newLast7Days,
+          playStoreUsers,
           countriesCount,
+          specialtiesCount,
+          lastRegistration,
+          cloudStatus
         }
       });
     } catch (e: any) {
@@ -3212,146 +3570,125 @@ async function startServer() {
     return res.json(manifestJson);
   });
 
-  // Deep Cloud Rescue Endpoint - Scans all Firestore collections & backups for any doctor records
+  // Deep Cloud Rescue Endpoint - Scans Firestore legacy/trace collections with bounded limits and migrates into canonical registered_users
   app.post("/api/users/deep-cloud-rescue", async (req, res) => {
     try {
-      if (!isAuthorizedAuthor(req)) {
-        return res.status(403).json({ success: false, error: "Acceso denegado. Solo Dr. Carlos Leal." });
+      if (!isStrictAdminPin(req)) {
+        return res.status(403).json({ success: false, error: "Acceso denegado. PIN de administrador requerido." });
       }
 
-      const rescuedMap = new Map<string, any>();
+      lastCloudUsersFetchAt = 0;
+      lastCloudEventsFetchAt = 0;
 
-      // 1. Read existing local files
       const localUsers = readRegisteredUsers();
-      localUsers.forEach(u => {
-        const key = (u.idNumber || u.email || u.id || '').toLowerCase().trim();
-        if (key) rescuedMap.set(key, u);
-      });
+      const initialCount = localUsers.length;
+      const collectedCandidates: any[] = [...localUsers];
+      const sourceBreakdown: Record<string, number> = {};
+      const scannedCollections: string[] = [];
 
-      // 2. Scan Cloud Firestore across all collections
-      if (db) {
-        const collectionsToScan = [
-          "registered_users",
-          "medicos_registrados",
-          "users",
-          "usuarios",
-          "preanesthesia_evaluations",
-          "preanesthesia",
-          "user_feedback"
-        ];
-
-        for (const colName of collectionsToScan) {
-          try {
-            const colRef = collection(db, colName);
-            const snap = await getDocs(colRef);
-            if (!snap.empty) {
-              snap.forEach(d => {
-                const data = d.data();
-                if (!data) return;
-
-                // Case A: Full doctor registration
-                if (data.fullName && (data.idNumber || data.email || data.phone)) {
-                  const uId = data.id || d.id || `usr_rescued_${Date.now()}`;
-                  const key = (data.idNumber || data.email || uId).toLowerCase().trim();
-                  const existing = rescuedMap.get(key) || {};
-                  rescuedMap.set(key, {
-                    ...existing,
-                    ...data,
-                    id: existing.id || uId,
-                    fullName: data.fullName || existing.fullName,
-                    idNumber: data.idNumber || existing.idNumber,
-                    email: data.email || existing.email,
-                    phone: data.phone || existing.phone,
-                    specialty: data.specialty || existing.specialty || "Médico Especialista en Anestesiología",
-                    country: data.country || existing.country || "🇻🇪 Venezuela",
-                    workplace: data.workplace || existing.workplace || "",
-                    medicalLicenseNumber: data.medicalLicenseNumber || existing.medicalLicenseNumber || "",
-                    collegeRegistration: data.collegeRegistration || existing.collegeRegistration || "",
-                    lastActiveAt: data.lastActiveAt || existing.lastActiveAt || new Date().toISOString(),
-                    registeredAt: data.registeredAt || existing.registeredAt || new Date().toISOString(),
-                    elitePlan: data.elitePlan || existing.elitePlan || { status: 'inactive', planType: 'standard', expiresAt: 'Plan Estándar' }
-                  });
-                }
-
-                // Case B: Doctor credentials embedded in Preanesthesia evaluations
-                if (data.doctorName && data.doctorName.trim().length > 3 && !data.doctorName.toLowerCase().includes('carlos leal')) {
-                  const key = (data.doctorCedula || data.doctorPhone || data.doctorName).toLowerCase().trim();
-                  if (!rescuedMap.has(key)) {
-                    rescuedMap.set(key, {
-                      id: `usr_doc_rescued_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-                      fullName: data.doctorName.trim(),
-                      idNumber: data.doctorCedula || 'V-REGISTRADO',
-                      email: data.doctorEmail || '',
-                      phone: data.doctorPhone || '',
-                      specialty: data.doctorSpecialty || 'Médico Especialista en Anestesiología',
-                      workplace: data.hospitalName || data.clinicName || 'Centro Quirúrgico',
-                      country: '🇻🇪 Venezuela',
-                      medicalLicenseNumber: data.doctorLicense || '',
-                      collegeRegistration: '',
-                      device: 'Evaluación Preanestésica Cloud 📋',
-                      registeredAt: data.createdAt || new Date().toISOString(),
-                      lastActiveAt: new Date().toISOString(),
-                      role: 'user',
-                      isAdmin: false,
-                      elitePlan: { status: 'inactive', planType: 'standard', expiresAt: 'Plan Estándar Gratuito' }
-                    });
-                  }
-                }
-
-                // Case C: User suggestions / Feedback with contact details
-                if (data.name && data.name.trim().length > 3 && (data.email || data.phone)) {
-                  const key = (data.email || data.name).toLowerCase().trim();
-                  if (!rescuedMap.has(key)) {
-                    rescuedMap.set(key, {
-                      id: `usr_feedback_rescued_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-                      fullName: data.name.trim(),
-                      idNumber: 'V-REGISTRADO',
-                      email: data.email || '',
-                      phone: data.phone || '',
-                      specialty: 'Médico Especialista en Anestesiología',
-                      workplace: 'Centro Quirúrgico',
-                      country: '🇻🇪 Venezuela',
-                      device: 'Sugerencia / Feedback Cloud 💬',
-                      registeredAt: data.timestamp || new Date().toISOString(),
-                      lastActiveAt: new Date().toISOString(),
-                      role: 'user',
-                      isAdmin: false,
-                      elitePlan: { status: 'inactive', planType: 'standard', expiresAt: 'Plan Estándar Gratuito' }
-                    });
-                  }
-                }
-              });
-            }
-          } catch (colErr) {
-            console.warn(`[Deep Rescue] Notice scanning ${colName}:`, colErr);
+      // 1. Scan local disk logs (events, notifications, push subscriptions, feedback)
+      const localSources: [any[], string][] = [
+        [readJsonFile<any[]>(adminEventsFile, []), "local:admin_events"],
+        [readJsonFile<any[]>(notificationsFile, []), "local:notifications"],
+        [readJsonFile<any[]>(notificationsBackupFile, []), "local:notifications_backup"],
+        [readJsonFile<any[]>(pushSubscriptionsFile, []), "local:push_subscriptions"],
+        [readJsonFile<any[]>(pushSubscriptionsBackupFile, []), "local:push_subscriptions_backup"],
+        [readJsonFile<any[]>(feedbackFile, []), "local:user_feedback"]
+      ];
+      for (const [items, label] of localSources) {
+        if (!Array.isArray(items)) continue;
+        let foundInSource = 0;
+        items.forEach((item) => {
+          const extracted = extractDoctorRecordFromSource(item, String(item?.id || ""), label);
+          if (extracted) {
+            collectedCandidates.push(extracted);
+            foundInSource++;
           }
+        });
+        if (foundInSource > 0) {
+          sourceBreakdown[label] = foundInSource;
         }
       }
 
-      const consolidatedUsers = deduplicateUserRecords(Array.from(rescuedMap.values()));
+      // 2. Scan Cloud Firestore collections with bounded limits if not in quota backoff
+      if (canQueryFirestore()) {
+        const collectionsToScan = [
+          "registered_users",
+          "medicos_registrados",
+          "usuarios_anestesiapro",
+          "eventos_anestesiapro",
+          "notifications",
+          "notificaciones_anestesiapro",
+          "push_subscriptions"
+        ];
+
+        const results = await Promise.allSettled(
+          collectionsToScan.map((colName) =>
+            Promise.race([
+              getDocs(query(collection(db, colName), limit(150))),
+              new Promise<null>((_, reject) => setTimeout(() => reject(new Error(`Timeout scanning ${colName}`)), 6000))
+            ])
+          )
+        );
+
+        results.forEach((result, idx) => {
+          const colName = collectionsToScan[idx];
+          if (result.status === "fulfilled" && result.value) {
+            scannedCollections.push(colName);
+            let foundCount = 0;
+            if (!result.value.empty) {
+              result.value.forEach((d: any) => {
+                const data = d.data();
+                const extracted = extractDoctorRecordFromSource(data, d.id, `cloud:${colName}`);
+                if (extracted) {
+                  collectedCandidates.push(extracted);
+                  foundCount++;
+                }
+              });
+            }
+            sourceBreakdown[`cloud:${colName}`] = foundCount;
+          } else if (result.status === "rejected") {
+            console.warn(`[Deep Rescue] Notice scanning ${colName}:`, result.reason?.message || result.reason);
+            handleFirestoreQuotaError(result.reason, `deep_rescue_${colName}`);
+          }
+        });
+      }
+
+      const consolidatedUsers = deduplicateUserRecords(collectedCandidates);
       consolidatedUsers.sort((a, b) => new Date(b.registeredAt || 0).getTime() - new Date(a.registeredAt || 0).getTime());
+      const newlyRecoveredCount = Math.max(0, consolidatedUsers.length - initialCount);
 
       // Save to server files
       writeJsonFile(registeredUsersFile, consolidatedUsers);
       writeJsonFile(registeredUsersBackupFile, consolidatedUsers);
 
-      // Push each consolidated user into Firestore registered_users to ensure cloud persistence
-      if (db) {
+      // Migrate consolidated users into canonical registered_users ONLY (prevent 3x write quota burn)
+      if (canQueryFirestore()) {
+        const syncPromises: Promise<any>[] = [];
         for (const u of consolidatedUsers) {
           if (u && u.id) {
-            try {
-              const docRef = doc(db, "registered_users", u.id);
-              await setDoc(docRef, sanitizeForFirestore(u), { merge: true });
-            } catch {}
+            const cleanUser = sanitizeForFirestore(u);
+            syncPromises.push(
+              setDoc(doc(db, "registered_users", u.id), cleanUser, { merge: true }).catch(() => {})
+            );
           }
         }
+        await Promise.race([
+          Promise.allSettled(syncPromises),
+          new Promise((resolve) => setTimeout(resolve, 4500))
+        ]);
       }
 
       return res.json({
         success: true,
         totalUsers: consolidatedUsers.length,
+        newlyRecoveredCount,
+        scannedCollections,
+        sourceBreakdown,
         users: consolidatedUsers,
-        message: `¡Escaneo completo! Se consolidaron ${consolidatedUsers.length} médicos registrados en la nube.`
+        message: newlyRecoveredCount > 0
+          ? `¡Escaneo profundo exitoso! Se rescataron ${newlyRecoveredCount} registro(s) nuevo(s). Total consolidado: ${consolidatedUsers.length} médicos.`
+          : `¡Escaneo completo en ${scannedCollections.length} colecciones de la nube! Total consolidado: ${consolidatedUsers.length} médicos verificados.`
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || "Error durante el escaneo profundo" });
@@ -3590,7 +3927,7 @@ async function startServer() {
   // Admin endpoint to test notifications
   app.post("/api/admin/send-test-alert", async (req, res) => {
     try {
-      if (!isAuthorizedAuthor(req)) {
+      if (!isStrictAdminPin(req)) {
         return res.status(403).json({ success: false, error: "Acceso denegado." });
       }
       const testUser = {
@@ -3630,7 +3967,7 @@ async function startServer() {
 
   app.get("/api/admin/notification-logs", async (req, res) => {
     try {
-      if (!isAuthorizedAuthor(req)) {
+      if (!isStrictAdminPin(req)) {
         return res.status(403).json({ success: false, error: "Acceso denegado." });
       }
       const logs = readJsonFile<any[]>(notificationLogsFile, []);
@@ -3697,32 +4034,50 @@ async function startServer() {
         delete data.pushEndpoint;
       }
 
+      const existingUser = existingIdx !== -1 ? users[existingIdx] : null;
+      const preservedElitePlan = isInputCarlos
+        ? {
+            status: 'active',
+            planType: 'lifetime',
+            activatedAt: '2026-01-01T00:00:00.000Z',
+            expiresAt: 'Permanente (Autor y Fundador)'
+          }
+        : (existingUser?.elitePlan?.status === 'active'
+            ? existingUser.elitePlan
+            : (data.elitePlan?.status === 'active'
+                ? data.elitePlan
+                : (existingUser?.elitePlan || data.elitePlan || {
+                    status: 'inactive',
+                    planType: 'standard',
+                    expiresAt: 'Plan Estándar Gratuito'
+                  })));
+
       const updatedUser = {
-        ...(existingIdx !== -1 ? users[existingIdx] : {}),
+        ...(existingUser || {}),
         ...data,
         id: userId,
         fullName: data.fullName.trim(),
         email: data.email.trim().toLowerCase(),
         idNumber: data.idNumber.trim().toUpperCase(),
-        country: data.country || "🇻🇪 Venezuela",
-        specialty: data.specialty || "Médico Especialista en Anestesiología",
-        phone: data.phone?.trim() || "",
-        workplace: data.workplace?.trim() || "",
-        device: data.device || (data.platform === 'android' ? 'Smartphone Android 📱' : 'Dispositivo Web'),
-        registeredAt: existingIdx !== -1 ? users[existingIdx].registeredAt : (data.registeredAt || new Date().toISOString()),
+        country: data.country || existingUser?.country || "🇻🇪 Venezuela",
+        specialty: data.specialty || existingUser?.specialty || "Médico Especialista en Anestesiología",
+        phone: data.phone?.trim() || existingUser?.phone || "",
+        workplace: data.workplace?.trim() || existingUser?.workplace || "",
+        medicalLicenseNumber: (data.medicalLicenseNumber || "").trim() || existingUser?.medicalLicenseNumber || "",
+        collegeRegistration: (data.collegeRegistration || "").trim() || existingUser?.collegeRegistration || "",
+        subspecialty: (data.subspecialty || "").trim() || existingUser?.subspecialty || "",
+        digitalSignatureUrl: data.digitalSignatureUrl || existingUser?.digitalSignatureUrl,
+        digitalStampUrl: data.digitalStampUrl || existingUser?.digitalStampUrl,
+        autoSendConfig: data.autoSendConfig || existingUser?.autoSendConfig,
+        device: data.device || existingUser?.device || (data.platform === 'android' ? 'Smartphone Android 📱' : 'Dispositivo Web'),
+        installSource: data.installSource || existingUser?.installSource || 'web',
+        appLanguage: data.appLanguage || existingUser?.appLanguage || 'es',
+        appVersion: data.appVersion || existingUser?.appVersion || '2026.2',
+        registeredAt: existingUser ? existingUser.registeredAt : (data.registeredAt || new Date().toISOString()),
         lastActiveAt: new Date().toISOString(),
         role: isInputCarlos ? 'admin' : 'user',
         isAdmin: isInputCarlos,
-        elitePlan: isInputCarlos ? {
-          status: 'active',
-          planType: 'lifetime',
-          activatedAt: '2026-01-01T00:00:00.000Z',
-          expiresAt: 'Permanente (Autor y Fundador)'
-        } : {
-          status: 'inactive',
-          planType: 'standard',
-          expiresAt: 'Plan Estándar Gratuito'
-        }
+        elitePlan: preservedElitePlan
       };
 
       if (existingIdx !== -1) {
@@ -3762,34 +4117,21 @@ async function startServer() {
         }
       }
 
-      // Await Cloud Firestore persistence BEFORE returning response so Cloud Run never drops registrations
+      // Reset read caches (never clear quota backoff) and write ONLY to canonical registered_users
+      lastCloudUsersFetchAt = 0;
+      lastCloudEventsFetchAt = 0;
       let firestorePersisted = false;
-      if (db) {
+      if (canQueryFirestore()) {
         try {
           const sanitized = sanitizeForFirestore(updatedUser);
-          const medicoSummary = sanitizeForFirestore({
-            id: userId,
-            fullName: updatedUser.fullName,
-            email: updatedUser.email,
-            idNumber: updatedUser.idNumber || "",
-            phone: updatedUser.phone || "",
-            country: updatedUser.country || "🇻🇪 Venezuela",
-            specialty: updatedUser.specialty || "Médico Especialista en Anestesiología",
-            workplace: updatedUser.workplace || "",
-            device: updatedUser.device || "Dispositivo Web",
-            registeredAt: updatedUser.registeredAt,
-            lastActiveAt: updatedUser.lastActiveAt
-          });
           await Promise.race([
-            Promise.allSettled([
-              setDoc(doc(db, "registered_users", userId), sanitized, { merge: true }),
-              setDoc(doc(db, "medicos_registrados", userId), medicoSummary, { merge: true })
-            ]).then((results) => {
-              firestorePersisted = results.some((r) => r.status === "fulfilled");
+            setDoc(doc(db, "registered_users", userId), sanitized, { merge: true }).then(() => {
+              firestorePersisted = true;
             }),
-            new Promise((resolve) => setTimeout(resolve, 4000))
+            new Promise((resolve) => setTimeout(resolve, 4500))
           ]);
         } catch (fbSyncErr) {
+          handleFirestoreQuotaError(fbSyncErr, "user_register_write");
           console.warn("[AnestesiaPro Server] Error persisting user to Firestore:", fbSyncErr);
         }
       }
@@ -3811,6 +4153,7 @@ async function startServer() {
           timestamp: updatedUser.registeredAt || new Date().toISOString(),
           timeMs: Date.now(),
           isRegistered: true,
+          userId: updatedUser.id,
           userName: updatedUser.fullName,
           userEmail: updatedUser.email,
           userPhone: updatedUser.phone || "",
@@ -3822,29 +4165,39 @@ async function startServer() {
         events.unshift(regEvent);
         if (events.length > 300) events.length = 300;
         writeJsonFile(adminEventsFile, events);
-        lastCloudUsersFetchAt = 0;
-        lastCloudEventsFetchAt = 0;
 
-        if (canQueryFirestore()) {
-          await Promise.race([
-            setDoc(doc(db, "eventos_anestesiapro", regEvent.id), regEvent),
-            new Promise((resolve) => setTimeout(resolve, 2000))
-          ]).catch((e) => handleFirestoreQuotaError(e, "register_event_write"));
-        }
-
-        // Add to notifications
-        const notifs = readJsonFile<any[]>(notificationsFile, []);
-        notifs.unshift({
+        const regNotif = {
           id: `notif-user-${userId}`,
           title: notifTitle,
           message: notifDetail,
           date: new Date().toISOString().split("T")[0],
           badge: "NUEVO REGISTRO 👤",
           resourceId: "",
-          author: "Sistema AnestesiaPro"
-        });
-        writeJsonFile(notificationsFile, notifs.slice(0, 15));
-        writeJsonFile(notificationsBackupFile, notifs.slice(0, 15));
+          author: "Sistema AnestesiaPro",
+          userName: updatedUser.fullName,
+          userEmail: updatedUser.email,
+          userPhone: updatedUser.phone || "",
+          userRegisteredAt: updatedUser.registeredAt
+        };
+
+        // Add to notifications (keep up to 100 locally + persist to Firestore notifications & notificaciones_anestesiapro)
+        const notifs = readJsonFile<any[]>(notificationsFile, []);
+        notifs.unshift(regNotif);
+        writeJsonFile(notificationsFile, notifs.slice(0, 100));
+        writeJsonFile(notificationsBackupFile, notifs.slice(0, 100));
+
+        if (db) {
+          const cleanEvent = sanitizeForFirestore(regEvent);
+          const cleanNotif = sanitizeForFirestore(regNotif);
+          await Promise.race([
+            Promise.allSettled([
+              setDoc(doc(db, "eventos_anestesiapro", regEvent.id), cleanEvent),
+              setDoc(doc(db, "notifications", regNotif.id), cleanNotif, { merge: true }),
+              setDoc(doc(db, "notificaciones_anestesiapro", regNotif.id), cleanNotif, { merge: true })
+            ]),
+            new Promise((resolve) => setTimeout(resolve, 2500))
+          ]).catch((e) => handleFirestoreQuotaError(e, "register_event_write"));
+        }
 
         // Send instant Web Push notification directly to Dr. Carlos Leal's registered devices
         notifyAdminViaPush(notifTitle, notifDetail, "/?source=admin_new_user").catch(e => console.warn("Admin Web Push notice error:", e));
@@ -3865,56 +4218,80 @@ async function startServer() {
 
   app.put("/api/users/:id/elite-plan", async (req, res) => {
     try {
-      if (!isAuthorizedAuthor(req)) {
-        return res.status(403).json({ error: "Acceso denegado. Solo el administrador puede modificar planes." });
+      if (!isStrictAdminPin(req)) {
+        return res.status(403).json({ success: false, error: "Acceso denegado. PIN de administrador requerido." });
       }
 
       const { id } = req.params;
-      const { elitePlan } = req.body || {};
+      const { elitePlan, user: incomingUserSnapshot } = req.body || {};
 
       let users = readRegisteredUsers();
-      const idx = users.findIndex(u => u.id === id);
+      let idx = users.findIndex(u => u.id === id);
+
+      // Cold-restart resilience: if user isn't on local ephemeral disk yet, load from canonical Firestore or request snapshot
       if (idx === -1) {
-        return res.status(404).json({ success: false, error: "Usuario no encontrado" });
+        let recovered: any = null;
+        if (canQueryFirestore()) {
+          try {
+            const snap = await getDoc(doc(db, "registered_users", id));
+            if (snap.exists()) {
+              recovered = { ...snap.data(), id: snap.id };
+            }
+          } catch {}
+        }
+        if (!recovered && incomingUserSnapshot && typeof incomingUserSnapshot === 'object') {
+          recovered = { ...incomingUserSnapshot, id };
+        }
+        if (recovered) {
+          users.unshift(recovered);
+          idx = 0;
+        } else {
+          return res.status(404).json({ success: false, error: "Usuario no encontrado" });
+        }
       }
 
       users[idx].elitePlan = {
-        ...users[idx].elitePlan,
+        ...(users[idx].elitePlan || {}),
         ...elitePlan,
-        activatedAt: elitePlan.status === 'active' ? (users[idx].elitePlan?.activatedAt || new Date().toISOString()) : users[idx].elitePlan?.activatedAt,
-        activatedBy: "Dr. Carlos Leal (Admin)"
+        activatedAt: elitePlan?.status === 'active'
+          ? (users[idx].elitePlan?.activatedAt || new Date().toISOString())
+          : users[idx].elitePlan?.activatedAt,
+        activatedBy: elitePlan?.activatedBy || "Dr. Carlos Leal (Admin)"
       };
       users[idx].lastActiveAt = new Date().toISOString();
 
       writeJsonFile(registeredUsersFile, users);
       writeJsonFile(registeredUsersBackupFile, users);
+      lastCloudUsersFetchAt = 0;
 
-      // Update plan in Firestore in background (non-blocking)
-      if (db) {
+      if (canQueryFirestore()) {
         try {
-          const docRef = doc(db, "registered_users", id);
-          const sanitizedPlan = sanitizeForFirestore({ elitePlan: users[idx].elitePlan, lastActiveAt: users[idx].lastActiveAt });
-          setDoc(docRef, sanitizedPlan, { merge: true }).catch(fbErr => {
-            console.warn("[AnestesiaPro Server] Error updating user plan in Firestore in background:", fbErr);
+          const sanitizedPlan = sanitizeForFirestore({
+            ...users[idx],
+            elitePlan: users[idx].elitePlan,
+            lastActiveAt: users[idx].lastActiveAt
+          });
+          setDoc(doc(db, "registered_users", id), sanitizedPlan, { merge: true }).catch(fbErr => {
+            handleFirestoreQuotaError(fbErr, "elite_plan_write");
           });
         } catch (fbErr) {
           console.warn("[AnestesiaPro Server] Error preparing Firestore plan update:", fbErr);
         }
       }
 
-      // Log event
+      // Log event locally
       const events = readJsonFile<any[]>(adminEventsFile, []);
       events.unshift({
         id: `evt-plan-${Date.now()}`,
         type: "explore",
         title: `⭐ Plan Élite Actualizado: ${users[idx].fullName}`,
-        detail: `Estado: ${users[idx].elitePlan.status.toUpperCase()} (${users[idx].elitePlan.planType}) • Vence: ${users[idx].elitePlan.expiresAt || 'Ilimitado'}`,
+        detail: `Estado: ${(users[idx].elitePlan.status || '').toUpperCase()} (${users[idx].elitePlan.planType}) • Vence: ${users[idx].elitePlan.expiresAt || 'Ilimitado'}`,
         device: users[idx].device,
         location: users[idx].country,
         timestamp: new Date().toISOString(),
         timeMs: Date.now()
       });
-      writeJsonFile(adminEventsFile, events);
+      writeJsonFile(adminEventsFile, events.slice(0, 300));
 
       return res.json({ success: true, user: users[idx] });
     } catch (e: any) {
@@ -3924,8 +4301,8 @@ async function startServer() {
 
   app.delete("/api/users/:id", async (req, res) => {
     try {
-      if (!isAuthorizedAuthor(req)) {
-        return res.status(403).json({ error: "Acceso denegado" });
+      if (!isStrictAdminPin(req)) {
+        return res.status(403).json({ success: false, error: "Acceso denegado. PIN de administrador requerido." });
       }
 
       const { id } = req.params;
@@ -3936,6 +4313,7 @@ async function startServer() {
 
       writeJsonFile(registeredUsersFile, users);
       writeJsonFile(registeredUsersBackupFile, users);
+      lastCloudUsersFetchAt = 0;
 
       // Record in deleted_users.json so it never gets auto-recovered
       const currentDeleted = readJsonFile<string[]>(deletedUsersFile, []);
@@ -3954,10 +4332,14 @@ async function startServer() {
         writeJsonFile(adminEventsFile, cleanEvents);
       }
 
-      // Delete from Firestore in background (non-blocking)
+      // Delete from canonical + legacy Firestore user collections & store tombstone
       if (db) {
-        const docRef = doc(db, "registered_users", id);
-        deleteDoc(docRef).catch(() => {});
+        Promise.allSettled([
+          deleteDoc(doc(db, "registered_users", id)),
+          deleteDoc(doc(db, "medicos_registrados", id)),
+          deleteDoc(doc(db, "usuarios_anestesiapro", id)),
+          setDoc(doc(db, "app_meta", "deleted_users"), { ids: newDeleted, updatedAt: new Date().toISOString() }, { merge: true })
+        ]).catch(() => {});
       }
 
       return res.json({ success: true, remaining: users.length });
@@ -3971,59 +4353,58 @@ async function startServer() {
       const { identifier } = req.params;
       const clean = decodeURIComponent(identifier).trim().toLowerCase();
       const cleanStripped = clean.replace(/\s|\.|\-/g, "");
-      
-      let users = readRegisteredUsers();
+      const cleanDigits = clean.replace(/[^0-9]/g, "");
+      const cleanPhoneNormalized = normalizePhoneDigits(clean);
+      const forceCloud = String(req.query.force || '').toLowerCase() === 'true';
 
-      // Dynamically fetch and merge from Cloud Firestore with 60s cache + quota guard
-      if (canQueryFirestore() && Date.now() - lastCloudUsersFetchAt > 60000) {
+      const findMatchingUser = (list: any[]) =>
+        list.find(u => {
+          const uId = (u.id || "").toLowerCase();
+          const uEmail = (u.email || "").toLowerCase().trim();
+          const uIdNumber = (u.idNumber || "").toLowerCase().trim();
+          const uIdNumberStripped = uIdNumber.replace(/\s|\.|\-/g, "");
+          const uIdDigits = uIdNumber.replace(/[^0-9]/g, "");
+          const uPhoneDigits = normalizePhoneDigits(u.phone);
+
+          return (
+            uId === clean ||
+            (uEmail && uEmail === clean) ||
+            (uIdNumber && uIdNumber === clean) ||
+            (uIdNumberStripped.length >= 6 && cleanStripped.length >= 6 && uIdNumberStripped === cleanStripped) ||
+            (uIdDigits.length >= 6 && cleanDigits.length >= 6 && uIdDigits === cleanDigits) ||
+            (uPhoneDigits.length >= 8 && cleanPhoneNormalized.length >= 8 && uPhoneDigits === cleanPhoneNormalized)
+          );
+        });
+
+      let users = readRegisteredUsers();
+      let user = findMatchingUser(users);
+
+      // Query canonical Firestore (targeted where email == first, else bounded limit) with 3-min cache
+      if (canQueryFirestore() && (!user || forceCloud || Date.now() - lastCloudUsersFetchAt > 180000)) {
         lastCloudUsersFetchAt = Date.now();
         try {
           const firestoreList: any[] = [];
-          const snaps = await Promise.allSettled([
-            getDocs(collection(db, "registered_users")),
-            getDocs(collection(db, "medicos_registrados")),
-            getDocs(collection(db, "usuarios_anestesiapro"))
-          ]);
-          let quotaHit = false;
-          snaps.forEach((result) => {
-            if (result.status === "fulfilled" && result.value && !result.value.empty) {
-              result.value.forEach((d: any) => {
-                const data = d.data();
-                if (data) {
-                  firestoreList.push({ ...data, id: data.id || d.id });
-                }
-              });
-            } else if (result.status === "rejected" && !quotaHit) {
-              quotaHit = true;
-              handleFirestoreQuotaError(result.reason, "user_status_read");
-            }
-          });
+          const colRef = collection(db, "registered_users");
+          const snap = clean.includes("@")
+            ? await getDocs(query(colRef, where("email", "==", clean), limit(1)))
+            : await getDocs(query(colRef, limit(120)));
+
+          if (snap && !snap.empty) {
+            snap.forEach((d: any) => {
+              const data = d.data();
+              if (data) firestoreList.push({ ...data, id: data.id || d.id });
+            });
+          }
           if (firestoreList.length > 0) {
             users = deduplicateUserRecords([...users, ...firestoreList]);
             writeJsonFile(registeredUsersFile, users);
             writeJsonFile(registeredUsersBackupFile, users);
+            user = findMatchingUser(users);
           }
         } catch (fbErr) {
           handleFirestoreQuotaError(fbErr, "user_status_read");
         }
       }
-
-      const cleanDigits = clean.replace(/[^0-9]/g, "");
-      const user = users.find(u => {
-        const uId = (u.id || "").toLowerCase();
-        const uEmail = (u.email || "").toLowerCase().trim();
-        const uIdNumber = (u.idNumber || "").toLowerCase().trim();
-        const uIdNumberStripped = uIdNumber.replace(/\s|\.|\-/g, "");
-        const uIdDigits = uIdNumber.replace(/[^0-9]/g, "");
-
-        return (
-          uId === clean || 
-          (uEmail && uEmail === clean) || 
-          (uIdNumber && uIdNumber === clean) || 
-          (uIdNumberStripped.length >= 6 && cleanStripped.length >= 6 && uIdNumberStripped === cleanStripped) ||
-          (uIdDigits.length >= 6 && cleanDigits.length >= 6 && uIdDigits === cleanDigits)
-        );
-      });
 
       if (user) {
         return res.json({ success: true, exists: true, user });
@@ -4035,12 +4416,15 @@ async function startServer() {
   });
 
   app.get("/api/debug-all-firestore-users", async (req, res) => {
+    if (!isStrictAdminPin(req)) {
+      return res.status(403).json({ success: false, error: "Acceso denegado. PIN de administrador requerido." });
+    }
     if (!db) {
       return res.json({ success: false, error: "Firestore no está inicializado en el servidor." });
     }
     try {
       const colRef = collection(db, "registered_users");
-      const snap = await getDocs(colRef);
+      const snap = await getDocs(query(colRef, limit(100)));
       const list: any[] = [];
       snap.forEach(d => {
         list.push({ id: d.id, ...d.data() });
@@ -4874,6 +5258,9 @@ ${chunk.text}
 
   app.post("/api/admin/settings", express.json({ limit: "10mb" }), (req, res) => {
     try {
+      if (!isStrictAdminPin(req)) {
+        return res.status(403).json({ success: false, error: "Acceso denegado. PIN de administrador requerido." });
+      }
       const newSettings = req.body || {};
       const current = readJsonFile<any>(adminSettingsFile, {});
       const merged = { ...current, ...newSettings, requireRegistration: true, updatedAt: new Date().toISOString() };
@@ -4891,7 +5278,7 @@ ${chunk.text}
   // ==========================================
   // APP BUILD VERSION & INSTANT ROLLOUT CHECK
   // ==========================================
-  const APP_BUILD_VERSION = "2026.12.13-firma-eval-v3";
+  const APP_BUILD_VERSION = "2026.12.16-edu-sync-v4";
   app.get("/api/app-version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
@@ -4906,10 +5293,22 @@ ${chunk.text}
     });
   });
 
+  // Android TWA Digital Asset Links endpoint
+  app.get("/.well-known/assetlinks.json", (_req, res) => {
+    const assetLinksPath = path.join(publicDir, ".well-known", "assetlinks.json");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    if (fs.existsSync(assetLinksPath)) {
+      return res.sendFile(assetLinksPath);
+    }
+    return res.json([]);
+  });
+
   // Disable aggressive HTTP caching for shell, Service Worker & manifest in BOTH dev and prod
   app.use((req, res, next) => {
     if (
       req.path === "/" ||
+      req.path === "/privacidad" ||
       req.path === "/index.html" ||
       req.path === "/sw-push.js" ||
       req.path === "/sw.js" ||

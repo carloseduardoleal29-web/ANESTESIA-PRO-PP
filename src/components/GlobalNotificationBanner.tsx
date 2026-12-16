@@ -3,6 +3,7 @@ import { Bell, Sparkles, ArrowRight, X, Layers, FileText, Image as ImageIcon, Vi
 import { AppNotification } from '../lib/statsService';
 import { getDeletedResourceIds } from '../lib/educationStorage';
 import { requestPushPermissionAndSubscribe } from '../lib/pushNotificationService';
+import { useTranslation } from '../lib/i18nService';
 
 interface GlobalNotificationBannerProps {
   onOpenResource: (resourceId: string) => void;
@@ -13,6 +14,7 @@ export const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> =
   onOpenResource,
   onNavigateToEducation
 }) => {
+  const { t } = useTranslation();
   const [activeNotification, setActiveNotification] = useState<AppNotification | null>(null);
   const [isDismissing, setIsDismissing] = useState(false);
   const [showPushPrompt, setShowPushPrompt] = useState<boolean>(() => {
@@ -132,11 +134,11 @@ export const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> =
           </div>
           <div>
             <p className="font-bold text-white flex items-center gap-1.5 flex-wrap">
-              <span>🔔 Activa alertas en tu teléfono (incluso con la app cerrada)</span>
-              <span className="bg-emerald-500/20 text-emerald-300 text-[10px] px-2 py-0.5 rounded-full border border-emerald-500/30">1 toque</span>
+              <span>{t('globalPushTitle')}</span>
+              <span className="bg-emerald-500/20 text-emerald-300 text-[10px] px-2 py-0.5 rounded-full border border-emerald-500/30">{t('globalPushBadge')}</span>
             </p>
             <p className="text-[11px] text-cyan-200/90">
-              Recibe avisos al instante cuando el Dr. Carlos Leal publique nuevos casos, protocolos o carruseles clínicos.
+              {t('globalPushDesc')}
             </p>
           </div>
         </div>
@@ -154,7 +156,7 @@ export const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> =
             className="bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-slate-950 font-black px-3.5 py-1.5 rounded-xl shadow-md cursor-pointer transition-all active:scale-95 flex items-center gap-1 text-[11px]"
           >
             <Sparkles className="w-3.5 h-3.5 text-slate-950 fill-current" />
-            <span>Activar Alertas</span>
+            <span>{t('globalPushBtn')}</span>
           </button>
           <button
             onClick={() => {
@@ -229,7 +231,7 @@ export const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> =
               className="bg-gradient-to-r from-cyan-500 via-teal-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-black text-xs px-3.5 py-1.5 rounded-xl shadow-lg shadow-cyan-500/20 flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
               title="Abrir y ver material nuevo"
             >
-              <span>Ver Ahora</span>
+              <span>{t('globalNotifViewNow')}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
 

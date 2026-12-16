@@ -46,9 +46,10 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wasOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       setStampPreview(initialStampDataUrl);
       setRawUploadedImage(null);
       setName(doctorName || 'Dr. Carlos Leal');
@@ -56,7 +57,11 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
       setLicense(doctorLicense || 'MP-84920');
       setSpecialty(doctorSpecialty || 'Médico Anestesiólogo');
       setCollege(doctorCollege || 'Col. Médicos');
+      if (initialStampDataUrl && !initialStampDataUrl.startsWith('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlg')) {
+        // Keep current mode; user can switch freely
+      }
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, doctorName, doctorCedula, doctorLicense, doctorSpecialty, doctorCollege, initialStampDataUrl]);
 
   // Generate official vector stamp on canvas
@@ -167,9 +172,9 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
       const img = new Image();
       img.onload = () => {
         try {
-          const maxDim = 720;
-          let targetW = img.naturalWidth || img.width || 600;
-          let targetH = img.naturalHeight || img.height || 300;
+          const maxDim = 420;
+          let targetW = img.naturalWidth || img.width || 420;
+          let targetH = img.naturalHeight || img.height || 220;
           if (targetW > maxDim || targetH > maxDim) {
             const ratio = Math.min(maxDim / targetW, maxDim / targetH);
             targetW = Math.max(1, Math.round(targetW * ratio));
@@ -185,6 +190,10 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
           ctx.clearRect(0, 0, targetW, targetH);
           ctx.drawImage(img, 0, 0, targetW, targetH);
 
+          if (!makeTransparent) {
+            return resolve(tempCanvas.toDataURL('image/png'));
+          }
+
           const imageData = ctx.getImageData(0, 0, targetW, targetH);
           const data = imageData.data;
 
@@ -192,6 +201,7 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
           let minY = targetH;
           let maxX = 0;
           let maxY = 0;
+          let visibleCount = 0;
 
           for (let y = 0; y < targetH; y++) {
             for (let x = 0; x < targetW; x++) {
@@ -201,7 +211,7 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
               const b = data[i + 2];
               let a = data[i + 3];
 
-              if (makeTransparent && a > 0) {
+              if (a > 0) {
                 const maxC = Math.max(r, g, b);
                 const minC = Math.min(r, g, b);
                 const sat = maxC - minC;
@@ -216,6 +226,7 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
               }
 
               if (a > 12) {
+                visibleCount++;
                 if (x < minX) minX = x;
                 if (x > maxX) maxX = x;
                 if (y < minY) minY = y;
@@ -224,11 +235,23 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
             }
           }
 
+          // Safety guard: if transparency removal erased virtually the whole stamp, keep original pixels
+          const totalPixels = targetW * targetH;
+          if (visibleCount < totalPixels * 0.008) {
+            const fallbackCanvas = document.createElement('canvas');
+            fallbackCanvas.width = targetW;
+            fallbackCanvas.height = targetH;
+            const fbCtx = fallbackCanvas.getContext('2d');
+            if (fbCtx) {
+              fbCtx.drawImage(img, 0, 0, targetW, targetH);
+              return resolve(fallbackCanvas.toDataURL('image/png'));
+            }
+          }
+
           ctx.putImageData(imageData, 0, 0);
 
-          // Crop empty outer transparent margins when transparent mode finds ink bounds
-          if (makeTransparent && maxX > minX + 10 && maxY > minY + 10) {
-            const pad = 12;
+          if (maxX > minX + 10 && maxY > minY + 10) {
+            const pad = 10;
             const cropX = Math.max(0, minX - pad);
             const cropY = Math.max(0, minY - pad);
             const cropW = Math.min(targetW - cropX, maxX - minX + 1 + pad * 2);
@@ -256,6 +279,7 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     const reader = new FileReader();

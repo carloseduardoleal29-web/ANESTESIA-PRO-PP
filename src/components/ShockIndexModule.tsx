@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { Activity, AlertTriangle, Volume2, Copy, Check, ShieldAlert, Droplets, Heart, FileText, CheckCircle2, ChevronDown, ChevronUp, Zap, Sparkles } from 'lucide-react';
 import { playNotificationChime, recordCalculatorUsage } from '../lib/statsService';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
+import { useTranslation } from '../lib/i18nService';
 
 export const ShockIndexModule: React.FC = () => {
+  const { t } = useTranslation();
   // Track calculator usage on mount
   useEffect(() => {
     recordCalculatorUsage('shock_index');
@@ -81,17 +83,17 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
               <span className="bg-rose-600 text-white font-black text-[10px] uppercase tracking-wider px-2.5 py-0.5 rounded-full shadow-sm animate-pulse">
-                Módulo Especializado • Anestesiología
+                {t('shockBadge')}
               </span>
               <span className="bg-cyan-950 text-cyan-300 border border-cyan-500/40 text-[10px] font-extrabold px-2 py-0.5 rounded-md">
                 Dr. Carlos Leal
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight flex items-center gap-2.5">
-              <span className="text-rose-500">🩸</span> Índice de Shock & Reanimación Hemodinámica
+              <span className="text-rose-500">🩸</span> {t('shockTitle')}
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              Herramienta de precisión para la detección precoz de choque hipovolémico, hemorrágico y séptico, con cálculo automatizado de <strong>IS, MSI y PAM</strong>, y guía de reposición de volumen por metas.
+              {t('shockSubtitle')}
             </p>
           </div>
 
@@ -101,12 +103,12 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
               className="bg-rose-600 hover:bg-rose-500 text-white font-black text-xs px-4 py-2.5 rounded-2xl flex items-center gap-2 shadow-lg transition-all cursor-pointer active:scale-95"
             >
               {copiedReport ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
-              <span>{copiedReport ? '¡Reporte Copiado!' : 'Copiar Reporte Clínico'}</span>
+              <span>{copiedReport ? t('shockCopiedBtn') : t('shockCopyBtn')}</span>
             </button>
             <button
               onClick={() => playNotificationChime()}
               className="p-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-2xl text-amber-400 transition-all cursor-pointer"
-              title="Probar sonido de alerta"
+              title="Audio alert"
             >
               <Volume2 className="w-5 h-5" />
             </button>
@@ -116,11 +118,11 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
         {/* TOP NAVIGATION SELECTOR */}
         <div className="flex items-center gap-1.5 mt-5 overflow-x-auto scrollbar-none pt-2 border-t border-slate-800">
           {[
-            { id: 'calculadora', label: '📊 Calculadora & PAM', icon: Activity },
-            { id: 'protocolo', label: '🚨 Protocolo de Reanimación', icon: ShieldAlert },
-            { id: 'fluidos', label: '💧 Hidratación & Solución Ideal', icon: Droplets },
-            { id: 'metas', label: '🎯 Metas de Reanimación', icon: CheckCircle2 },
-            { id: 'ptm', label: '🩸 Transfusión Masiva (PTM)', icon: Heart },
+            { id: 'calculadora', label: `📊 ${t('shockTabCalc')}`, icon: Activity },
+            { id: 'protocolo', label: `🚨 ${t('shockTabClassification')}`, icon: ShieldAlert },
+            { id: 'fluidos', label: `💧 ${t('shockTabFluids')}`, icon: Droplets },
+            { id: 'metas', label: `🎯 ${t('shockTargetTitle')}`, icon: CheckCircle2 },
+            { id: 'ptm', label: `🩸 ${t('shockTabPtm')}`, icon: Heart },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -160,15 +162,15 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
             <Activity className="w-5 h-5 text-rose-500" />
-            <span>Ingreso de Parámetros Hemodinámicos del Paciente</span>
+            <span>{t('shockParamsHeader')}</span>
           </h2>
-          <span className="text-xs text-slate-400 font-medium">Actualización automática en tiempo real</span>
+          <span className="text-xs text-slate-400 font-medium">{t('shockResultsTitle')}</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 bg-slate-950 p-4 rounded-2xl border border-slate-800">
           <div>
             <label className="block text-xs font-black text-slate-300 mb-1.5">
-              Frecuencia Cardíaca (FC)
+              {t('shockHrLabel')}
             </label>
             <div className="flex items-center gap-2 bg-slate-900 px-3.5 py-2 rounded-xl border border-slate-700">
               <input
@@ -179,13 +181,13 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
                 onChange={(e) => setFc(e.target.value === '' ? '' : Number(e.target.value))}
                 className="w-full bg-transparent font-black text-lg text-cyan-400 focus:outline-none"
               />
-              <span className="text-xs text-slate-500 font-bold">bpm</span>
+              <span className="notranslate text-xs text-slate-500 font-bold">bpm</span>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-black text-slate-300 mb-1.5">
-              PA Sistólica (PAS)
+              {t('shockSbpLabel')}
             </label>
             <div className="flex items-center gap-2 bg-slate-900 px-3.5 py-2 rounded-xl border border-slate-700">
               <input
@@ -196,13 +198,13 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
                 onChange={(e) => setPas(e.target.value === '' ? '' : Number(e.target.value))}
                 className="w-full bg-transparent font-black text-lg text-emerald-400 focus:outline-none"
               />
-              <span className="text-xs text-slate-500 font-bold">mmHg</span>
+              <span className="notranslate text-xs text-slate-500 font-bold">mmHg</span>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-black text-slate-300 mb-1.5">
-              PA Diastólica (PAD)
+              {t('shockDbpLabel')}
             </label>
             <div className="flex items-center gap-2 bg-slate-900 px-3.5 py-2 rounded-xl border border-slate-700">
               <input
@@ -213,13 +215,13 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
                 onChange={(e) => setPad(e.target.value === '' ? '' : Number(e.target.value))}
                 className="w-full bg-transparent font-black text-lg text-amber-400 focus:outline-none"
               />
-              <span className="text-xs text-slate-500 font-bold">mmHg</span>
+              <span className="notranslate text-xs text-slate-500 font-bold">mmHg</span>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-black text-slate-300 mb-1.5">
-              Peso Corporal Estimado
+              {t('shockWeightLabel')}
             </label>
             <div className="flex items-center gap-2 bg-slate-900 px-3.5 py-2 rounded-xl border border-slate-700">
               <input
@@ -230,7 +232,7 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
                 onChange={(e) => setPeso(e.target.value === '' ? '' : Number(e.target.value))}
                 className="w-full bg-transparent font-black text-lg text-indigo-400 focus:outline-none"
               />
-              <span className="text-xs text-slate-500 font-bold">kg</span>
+              <span className="notranslate text-xs text-slate-500 font-bold">kg</span>
             </div>
           </div>
         </div>
@@ -432,9 +434,9 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
             <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-            <span>Metas Claras & Criterios de Éxito en la Reanimación</span>
+            <span>{t('shockTargetTitle')}</span>
           </h2>
-          <span className="text-xs font-bold text-slate-400">Evaluación Múltiple de Órgano Diana</span>
+          <span className="text-xs font-bold text-slate-400">PAM ≥ 65 mmHg</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
@@ -499,10 +501,10 @@ Evaluado por AnestesiaPro (Dr. Carlos Leal).`;
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
             <Heart className="w-5 h-5 text-rose-500" />
-            <span>Protocolo de Transfusión Masiva (PTM) & Vasopresores Precoces</span>
+            <span>{t('shockTabPtm')}</span>
           </h2>
-          <span className="text-xs bg-rose-950 text-rose-300 px-2.5 py-1 rounded-lg border border-rose-500/40 font-bold">
-            Pérdida Hemática &gt;30%
+          <span className="notranslate text-xs bg-rose-950 text-rose-300 px-2.5 py-1 rounded-lg border border-rose-500/40 font-bold">
+            1:1:1
           </span>
         </div>
 

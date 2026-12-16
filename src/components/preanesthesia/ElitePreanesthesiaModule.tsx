@@ -19,8 +19,10 @@ import { DoctorStampModal } from './DoctorStampModal';
 import { PreanesthesiaModule } from '../PreanesthesiaModule';
 import { isUserEliteActive } from '../../lib/userRegistrationService';
 import { EliteAccessGate } from '../EliteAccessGate';
+import { useTranslation } from '../../lib/i18nService';
 
 export const ElitePreanesthesiaModule: React.FC = () => {
+  const { t } = useTranslation();
   const [unlockedState, setUnlockedState] = useState(false);
   const [activeSubTab, setActiveSubTab] = useState<'clinica' | 'membrete' | 'firmas'>('clinica');
   const [letterhead, setLetterhead] = useState<LetterheadConfig>(() => getActiveLetterhead());
@@ -117,7 +119,7 @@ export const ElitePreanesthesiaModule: React.FC = () => {
               </span>
             </div>
             <h2 className="text-xl md:text-2xl font-black text-white mt-2">
-              Formato de Evaluación Preanestésica
+              {t('preTitle')}
             </h2>
             <div className="text-xs md:text-sm text-slate-300 mt-1 space-y-0.5 max-w-2xl">
               <p className="font-extrabold text-cyan-300 uppercase tracking-wide">
@@ -143,7 +145,7 @@ export const ElitePreanesthesiaModule: React.FC = () => {
               }`}
             >
               <FileText className="w-4 h-4" />
-              <span>Ficha Clínica Completa</span>
+              <span>{t('elitePreSubTabClinical')}</span>
             </button>
 
             <button
@@ -156,7 +158,7 @@ export const ElitePreanesthesiaModule: React.FC = () => {
               }`}
             >
               <Building2 className="w-4 h-4" />
-              <span>Membrete & Logos</span>
+              <span>{t('elitePreSubTabLetterhead')}</span>
             </button>
 
             <button
@@ -169,7 +171,7 @@ export const ElitePreanesthesiaModule: React.FC = () => {
               }`}
             >
               <PenTool className="w-4 h-4" />
-              <span>Firmas Digitales</span>
+              <span>{t('elitePreSubTabSignatures')}</span>
             </button>
           </div>
         </div>
@@ -298,7 +300,7 @@ export const ElitePreanesthesiaModule: React.FC = () => {
         onClose={() => setShowStampModal(false)}
         doctorName={letterhead.doctorName || 'Dr. Carlos Leal'}
         doctorCedula={getSavedDoctorCredentials().doctorCedula || '15.489.288'}
-        doctorLicense={letterhead.doctorLicense || 'MP-84920'}
+        doctorLicense={getSavedDoctorCredentials().doctorLicense || letterhead.doctorLicense || 'MP-84920'}
         doctorSpecialty={letterhead.doctorSpecialty || 'Médico Anestesiólogo'}
         initialStampDataUrl={doctorStamp}
         onSaveStamp={handleSaveDoctorStamp}

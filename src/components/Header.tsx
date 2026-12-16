@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Activity, Award, Download, Smartphone, X, Share, Share2, Lock, Unlock, KeyRound, ShieldCheck, ShieldAlert, Eye, BookMarked, BookOpen, Bell, Send, CheckCircle, CheckCircle2, ArrowRight, Sparkles, AlertCircle, MessageSquare, Mail, Phone, MapPin, User, Users, MessageCircle, SendHorizontal, Instagram, FileText, Calculator, Trash2, Copy, Check, Laptop, Monitor, RefreshCw, Volume2, VolumeX, Radio, Filter, Droplet, Wind, ExternalLink, Stethoscope, Zap, RotateCcw, Maximize2, Crown, Palette } from 'lucide-react';
-import { syncGlobalVisit, getGlobalStats, recordAppInstall, getNotifications, publishNewNotification, requestBrowserNotifications, sendBrowserPushNotification, playNotificationChime, playInstallCelebrationChime, submitUserFeedback, getFeedbackList, deleteUserFeedback, getCanonicalAppOrigin, SHORT_APP_URL, updateAdminStats, resetAllAdminStats, AppStats, AppNotification, UserFeedback, AdminActivityEvent, getAdminActivityEvents, clearAdminActivityEvents, formatLocalDisplayTime, formatShortLocalTime, getModuleVisits } from '../lib/statsService';
+import { syncGlobalVisit, getGlobalStats, recordAppInstall, getNotifications, publishNewNotification, requestBrowserNotifications, sendBrowserPushNotification, playNotificationChime, playInstallCelebrationChime, submitUserFeedback, getFeedbackList, deleteUserFeedback, getCanonicalAppOrigin, SHORT_APP_URL, updateAdminStats, resetAllAdminStats, isAdministratorUser, AppStats, AppNotification, UserFeedback, AdminActivityEvent, getAdminActivityEvents, clearAdminActivityEvents, formatLocalDisplayTime, formatShortLocalTime, getModuleVisits } from '../lib/statsService';
 import { LOGO_SHIELD_BASE64, LOGO_FULL_BASE64 } from '../lib/logoData';
 import { TabType } from '../types';
 import { ShareModal } from './ShareModal';
@@ -10,8 +10,9 @@ import { EliteLabModule } from './EliteLabModule';
 import { AdminMedicosPanel } from './AdminMedicosPanel';
 import { forceAppUpdate } from '../registerServiceWorker';
 import { reframeCurrentDevice } from '../lib/viewportManager';
-import { getStoredUserProfile, isUserRegistered, RegisteredUser } from '../lib/userRegistrationService';
+import { getStoredUserProfile, isUserRegistered, isCarlosAdminUser, persistAuthorAdminFlags, RegisteredUser } from '../lib/userRegistrationService';
 import { MODULE_SHORTCUTS } from './ModuleShortcutModal';
+import { SUPPORTED_LANGUAGES, useTranslation } from '../lib/i18nService';
 
 interface HeaderProps {
   setActiveTab?: (tab: TabType) => void;
@@ -32,6 +33,7 @@ const detectUserDevice = (): 'android' | 'ios' | 'pc' => {
 };
 
 export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationResource }) => {
+  const { lang, setLanguage, t } = useTranslation();
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showModal, setShowModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -73,20 +75,27 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
   const [feedbackSending, setFeedbackSending] = useState(false);
   const [feedbackList, setFeedbackList] = useState<UserFeedback[]>([]);
 
-  // Stealth Admin Mode for Author (Dr. Carlos Leal) - PRIVATE ACCESS ONLY
+  // Stealth Admin Mode for Author (Dr. Carlos Leal) - persistent recognition across restarts
   const [showAdminButton, setShowAdminButton] = useState<boolean>(() => {
     try {
-      const isSaved = sessionStorage.getItem('anestesiapro_author_session') === 'true';
       const hasUrlParam = typeof window !== 'undefined' && (
         window.location.search.includes('carlos=2534') ||
         window.location.search.includes('carlos=2026') ||
         window.location.search.includes('panel=2534')
       );
       if (hasUrlParam) {
+        sessionStorage.removeItem('anestesiapro_admin_locked');
         sessionStorage.setItem('anestesiapro_author_session', 'true');
+        persistAuthorAdminFlags();
         return true;
       }
-      return isSaved;
+      if (sessionStorage.getItem('anestesiapro_admin_locked') === 'true') {
+        return false;
+      }
+      return Boolean(
+        sessionStorage.getItem('anestesiapro_author_session') === 'true' ||
+        isAdministratorUser()
+      );
     } catch {
       return false;
     }
@@ -140,7 +149,19 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
     };
 
     const handleProfileUpdate = () => {
-      setRegisteredUser(getStoredUserProfile());
+      const updatedProfile = getStoredUserProfile();
+      setRegisteredUser(updatedProfile);
+      try {
+        if (
+          updatedProfile &&
+          isCarlosAdminUser(updatedProfile) &&
+          sessionStorage.getItem('anestesiapro_admin_locked') !== 'true'
+        ) {
+          persistAuthorAdminFlags();
+          setShowAdminButton(true);
+          setIsPinAuthorized(true);
+        }
+      } catch {}
     };
 
     window.addEventListener('anestesiapro_open_stats_modal', handleOpenStats);
@@ -162,8 +183,11 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                             window.location.search.includes('panel=2534') ||
                             hasCalcParam;
         if (hasUrlParam) {
+          sessionStorage.removeItem('anestesiapro_admin_locked');
           sessionStorage.setItem('anestesiapro_author_session', 'true');
+          persistAuthorAdminFlags();
           setShowAdminButton(true);
+          setIsPinAuthorized(true);
           setShowStatsModal(true);
           if (hasCalcParam) {
             setAdminActiveTab('calculadoras');
@@ -188,7 +212,18 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
   // Stats State
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [statsPinInput, setStatsPinInput] = useState('');
-  const [isPinAuthorized, setIsPinAuthorized] = useState(false);
+  const [isPinAuthorized, setIsPinAuthorized] = useState<boolean>(() => {
+    try {
+      if (typeof window === 'undefined') return false;
+      if (sessionStorage.getItem('anestesiapro_admin_locked') === 'true') return false;
+      return Boolean(
+        sessionStorage.getItem('anestesiapro_author_session') === 'true' ||
+        isAdministratorUser()
+      );
+    } catch {
+      return false;
+    }
+  });
   const [statsPinError, setStatsPinError] = useState(false);
   const [stats, setStats] = useState<AppStats>({
     visits: 1151,
@@ -899,7 +934,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               </div>
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1 sm:gap-2 mt-0.5">
                 <p className="text-[11px] sm:text-xs text-blue-100 font-medium">
-                  Dr. Carlos Leal &bull; <span className="text-blue-200 font-normal">Especialista en Anestesiología y Reanimación</span>
+                  Dr. Carlos Leal &bull; <span className="text-blue-200 font-normal">{t('headerSubtitle')}</span>
                 </p>
               </div>
             </div>
@@ -918,12 +953,12 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     setStatsPinError(false);
                     setShowStatsModal(true);
                   }}
-                  className="relative flex items-center gap-1.5 bg-gradient-to-r from-slate-950 via-cyan-950 to-slate-950 hover:bg-slate-900 text-cyan-300 hover:text-cyan-200 border border-cyan-400/60 text-[11px] sm:text-xs font-black px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-cyan-500/30 shrink-0"
+                  className="min-h-[40px] relative flex items-center gap-1.5 bg-gradient-to-r from-slate-950 via-cyan-950 to-slate-950 hover:bg-slate-900 text-cyan-300 hover:text-cyan-200 border border-cyan-400/60 text-xs font-black px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-cyan-500/30 shrink-0"
                   title="Panel Privado del Autor (Dr. Carlos Leal)"
                 >
                   <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                  <span className="hidden sm:inline">Panel Privado</span>
-                  <span className="sm:hidden">Panel</span>
+                  <span className="hidden sm:inline">{t('headerPanelBtn')}</span>
+                  <span className="sm:hidden">{t('headerPanelShort')}</span>
                   {unreadAdminCount > 0 && (
                     <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full animate-pulse shadow-sm shadow-rose-500/50 flex items-center gap-0.5">
                       <Radio className="w-2.5 h-2.5" />
@@ -939,13 +974,12 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts', { detail: { key: 'preanesthesia' } }));
                 }}
-                className="relative flex items-center gap-1.5 bg-gradient-to-r from-emerald-950 via-teal-950 to-slate-950 hover:from-emerald-900 hover:to-teal-900 text-emerald-300 hover:text-white border border-emerald-500/70 text-[11px] sm:text-xs font-black px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-emerald-500/30 shrink-0"
-                title="Crea accesos directos en la pantalla de inicio de tu celular para tus módulos preferidos (Preanestesia, Calculadoras, etc.)"
+                className="min-h-[40px] relative flex items-center gap-1.5 bg-gradient-to-r from-emerald-950 via-teal-950 to-slate-950 hover:from-emerald-900 hover:to-teal-900 text-emerald-300 hover:text-white border border-emerald-500/70 text-xs font-black px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-emerald-500/30 shrink-0"
+                title={t('headerShortcutsBtn')}
               >
-                <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0 animate-pulse" />
-                <span className="hidden sm:inline">📱 Accesos Móviles</span>
-                <span className="sm:hidden">📱 Accesos</span>
-                <span className="bg-emerald-500/20 text-emerald-300 text-[9px] font-black px-1.5 py-0.2 rounded border border-emerald-400/40">FÁCIL</span>
+                <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="hidden sm:inline">{t('headerShortcutsBtn')}</span>
+                <span className="sm:hidden">{t('headerShortcutsShort')}</span>
               </button>
 
               {/* BOTÓN SALUDO PERSONALIZADO MÉDICO REGISTRADO / AUTOR DR. CARLOS */}
@@ -966,11 +1000,11 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   registeredUser?.fullName?.toLowerCase().includes('carlos leal')
                 );
 
-                let fullGreeting = '¡Hola, Dr. Carlos!';
+                let fullGreeting = `${t('headerGreetingPrefixMale')} Carlos!`;
                 let shortGreeting = 'Dr. Carlos';
 
                 if (isAuthorAdmin) {
-                  fullGreeting = '¡Hola, Dr. Carlos!';
+                  fullGreeting = `${t('headerGreetingPrefixMale')} Carlos!`;
                   shortGreeting = 'Dr. Carlos';
                 } else if (registeredUser && registeredUser.fullName) {
                   const raw = registeredUser.fullName.trim();
@@ -978,11 +1012,12 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   const clean = raw.replace(/^(dra\.|dr\.|dra|dr|médico|medico)\s+/i, '').trim();
                   const firstName = clean.split(' ')[0] || 'Colega';
                   const title = isDra ? 'Dra.' : 'Dr.';
-                  fullGreeting = `¡Hola, ${title} ${firstName}!`;
+                  const prefix = isDra ? t('headerGreetingPrefixFemale') : t('headerGreetingPrefixMale');
+                  fullGreeting = `${prefix.replace(/Dr\.|Dra\./i, title)} ${firstName}!`;
                   shortGreeting = `${title} ${firstName}`;
                 } else {
-                  fullGreeting = '¡Hola, Colega!';
-                  shortGreeting = 'Mi Perfil';
+                  fullGreeting = t('headerGreetingColleague');
+                  shortGreeting = t('headerProfileShort');
                 }
 
                 return (
@@ -990,8 +1025,8 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     onClick={() => {
                       window.dispatchEvent(new CustomEvent('anestesiapro_open_user_registration'));
                     }}
-                    className="h-9 sm:h-10 flex items-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-[11px] sm:text-xs px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-amber-300 active:scale-95 shrink-0"
-                    title={`Ver o editar perfil de ${fullGreeting} • Credenciales Médicas`}
+                    className="min-h-[40px] flex items-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-amber-300 active:scale-95 shrink-0"
+                    title={fullGreeting}
                   >
                     <span className="text-base leading-none">👨‍⚕️</span>
                     <span className="hidden sm:inline font-black tracking-tight">{fullGreeting}</span>
@@ -1003,58 +1038,82 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               {/* COMPARTIR CON COLEGAS / REDES BUTTON */}
               <button
                 onClick={() => setShowShareModal(true)}
-                className="h-9 sm:h-10 flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/90 to-teal-700/90 hover:from-emerald-500 hover:to-teal-600 text-emerald-100 hover:text-white font-bold text-[11px] sm:text-xs px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-emerald-400/40 active:scale-95 shrink-0"
-                title="Compartir AnestesiaPro con colegas por WhatsApp y Redes Sociales"
+                className="min-h-[40px] flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/90 to-teal-700/90 hover:from-emerald-500 hover:to-teal-600 text-emerald-100 hover:text-white font-bold text-xs px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-emerald-400/40 active:scale-95 shrink-0"
+                title={t('headerShare')}
               >
-                <Share2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                <span className="hidden sm:inline">Compartir</span>
+                <Share2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span className="hidden sm:inline">{t('headerShare')}</span>
               </button>
 
               {/* BOTÓN ACTUALIZAR APP / SINCRONIZAR VERSIÓN */}
               <button
                 onClick={() => forceAppUpdate()}
-                className="h-9 sm:h-10 flex items-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 text-[11px] sm:text-xs font-bold px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 shrink-0"
-                title="Sincronizar y actualizar a la última versión (limpiar caché y recargar cambios)"
+                className="min-h-[40px] flex items-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 text-xs font-bold px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 shrink-0"
+                title={t('headerUpdate')}
               >
-                <RefreshCw className="w-3.5 h-3.5 text-amber-400 shrink-0 hover:rotate-180 transition-transform duration-500" />
-                <span className="hidden lg:inline">Actualizar</span>
+                <RefreshCw className="w-4 h-4 text-amber-400 shrink-0 hover:rotate-180 transition-transform duration-500" />
+                <span className="hidden lg:inline">{t('headerUpdate')}</span>
               </button>
 
-              {/* INSTALL BUTTON */}
-              <div className="flex items-center gap-1.5 shrink-0">
+              {/* INSTALL, LANGUAGE & THEME CLUSTER */}
+              <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-center">
                 <button
                   onClick={handleInstallClick}
-                  className={`h-9 sm:h-10 flex items-center gap-1.5 font-bold text-[11px] sm:text-xs px-2.5 sm:px-3.5 rounded-xl shadow-md transition-all cursor-pointer border active:scale-95 shrink-0 ${
+                  className={`min-h-[40px] flex items-center gap-1.5 font-bold text-xs px-2.5 sm:px-3.5 rounded-xl shadow-md transition-all cursor-pointer border active:scale-95 shrink-0 ${
                     !isInstalledApp
                       ? 'bg-gradient-to-r from-cyan-600 via-teal-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white border-cyan-300/60 shadow-cyan-900/40 ring-1 ring-cyan-400/40'
                       : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white border-cyan-300/30'
                   }`}
-                  title="Instalar AnestesiaPro en tu teléfono o computadora (acceso sin internet)"
+                  title={t('headerInstallApp')}
                 >
-                  <Download className={`w-3.5 h-3.5 text-cyan-100 shrink-0 ${!isInstalledApp ? 'animate-bounce' : ''}`} />
-                  <span className="hidden sm:inline">Instalar App</span>
-                  <span className="sm:hidden">Instalar</span>
-                  {!isInstalledApp && (
-                    <span className="hidden lg:inline-block bg-emerald-400 text-slate-950 text-[9px] font-black px-1.5 py-0.2 rounded-full uppercase ml-0.5 tracking-tight">
-                      Gratis
-                    </span>
-                  )}
+                  <Download className="w-4 h-4 text-cyan-100 shrink-0" />
+                  <span className="hidden sm:inline">{t('headerInstallApp')}</span>
+                  <span className="sm:hidden">{t('headerInstallShort')}</span>
                 </button>
+
+                {/* Clinical Multi-Language Segmented Switcher (ES / EN / PT) */}
+                <div
+                  role="group"
+                  aria-label={t('headerLangTooltip')}
+                  title={t('headerLangTooltip')}
+                  className="notranslate min-h-[40px] flex items-center bg-slate-950/85 border border-cyan-500/35 rounded-xl p-0.5 shadow-md shrink-0"
+                >
+                  {SUPPORTED_LANGUAGES.map((opt) => {
+                    const isSelected = lang === opt.code;
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => setLanguage(opt.code)}
+                        aria-pressed={isSelected}
+                        className={`min-h-[34px] px-2 sm:px-2.5 rounded-lg text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-cyan-400 text-slate-950 shadow-sm'
+                            : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                        }`}
+                        title={opt.nativeName}
+                      >
+                        <span className="text-xs leading-none">{opt.flag}</span>
+                        <span>{opt.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
                 {/* Theme Switcher Button */}
                 <button
                   onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_theme_modal'))}
-                  className="h-9 px-3 sm:h-10 flex items-center justify-center gap-1.5 bg-slate-800/90 hover:bg-slate-700 text-cyan-300 rounded-xl border border-cyan-500/30 transition-all active:scale-95 text-xs font-bold shadow-md cursor-pointer"
-                  title="Cambiar tema visual de la aplicación"
+                  className="min-h-[40px] px-3 flex items-center justify-center gap-1.5 bg-slate-800/90 hover:bg-slate-700 text-cyan-300 rounded-xl border border-cyan-500/30 transition-all active:scale-95 text-xs font-bold shadow-md cursor-pointer"
+                  title={t('headerThemes')}
                 >
                   <Palette className="w-4 h-4 text-cyan-300" />
-                  <span className="hidden sm:inline">Temas</span>
+                  <span className="hidden sm:inline">{t('headerThemes')}</span>
                 </button>
 
                 {/* Developer Logo next to Install */}
                 <button
                   onClick={() => setShowDeveloperModal(true)}
-                  className="h-9 w-9 sm:h-10 sm:w-10 flex items-center justify-center bg-slate-800/80 hover:bg-slate-700 rounded-xl border border-sky-400/30 transition-all active:scale-95 group/dev"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center bg-slate-800/80 hover:bg-slate-700 rounded-xl border border-sky-400/30 transition-all active:scale-95 group/dev"
                   title="Dr. Carlos Leal • C.E. LEAL studio"
                 >
                   <CeLealStudioLogo variant="icon" className="w-6 h-6 sm:w-7 sm:h-7 transition-transform group-hover/dev:scale-110" />
@@ -1301,16 +1360,14 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                       setIsPinAuthorized(false);
                       setShowAdminButton(false);
                       try {
+                        sessionStorage.setItem('anestesiapro_admin_locked', 'true');
                         sessionStorage.removeItem('anestesiapro_author_session');
-                        localStorage.removeItem('anestesiapro_pin_authorized');
-                        localStorage.removeItem('anestesiapro_is_author_admin');
-                        localStorage.removeItem('anestesiapro_admin_mode');
                       } catch (e) {}
                       setShowStatsModal(false);
                       window.dispatchEvent(new CustomEvent('anestesiapro_admin_logged_out'));
                     }}
                     className="text-[11px] font-bold text-slate-400 hover:text-rose-400 flex items-center gap-1 bg-slate-800/80 hover:bg-rose-950/40 border border-slate-700/50 hover:border-rose-500/40 px-2.5 py-1.5 rounded-xl transition-all cursor-pointer"
-                    title="Cerrar panel privado y bloquear con PIN"
+                    title="Cerrar panel privado y bloquear con PIN en esta sesión"
                   >
                     <Lock className="w-3 h-3 text-slate-400" />
                     <span>Bloquear Panel</span>
@@ -1333,9 +1390,9 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   if (cleanPin === '2534' || cleanPin === '2026') {
                     setIsPinAuthorized(true);
                     try {
+                      sessionStorage.removeItem('anestesiapro_admin_locked');
                       sessionStorage.setItem('anestesiapro_author_session', 'true');
-                      localStorage.setItem('anestesiapro_pin_authorized', 'true');
-                      localStorage.setItem('anestesiapro_is_author_admin', 'true');
+                      persistAuthorAdminFlags();
                     } catch (err) {}
                     setShowAdminButton(true);
                     setStatsPinError(false);
@@ -1352,31 +1409,31 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   <KeyRound className="w-8 h-8 text-cyan-400 mx-auto" />
                   <div>
                     <p className="text-xs font-bold text-slate-200">Ingresa tu clave PIN para desbloquear el panel privado</p>
-                    <p className="text-[11px] text-slate-400 mt-1">Acceso restringido para el Dr. Carlos Leal (PIN: 2534)</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Acceso restringido al administrador autorizado</p>
                   </div>
 
                   <input
                     type="password"
-                    maxLength={6}
+                    maxLength={12}
                     value={statsPinInput}
                     onChange={(e) => {
                       setStatsPinInput(e.target.value);
                       setStatsPinError(false);
                     }}
-                    placeholder="PIN confidencial (2534)..."
+                    placeholder="Ingresa tu PIN confidencial..."
                     className="w-full text-center tracking-widest text-lg font-black bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-white focus:border-cyan-400 focus:outline-none"
                     autoFocus
                   />
 
                   {statsPinError && (
-                    <p className="text-xs font-bold text-rose-400">PIN incorrecto. Acceso reservado para el Dr. Carlos Leal.</p>
+                    <p className="text-xs font-bold text-rose-400">PIN incorrecto. Acceso reservado para el administrador.</p>
                   )}
 
                   {/* NOTA RÁPIDA DE LA PRUEBA DE ACCESOS MÓVILES */}
                   <div className="bg-indigo-950/60 border border-indigo-500/40 rounded-xl p-3 text-left flex items-start gap-2.5">
-                    <Smartphone className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5 animate-pulse" />
+                    <Smartphone className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
                     <div className="text-[11px] text-indigo-200 leading-snug">
-                      <strong className="text-white">¿Buscas la prueba de Accesos Directos Móviles?</strong> Ingresa tu PIN (2534) y presiona el botón morado abajo para entrar directo al laboratorio con vista previa de smartphone.
+                      <strong className="text-white">Laboratorio de Accesos Móviles:</strong> Ingresa tu PIN de autor y presiona el botón morado abajo para abrir la vista previa móvil.
                     </div>
                   </div>
                 </div>

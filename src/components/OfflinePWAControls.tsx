@@ -14,8 +14,10 @@ import {
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { useTranslation } from '../lib/i18nService';
 
 export const OfflineIndicator: React.FC = () => {
+  const { t } = useTranslation();
   const isOnline = useOnlineStatus();
   const [showReconnected, setShowReconnected] = useState(false);
   const [prevOnline, setPrevOnline] = useState(isOnline);
@@ -33,7 +35,7 @@ export const OfflineIndicator: React.FC = () => {
     return (
       <div className="fixed top-20 right-4 z-50 flex items-center gap-2.5 bg-emerald-950/90 border border-emerald-500/50 text-emerald-200 px-4 py-2.5 rounded-2xl text-xs font-bold shadow-2xl backdrop-blur-md animate-fadeIn">
         <Wifi className="w-4 h-4 text-emerald-400" />
-        <span>Conexión restablecida. Sincronización activa.</span>
+        <span>{t('offlineReconnected')}</span>
       </div>
     );
   }
@@ -45,8 +47,8 @@ export const OfflineIndicator: React.FC = () => {
           <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping shrink-0" />
           <WifiOff className="w-4 h-4 text-cyan-400 shrink-0" />
           <div>
-            <p className="font-black text-white text-xs">Modo Quirófano Offline Activo</p>
-            <p className="text-[11px] text-cyan-300">Todas las calculadoras, vademécum y protocolos funcionan al 100% sin internet.</p>
+            <p className="font-black text-white text-xs">{t('offlineModeTitle')}</p>
+            <p className="text-[11px] text-cyan-300">{t('offlineModeDesc')}</p>
           </div>
         </div>
       </div>
@@ -57,6 +59,7 @@ export const OfflineIndicator: React.FC = () => {
 };
 
 export const PWAInstallHeaderButton: React.FC = () => {
+  const { t } = useTranslation();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSModal, setShowIOSModal] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -85,8 +88,8 @@ export const PWAInstallHeaderButton: React.FC = () => {
         className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-black shadow-lg shadow-cyan-500/20 border border-cyan-400/40 cursor-pointer active:scale-95 transition-all"
       >
         <Download className="w-3.5 h-3.5 text-cyan-200 animate-pulse" />
-        <span className="hidden sm:inline">Instalar App Offline</span>
-        <span className="sm:hidden">Instalar</span>
+        <span className="hidden sm:inline">{t('installOfflineTitle')}</span>
+        <span className="sm:hidden">{t('installOfflineShort')}</span>
       </button>
 
       {/* Guide Modal for iOS or manual install */}
@@ -105,8 +108,8 @@ export const PWAInstallHeaderButton: React.FC = () => {
                 <Smartphone className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-black text-white">Instalar AnestesiaPro</h3>
-                <p className="text-xs text-cyan-300 font-semibold">Uso garantizado sin internet (Quirófano / Avión)</p>
+                <h3 className="text-base font-black text-white">{t('installModalTitle')}</h3>
+                <p className="text-xs text-cyan-300 font-semibold">{t('installModalSubtitle')}</p>
               </div>
             </div>
 
@@ -151,7 +154,7 @@ export const PWAInstallHeaderButton: React.FC = () => {
               onClick={() => setShowIOSModal(false)}
               className="mt-5 w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white font-black text-xs py-3 rounded-2xl transition-all cursor-pointer shadow-lg"
             >
-              Entendido, volver a la aplicación
+              {t('installModalClose')}
             </button>
           </div>
         </div>

@@ -12,7 +12,8 @@ import {
   deleteCloudResource, 
   batchSaveCloudResources,
   subscribeToCloudResources,
-  seedInitialResourcesToFirestore 
+  seedInitialResourcesToFirestore,
+  loadMediaChunks
 } from './cloudEducationService';
 
 const DB_NAME = 'AnestesiaPro_EducationDB';
@@ -764,7 +765,63 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
  * Strategy 3: Direct static JSON file fallback (/education_resources.json)
  * This guarantees devices ALWAYS receive synced resources in any browser, phone, PC or network condition.
  */
-export async function fetchServerResources(): Promise<{ resources: any[]; deletedIds: string[] }> {
+export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
+  if (!resource || !resource.id) return resource;
+  const hasInlineData = typeof resource.fileDataUrl === 'string' && resource.fileDataUrl.startsWith('data:');
+  const isUploadsUrl = typeof resource.url === 'string' && resource.url.startsWith('/uploads/');
+
+  // Check if /uploads/ file exists on server disk
+  let diskFileExists = false;
+  if (isUploadsUrl) {
+    try {
+      const headRes = await fetch(resource.url, { method: 'HEAD', cache: 'no-store' });
+      diskFileExists = headRes.ok;
+    } catch {
+      diskFileExists = false;
+    }
+  }
+
+  if (diskFileExists || (hasInlineData && !isUploadsUrl)) {
+    return resource;
+  }
+
+  // Try backend recovery endpoint (restores /uploads/ from Firestore media_chunks)
+  if (isUploadsUrl || resource.hasMediaChunks || !hasInlineData) {
+    try {
+      const mediaRes = await fetch(`/api/education/resources/${encodeURIComponent(resource.id)}/media`, {
+        cache: 'no-store'
+      });
+      if (mediaRes.ok) {
+        const mediaJson = await mediaRes.json();
+        if (mediaJson?.success && (mediaJson.fileDataUrl || mediaJson.url)) {
+          return {
+            ...resource,
+            url: mediaJson.url || resource.url,
+            fileDataUrl: mediaJson.fileDataUrl || resource.fileDataUrl,
+            videoUrl: resource.category === 'reel' ? (mediaJson.url || mediaJson.fileDataUrl || resource.videoUrl) : resource.videoUrl
+          };
+        }
+      }
+    } catch {}
+
+    // Direct Firestore chunk fallback
+    if (resource.hasMediaChunks) {
+      const fullMedia = await loadMediaChunks(resource.id);
+      if (fullMedia) {
+        return {
+          ...resource,
+          fileDataUrl: fullMedia,
+          url: isUploadsUrl ? fullMedia : (resource.url || fullMedia),
+          videoUrl: resource.category === 'reel' ? fullMedia : resource.videoUrl
+        };
+      }
+    }
+  }
+
+  return resource;
+}
+
+export async function fetchServerResources(forceCloud = false): Promise<{ resources: any[]; deletedIds: string[] }> {
   const mergedMap = new Map<string, any>();
   const combinedDeleted = new Set<string>();
 
@@ -777,7 +834,8 @@ export async function fetchServerResources(): Promise<{ resources: any[]; delete
   // Strategy 1: Dynamic API endpoint (fastest, pre-aggregated with server-side Firestore cache)
   const fetchApi = async (): Promise<{ resources: any[]; deletedIds?: string[] } | null> => {
     try {
-      const res = await fetch(`/api/education/resources?t=${Date.now()}`, {
+      const url = `/api/education/resources?t=${Date.now()}${forceCloud ? '&refresh=1' : ''}`;
+      const res = await fetch(url, {
         cache: 'no-store',
         headers: {
           'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -794,10 +852,10 @@ export async function fetchServerResources(): Promise<{ resources: any[]; delete
     return null;
   };
 
-  // Strategy 2: Direct Cloud Firestore with 2.5s timeout safeguard
+  // Strategy 2: Direct Cloud Firestore with 3.5s timeout safeguard
   const fetchCloud = async (): Promise<{ resources: CloudResourceRecord[]; deletedIds: string[] } | null> => {
     try {
-      return await getCloudResources();
+      return await getCloudResources(forceCloud);
     } catch (cloudErr) {
       console.warn('[EducationStorage] Cloud Firestore fetch note:', cloudErr);
       return null;
@@ -827,9 +885,9 @@ export async function fetchServerResources(): Promise<{ resources: any[]; delete
     return null;
   };
 
-  // Try fast Express API + static JSON first; only fall back to client Firestore if API fails or is empty
+  // Try fast Express API + static JSON first; fall back to client Firestore if API fails, is empty, or forceCloud returned stale
   const [apiRes, staticRes] = await Promise.allSettled([
-    withTimeout(fetchApi(), 2500, null),
+    withTimeout(fetchApi(), forceCloud ? 4500 : 2800, null),
     withTimeout(fetchStatic(), 2000, null)
   ]);
 
@@ -841,7 +899,7 @@ export async function fetchServerResources(): Promise<{ resources: any[]; delete
     apiRes.value.resources.length > 0;
 
   if (!apiHasResources) {
-    cloudFallback = await withTimeout(fetchCloud(), 2000, null);
+    cloudFallback = await withTimeout(fetchCloud(), 3500, null);
   }
 
   const protectedSet = new Set<string>(PROTECTED_RESOURCE_IDS);

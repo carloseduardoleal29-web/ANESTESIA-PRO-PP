@@ -24,6 +24,7 @@ import {
   getDeletedResourceIds,
   purgeAllCustomStoredResources,
   fetchServerResources,
+  ensureResourceMediaLoaded,
   deduplicateCarouselSlides 
 } from '../lib/educationStorage';
 import { 
@@ -34,6 +35,7 @@ import {
 import { forceAppUpdate } from '../registerServiceWorker';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
 import { ResourceShareStrip } from './education/ResourceShareStrip';
+import { useTranslation } from '../lib/i18nService';
 import { 
   GraduationCap, 
   Video, 
@@ -113,13 +115,27 @@ export const sortResourcesNewestToOldest = (list: EducationalResource[]): Educat
     if (dateB !== dateA) {
       return dateB.localeCompare(dateA);
     }
-    // 2. Secondary: If timestamps in id (res-1725...), newer timestamp first
-    const timeA = a.id?.startsWith('res-') ? parseInt(a.id.replace('res-', ''), 10) : 0;
-    const timeB = b.id?.startsWith('res-') ? parseInt(b.id.replace('res-', ''), 10) : 0;
-    if (!isNaN(timeA) && !isNaN(timeB) && timeA !== timeB && timeA > 1000000000 && timeB > 1000000000) {
+    // 2. Secondary: Compare createdAt ISO timestamp descending
+    const createdA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const createdB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (createdA && createdB && createdA !== createdB) {
+      return createdB - createdA;
+    }
+    // 3. Tertiary: Extract unix ms timestamp from id (supports res-1725... and res-carousel-1725...)
+    const matchA = a.id?.match(/(\d{10,15})/);
+    const matchB = b.id?.match(/(\d{10,15})/);
+    const timeA = matchA ? parseInt(matchA[1], 10) : 0;
+    const timeB = matchB ? parseInt(matchB[1], 10) : 0;
+    if (timeA !== timeB) {
       return timeB - timeA;
     }
-    // 3. Fallback: id descending
+    // 4. Quaternary: updatedAt descending
+    const updA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+    const updB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+    if (updA !== updB) {
+      return updB - updA;
+    }
+    // 5. Fallback: id descending
     return (b.id || '').localeCompare(a.id || '');
   });
 };
@@ -4972,6 +4988,7 @@ interface EducationModuleProps {
 }
 
 export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourceId, onClearInitialResource }) => {
+  const { t } = useTranslation();
   const [resources, setResources] = useState<EducationalResource[]>(() => {
     let loaded: EducationalResource[] = [];
     try {
@@ -5059,16 +5076,35 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     }
   }, [resources, selectedResource?.id]);
 
+  const [videoPlaybackError, setVideoPlaybackError] = useState<boolean>(false);
+
   const openResourceModal = (res: EducationalResource) => {
     let target = res;
     const fresh = resources.find(r => r.id === res.id);
     if (fresh && (fresh.images?.length || 0) > (target.images?.length || 0)) {
       target = fresh;
     }
+    setVideoPlaybackError(false);
     setSelectedResource(target);
     if (res && res.id) {
       recordResourceView(res.id).then(updatedStats => {
         if (updatedStats) updateStatsSafely(updatedStats);
+      }).catch(() => {});
+
+      ensureResourceMediaLoaded(target).then(hydrated => {
+        if (
+          hydrated &&
+          (hydrated.fileDataUrl !== target.fileDataUrl ||
+            hydrated.url !== target.url ||
+            (hydrated.images?.length || 0) > (target.images?.length || 0))
+        ) {
+          setSelectedResource(prev => (prev && prev.id === hydrated.id ? hydrated : prev));
+          setResources(prev => {
+            const updated = prev.map(r => (r.id === hydrated.id ? hydrated : r));
+            persistResources(updated);
+            return updated;
+          });
+        }
       }).catch(() => {});
     }
   };
@@ -5393,9 +5429,6 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     if (isAdmin) {
       localStorage.setItem('anestesiapro_admin_mode', 'true');
       localStorage.setItem('anestesiapro_is_author_admin', 'true');
-    } else {
-      localStorage.removeItem('anestesiapro_admin_mode');
-      localStorage.removeItem('anestesiapro_is_author_admin');
     }
   }, [isAdmin]);
 
@@ -6006,7 +6039,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     });
   };
 
-  // Process a single file (compressing images HD, reading data, autodetecting category)
+  // Process a single file (compressing raster images HD, preserving SVG/GIF/Audio/Video/Office/PDF/ZIP cleanly)
   const processSingleFile = (file: File): Promise<{
     id: string;
     file?: File;
@@ -6021,39 +6054,64 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
   }> => {
     return new Promise((resolve) => {
       const ext = file.name.split('.').pop()?.toLowerCase() || 'file';
-      const isImage = file.type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg', 'heic', 'heif', 'avif', 'tiff', 'tif'].includes(ext);
+      const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg', 'heic', 'heif', 'avif', 'tiff', 'tif'];
+      const VIDEO_EXTS = ['mp4', 'mov', 'webm', 'avi', 'm4v', 'mkv', '3gp'];
+      const AUDIO_EXTS = ['mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac'];
+      const PPT_EXTS = ['ppt', 'pptx', 'key', 'odp'];
+      const DOC_EXTS = ['doc', 'docx', 'txt', 'rtf', 'odt', 'md'];
+      const ARCHIVE_SPREADSHEET_EXTS = ['xlsx', 'xls', 'csv', 'ods', 'zip', 'rar', '7z', 'tar', 'gz', 'epub'];
 
-      let category: EducationalResource['category'] = 'pdf';
-      if (['mp4', 'mov', 'webm', 'avi', 'm4v'].includes(ext)) {
+      const isImage = file.type.startsWith('image/') || IMAGE_EXTS.includes(ext);
+      const isVideo = file.type.startsWith('video/') || VIDEO_EXTS.includes(ext);
+      const isAudio = file.type.startsWith('audio/') || AUDIO_EXTS.includes(ext);
+
+      let category: EducationalResource['category'] = 'archivo';
+      if (isVideo) {
         category = 'reel';
       } else if (isImage) {
         category = 'infografia';
-      } else if (['pdf'].includes(ext)) {
+      } else if (ext === 'pdf' || file.type === 'application/pdf') {
         category = 'pdf';
-      } else if (['ppt', 'pptx', 'key'].includes(ext)) {
+      } else if (PPT_EXTS.includes(ext)) {
         category = 'presentacion';
-      } else if (['doc', 'docx', 'txt', 'rtf'].includes(ext)) {
+      } else if (DOC_EXTS.includes(ext)) {
         category = 'pauta';
-      } else if (['zip', 'rar', '7z', 'tar'].includes(ext)) {
+      } else if (isAudio || ARCHIVE_SPREADSHEET_EXTS.includes(ext)) {
         category = 'archivo';
       }
 
       const rawBaseName = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
       const cleanTitle = rawBaseName.replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim();
 
-      const sizeMb = file.size > 1024 * 1024 
-        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` 
-        : `${Math.round(file.size / 1024)} KB`;
+      const sizeMb = file.size > 1024 * 1024
+        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(file.size / 1024))} KB`;
 
-      if (isImage && !file.type.includes('svg')) {
+      const keepRawImage = ext === 'svg' || file.type.includes('svg') || (ext === 'gif' && file.size <= 5 * 1024 * 1024);
+
+      if (isImage && !keepRawImage) {
         let isSettled = false;
         const objectUrl = URL.createObjectURL(file);
 
-        // Failsafe 4-second timer so the UI NEVER hangs or freezes on photo loading/decoding
+        // Failsafe 4-second timer so the UI NEVER hangs on HEIC/AVIF/TIFF or slow mobile decoding
         const safetyTimer = setTimeout(() => {
           if (!isSettled) {
             isSettled = true;
             try { URL.revokeObjectURL(objectUrl); } catch {}
+            if (file.size > 10 * 1024 * 1024) {
+              resolve({
+                id: `qfile-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+                file,
+                name: file.name,
+                size: sizeMb,
+                dataUrl: undefined,
+                extension: ext,
+                type: file.type || 'image/jpeg',
+                title: cleanTitle,
+                category: 'infografia'
+              });
+              return;
+            }
             const reader = new FileReader();
             reader.onload = (ev) => {
               resolve({
@@ -6094,7 +6152,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           const canvas = document.createElement('canvas');
           let width = img.width;
           let height = img.height;
-          const maxDim = 1280; // High definition, crystal sharp on retina & mobile, lightweight (~80-110KB)
+          const maxDim = 1280;
 
           if (width > maxDim || height > maxDim) {
             if (width > height) {
@@ -6177,6 +6235,20 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           isSettled = true;
           clearTimeout(safetyTimer);
           URL.revokeObjectURL(objectUrl);
+          if (file.size > 10 * 1024 * 1024) {
+            resolve({
+              id: `qfile-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+              file,
+              name: file.name,
+              size: sizeMb,
+              dataUrl: undefined,
+              extension: ext,
+              type: file.type,
+              title: cleanTitle,
+              category
+            });
+            return;
+          }
           const reader = new FileReader();
           reader.onload = (ev) => {
             resolve({
@@ -6191,13 +6263,26 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
               category
             });
           };
+          reader.onerror = () => {
+            resolve({
+              id: `qfile-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+              file,
+              name: file.name,
+              size: sizeMb,
+              dataUrl: undefined,
+              extension: ext,
+              type: file.type,
+              title: cleanTitle,
+              category
+            });
+          };
           reader.readAsDataURL(file);
         };
         img.src = objectUrl;
       } else {
-        // Para videos o archivos pesados (> 6MB), no cargamos base64 gigantes en memoria RAM
-        // El archivo se sube de forma limpia y directa vía FormData al disco del servidor (/api/upload)
-        if (file.size > 6 * 1024 * 1024) {
+        // Archivos > 10 MB no cargan dataUrl gigante en memoria RAM; se suben directo por bloques (/api/upload/chunk).
+        // Archivos <= 10 MB conservan dataUrl para respaldo total en Firestore media_chunks entre reinicios.
+        if (file.size > 10 * 1024 * 1024) {
           resolve({
             id: `qfile-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
             file,
@@ -6264,14 +6349,17 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         description?: string;
       }> = [];
       for (let i = 0; i < filesArray.length; i++) {
-        setCompressingProgress(`Optimizando lámina ${i + 1} de ${filesArray.length}...`);
+        setCompressingProgress(`Optimizando archivo ${i + 1} de ${filesArray.length}...`);
         const item = await processSingleFile(filesArray[i]);
         processedList.push(item);
       }
 
       setQueuedFiles(prev => {
         const combined = [...prev, ...processedList];
-        const imageCount = combined.filter(q => q.type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(q.extension)).length;
+        const imageCount = combined.filter(q =>
+          q.type.startsWith('image/') ||
+          ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg', 'avif', 'heic', 'heif'].includes(q.extension)
+        ).length;
         if (imageCount >= 2) {
           setUploadMode('carousel');
         }
@@ -6406,9 +6494,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
     const startTime = Date.now();
     try {
-      // 1. Fetch from server with dual-fallback (API + Static JSON) with timeout
+      // 1. Fetch from server & Cloud Firestore with forced cloud refresh
       const syncPromise = (async () => {
-        const { resources: serverList, deletedIds: srvDeletedIds } = await fetchServerResources();
+        const { resources: serverList, deletedIds: srvDeletedIds } = await fetchServerResources(true);
         
         // Register any server deleted IDs locally (ignoring protected core guides)
         if (Array.isArray(srvDeletedIds)) {
@@ -6728,10 +6816,10 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           });
         }
 
-        // 2. Fetch shared resources from Server with dual fallback (API + Static JSON)
+        // 2. Fetch shared resources from Server & Firestore (forcing cloud sync when requested)
         let serverList: EducationalResource[] = [];
         try {
-          const { resources: fetchedResources, deletedIds: srvDeletedIds } = await fetchServerResources();
+          const { resources: fetchedResources, deletedIds: srvDeletedIds } = await fetchServerResources(force);
           if (Array.isArray(fetchedResources) && fetchedResources.length > 0) {
             serverList = fetchedResources;
           }
@@ -6973,15 +7061,102 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     }
   };
 
-  // Batch or Single Resource Publishing to Server
+  // Resilient uploader: uses direct FormData <= 4.5 MB and chunked /api/upload/chunk > 4.5 MB
+  const uploadFileResilient = async (
+    file: File,
+    fileName: string,
+    onProgress?: (msg: string) => void
+  ): Promise<string | null> => {
+    const CHUNK_THRESHOLD = 4.5 * 1024 * 1024;
+    if (file.size <= CHUNK_THRESHOLD) {
+      const formData = new FormData();
+      formData.append('file', file);
+      const uploadRes = await fetch('/api/upload', {
+        method: 'POST',
+        headers: {
+          'x-author-pin': '2534',
+          'x-client-app': 'anestesiapro'
+        },
+        body: formData
+      });
+      if (uploadRes.ok) {
+        const uploadData = await uploadRes.json();
+        if (uploadData.success && uploadData.url) {
+          return uploadData.url;
+        }
+      }
+      return null;
+    }
+
+    const CHUNK_SIZE = 2 * 1024 * 1024;
+    const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+    const uploadId = `up-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+
+    const sliceToBase64 = (blob: Blob) =>
+      new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error || new Error('Error leyendo fragmento'));
+        reader.readAsDataURL(blob);
+      });
+
+    for (let idx = 0; idx < totalChunks; idx++) {
+      if (onProgress) {
+        onProgress(`Subiendo parte ${idx + 1} de ${totalChunks}: ${fileName}...`);
+      }
+      const start = idx * CHUNK_SIZE;
+      const end = Math.min(file.size, start + CHUNK_SIZE);
+      const chunkData = await sliceToBase64(file.slice(start, end));
+
+      let chunkJson: any = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const chunkRes = await fetch('/api/upload/chunk', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-author-pin': '2534',
+              'x-client-app': 'anestesiapro'
+            },
+            body: JSON.stringify({
+              uploadId,
+              chunkIndex: idx,
+              totalChunks,
+              fileName,
+              chunkData
+            })
+          });
+          if (chunkRes.ok) {
+            chunkJson = await chunkRes.json();
+            if (chunkJson?.success) break;
+          }
+        } catch (err) {
+          if (attempt === 1) throw err;
+        }
+      }
+      if (!chunkJson?.success) return null;
+      if (chunkJson.completed && chunkJson.url) {
+        return chunkJson.url;
+      }
+    }
+    return null;
+  };
+
+  // Batch or Single Resource Publishing to Server & Firestore (awaits cloud durability)
   const handleBatchUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (queuedFiles.length === 0 && !newTitle.trim()) {
-      alert('Por favor selecciona al menos un archivo o ingresa un título.');
+      setToastMessage('Por favor selecciona al menos un archivo o ingresa un título.');
+      setTimeout(() => setToastMessage(null), 3500);
       return;
     }
 
     setIsBatchUploading(true);
+    setCompressingProgress('Preparando archivos para la nube...');
     try {
       const parsedTags = newTags
         .split(',')
@@ -6989,34 +7164,20 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         .filter(t => t.length > 0)
         .map(t => t.startsWith('#') ? t : `#${t}`);
 
-      const defaultTags = parsedTags.length > 0 
-        ? parsedTags 
+      const defaultTags = parsedTags.length > 0
+        ? parsedTags
         : ['#EducaciónContinua', '#AnestesiaPro', '#PublicacionOficial'];
 
-      // 1. SUBIDA DIRECTA DE ARCHIVOS MULTIMEDIA AL SERVIDOR CENTRAL (DISCO PÚBLICO):
-      // Esto garantiza que imágenes en alta definición y videos MP4 queden guardados como URLs reales (/uploads/...)
-      // para que se reproduzcan y vean de forma instantánea en cualquier navegador, iPhone, Android o preview.
+      // 1. SUBIDA RESILIENTE DE ARCHIVOS AL SERVIDOR (FormData <= 4.5MB o bloques /api/upload/chunk > 4.5MB)
       const uploadedUrls = new Map<string, string>();
       for (let i = 0; i < queuedFiles.length; i++) {
         const qf = queuedFiles[i];
         if (qf.file) {
           try {
             setCompressingProgress(`Subiendo al servidor (${i + 1}/${queuedFiles.length}): ${qf.name}...`);
-            const formData = new FormData();
-            formData.append('file', qf.file);
-            const uploadRes = await fetch('/api/upload', {
-              method: 'POST',
-              headers: {
-                'x-author-pin': '2534',
-                'x-client-app': 'anestesiapro'
-              },
-              body: formData
-            });
-            if (uploadRes.ok) {
-              const uploadData = await uploadRes.json();
-              if (uploadData.success && uploadData.url) {
-                uploadedUrls.set(qf.id, uploadData.url);
-              }
+            const srvUrl = await uploadFileResilient(qf.file, qf.name, msg => setCompressingProgress(msg));
+            if (srvUrl) {
+              uploadedUrls.set(qf.id, srvUrl);
             }
           } catch (uploadErr) {
             console.warn(`[AnestesiaPro] Subida directa de ${qf.name} advierte fallback:`, uploadErr);
@@ -7024,14 +7185,21 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         }
       }
 
-      let itemsToUpload: EducationalResource[] = [];
+      const nowIso = new Date().toISOString();
+      const todayStr = nowIso.split('T')[0];
+      const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg', 'avif', 'heic', 'heif', 'tiff', 'tif'];
+      const VIDEO_EXTS = ['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv', '3gp'];
 
+      let itemsToUpload: EducationalResource[] = [];
       const isCarouselMode = uploadMode === 'carousel' && queuedFiles.length > 1;
 
       if (isCarouselMode) {
-        // Agrupar imágenes en un álbum/carrusel deslizante estilo Instagram
-        const imageFiles = queuedFiles.filter(qf => qf.type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(qf.extension));
-        const nonImageFiles = queuedFiles.filter(qf => !qf.type.startsWith('image/') && !['jpg', 'jpeg', 'png', 'webp'].includes(qf.extension));
+        const imageFiles = queuedFiles.filter(qf =>
+          qf.type.startsWith('image/') || IMAGE_EXTS.includes((qf.extension || '').toLowerCase())
+        );
+        const nonImageFiles = queuedFiles.filter(qf =>
+          !qf.type.startsWith('image/') && !IMAGE_EXTS.includes((qf.extension || '').toLowerCase())
+        );
 
         if (imageFiles.length > 0) {
           const rawBase64s = imageFiles.map(img => img.dataUrl || '').filter(Boolean);
@@ -7040,7 +7208,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           const coverImage = imageFiles[0];
 
           const carouselTitle = newTitle.trim() || coverImage.title.trim() || 'Álbum Clínico Interactivo';
-          const carouselDesc = newDescription.trim() || 
+          const carouselDesc = newDescription.trim() ||
             `Carrusel clínico de ${imageFiles.length} diapositivas publicado por ${newAuthor.trim() || 'Dr. Carlos Leal'}. Desliza para explorar cada lámina.`;
 
           const carouselResource: EducationalResource = {
@@ -7048,13 +7216,16 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             title: carouselTitle,
             category: 'infografia',
             description: carouselDesc,
-            date: new Date().toISOString().split('T')[0],
+            date: todayStr,
+            createdAt: nowIso,
+            updatedAt: nowIso,
             author: newAuthor.trim() || 'Dr. Carlos Leal • AnestesiaPro',
             url: carouselImages[0] || newUrl,
             fileDataUrl: coverImage.dataUrl || carouselImages[0],
             fileName: `${carouselTitle.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.jpg`,
             fileSize: `${imageFiles.length} láminas HD`,
             fileExtension: 'jpg',
+            fileType: coverImage.type || 'image/jpeg',
             tags: defaultTags,
             downloadable: true,
             isCommunity: true,
@@ -7068,16 +7239,18 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           itemsToUpload.push(carouselResource);
         }
 
-        // Archivos no imagen dentro del lote
         nonImageFiles.forEach(qf => {
-          const isVid = qf.category === 'reel' || ['mp4', 'mov', 'webm', 'm4v', 'avi'].includes((qf.extension || '').toLowerCase());
+          const extLow = (qf.extension || '').toLowerCase();
+          const isVid = qf.category === 'reel' || VIDEO_EXTS.includes(extLow);
           const mediaUrl = uploadedUrls.get(qf.id) || qf.dataUrl || newUrl;
           itemsToUpload.push({
             id: `res-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
             title: qf.title.trim() || qf.name,
             category: isVid ? 'reel' : (qf.category || newCategory),
             description: (qf.description || newDescription).trim() || `Material de formación (${qf.name}) publicado por ${newAuthor.trim() || 'Dr. Carlos Leal'}.`,
-            date: new Date().toISOString().split('T')[0],
+            date: todayStr,
+            createdAt: nowIso,
+            updatedAt: nowIso,
             author: newAuthor.trim() || 'Dr. Carlos Leal • AnestesiaPro',
             videoUrl: isVid ? mediaUrl : undefined,
             url: mediaUrl,
@@ -7085,8 +7258,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             tags: defaultTags,
             fileName: qf.name,
             fileSize: qf.size,
+            fileType: qf.type || undefined,
             fileDataUrl: qf.dataUrl || undefined,
-            fileExtension: isVid ? 'mp4' : qf.extension,
+            fileExtension: extLow || (isVid ? 'mp4' : 'file'),
             downloadable: true,
             isCommunity: true,
             isCustom: true
@@ -7097,9 +7271,10 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           const finalTitle = (queuedFiles.length === 1 && newTitle.trim())
             ? newTitle.trim()
             : (qf.title.trim() || (index === 0 && newTitle.trim()) || qf.name);
-          const isVid = qf.category === 'reel' || ['mp4', 'mov', 'webm', 'm4v', 'avi'].includes((qf.extension || '').toLowerCase());
-          const finalCategory = isVid ? 'reel' : ((queuedFiles.length === 1 && newCategory && newCategory !== 'todos') ? newCategory : (qf.category || newCategory));
-          const finalDesc = (newDescription.trim()) || (qf.description || '').trim() || 
+          const extLow = (qf.extension || '').toLowerCase();
+          const isVid = qf.category === 'reel' || VIDEO_EXTS.includes(extLow);
+          const finalCategory = isVid ? 'reel' : (queuedFiles.length === 1 && newCategory ? newCategory : (qf.category || newCategory));
+          const finalDesc = (newDescription.trim()) || (qf.description || '').trim() ||
             `Material de formación clínica y protocolo (${finalTitle}) publicado por ${newAuthor.trim() || 'Dr. Carlos Leal'}.`;
           const mediaUrl = uploadedUrls.get(qf.id) || qf.dataUrl || newUrl;
 
@@ -7108,7 +7283,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             title: finalTitle,
             category: finalCategory,
             description: finalDesc,
-            date: new Date().toISOString().split('T')[0],
+            date: todayStr,
+            createdAt: nowIso,
+            updatedAt: nowIso,
             author: newAuthor.trim() || 'Dr. Carlos Leal • AnestesiaPro',
             videoUrl: isVid ? mediaUrl : undefined,
             url: mediaUrl,
@@ -7116,8 +7293,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             tags: defaultTags,
             fileName: qf.name,
             fileSize: qf.size,
+            fileType: qf.type || undefined,
             fileDataUrl: qf.dataUrl || undefined,
-            fileExtension: isVid ? 'mp4' : qf.extension,
+            fileExtension: extLow || (isVid ? 'mp4' : 'file'),
             downloadable: true,
             isCommunity: true,
             isCustom: true
@@ -7135,7 +7313,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           title: newTitle.trim(),
           category: newCategory,
           description: newDescription.trim() || `Material clínico publicado por ${newAuthor.trim() || 'Dr. Carlos Leal'}.`,
-          date: new Date().toISOString().split('T')[0],
+          date: todayStr,
+          createdAt: nowIso,
+          updatedAt: nowIso,
           author: newAuthor.trim() || 'Dr. Carlos Leal • AnestesiaPro',
           url: newUrl || undefined,
           tags: defaultTags,
@@ -7150,26 +7330,88 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
       if (!itemsToUpload.length) {
         setIsBatchUploading(false);
+        setCompressingProgress('');
         return;
       }
 
-      // 1. GUARANTEED IMMEDIATE OFFLINE PERSISTENCE:
-      // Save directly to device IndexedDB first so content is NEVER lost on reload or disconnect
+      // 2. PERSISTIR EN DISPOSITIVO INMEDIATAMENTE Y AÑADIR AL INICIO DE LA LISTA
       const locallyPersistedNow = await loadStoredResources();
       const updatedLocalFirst = sortResourcesNewestToOldest([...itemsToUpload, ...locallyPersistedNow]);
       setResources(updatedLocalFirst);
       await persistResources(updatedLocalFirst);
       window.dispatchEvent(new CustomEvent('anestesiapro_education_synced', { detail: updatedLocalFirst }));
 
-      // Immediate modal close & UI reset (<40ms) - Button NEVER freezes!
+      // Asegurar que la nueva publicación sea visible de inmediato aunque hubiera un filtro activo
+      setActiveCategory('todos');
+      setSearchQuery('');
+      setHighlightedResourceId(itemsToUpload[0].id);
+      setTimeout(() => setHighlightedResourceId(null), 6000);
+
+      // 3. ESPERAR CONFIRMACIÓN REAL EN SERVIDOR + FIRESTORE ANTES DE CERRAR Y ANUNCIAR ÉXITO
+      setCompressingProgress('Publicando y respaldando en la nube...');
+      let serverSyncSuccess = false;
+      let cloudSyncSuccess = false;
+      let lastServerItems: EducationalResource[] | null = null;
+
+      try {
+        const cloudResults = await Promise.allSettled(itemsToUpload.map(item => saveCloudResource(item)));
+        cloudSyncSuccess = cloudResults.some(r => r.status === 'fulfilled' && r.value === true);
+      } catch (e) {
+        console.warn('[AnestesiaPro Cloud] Save error:', e);
+      }
+
+      for (const item of itemsToUpload) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 30000);
+          const res = await fetch('/api/education/resources', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-author-pin': '2534'
+            },
+            body: JSON.stringify({
+              resources: [item],
+              authorPin: '2534'
+            }),
+            signal: controller.signal
+          });
+          clearTimeout(timer);
+
+          if (res.ok) {
+            const data = await res.json();
+            if (data.success) {
+              if (data.cloudSynced) cloudSyncSuccess = true;
+              if (Array.isArray(data.allResources)) {
+                serverSyncSuccess = true;
+                lastServerItems = data.allResources as EducationalResource[];
+              }
+            }
+          }
+        } catch (fetchErr) {
+          console.warn('[AnestesiaPro] Server publish note:', fetchErr);
+        }
+      }
+
+      if (serverSyncSuccess && lastServerItems) {
+        setResources(prev => {
+          const merged = mergeResources(INITIAL_RESOURCES, prev, lastServerItems!);
+          const finalSorted = sortResourcesNewestToOldest(merged);
+          persistResources(finalSorted);
+          window.dispatchEvent(new CustomEvent('anestesiapro_education_synced', { detail: finalSorted }));
+          return finalSorted;
+        });
+      }
+
       const isCarouselUpload = isCarouselMode && itemsToUpload.some(it => it.isCarousel);
       const primaryTitle = isCarouselUpload
         ? `📸 Carrusel: ${itemsToUpload[0].title}`
-        : itemsToUpload.length === 1 
-          ? itemsToUpload[0].title 
+        : itemsToUpload.length === 1
+          ? itemsToUpload[0].title
           : `${itemsToUpload.length} Nuevos Recursos`;
 
       setIsBatchUploading(false);
+      setCompressingProgress('');
       setIsModalOpen(false);
       setQueuedFiles([]);
       setNewTitle('');
@@ -7180,63 +7422,19 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       setNewUrl('');
       setFileData(null);
 
-      setToastMessage(isCarouselUpload
-        ? `✅ ¡Carrusel de ${itemsToUpload[0].images?.length || 5} láminas publicado con éxito!`
-        : `✅ ¡${itemsToUpload.length} ${itemsToUpload.length === 1 ? 'recurso publicado' : 'recursos publicados'} con éxito en la nube!`);
-      setTimeout(() => setToastMessage(null), 5000);
+      if (cloudSyncSuccess || serverSyncSuccess) {
+        setToastMessage(isCarouselUpload
+          ? `✅ ¡Carrusel de ${itemsToUpload[0].images?.length || 2} láminas publicado y respaldado en la nube!`
+          : `✅ ¡${itemsToUpload.length} ${itemsToUpload.length === 1 ? 'recurso publicado' : 'recursos publicados'} con éxito en la nube!`);
+      } else {
+        setToastMessage('⚠️ Guardado localmente en tu dispositivo — toca "Sincronizar Nube" cuando recuperes conexión.');
+      }
+      setTimeout(() => setToastMessage(null), 6000);
 
       window.dispatchEvent(new CustomEvent('anestesiapro_new_resource_published'));
 
-      // 2. TRANSMIT TO CENTRAL SERVER & CLOUD FIRESTORE in background (non-blocking)
+      // 4. Notificaciones in-app y Push en segundo plano
       (async () => {
-        let serverSyncSuccess = false;
-        let lastServerItems: EducationalResource[] | null = null;
-
-        for (const item of itemsToUpload) {
-          try {
-            saveCloudResource(item);
-          } catch (e) {}
-
-          try {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 120000);
-            const res = await fetch('/api/education/resources', {
-              method: 'POST',
-              headers: { 
-                'Content-Type': 'application/json',
-                'x-author-pin': '2534'
-              },
-              body: JSON.stringify({ 
-                resources: [item],
-                authorPin: '2534'
-              }),
-              signal: controller.signal
-            });
-            clearTimeout(timer);
-
-            if (res.ok) {
-              const data = await res.json();
-              if (data.success && Array.isArray(data.allResources)) {
-                serverSyncSuccess = true;
-                lastServerItems = data.allResources as EducationalResource[];
-              }
-            }
-          } catch (fetchErr) {
-            console.warn('[AnestesiaPro] Background upload note:', fetchErr);
-          }
-        }
-
-        if (serverSyncSuccess && lastServerItems) {
-          setResources(prev => {
-            const merged = mergeResources(INITIAL_RESOURCES, prev, lastServerItems!);
-            const finalSorted = sortResourcesNewestToOldest(merged);
-            persistResources(finalSorted);
-            window.dispatchEvent(new CustomEvent('anestesiapro_education_synced', { detail: finalSorted }));
-            return finalSorted;
-          });
-        }
-
-        // Auto publish notification alert to all devices
         const notifData = {
           id: `notif-${Date.now()}-${itemsToUpload[0].id}`,
           title: `¡NUEVO MATERIAL PUBLICADO: ${primaryTitle}!`,
@@ -7248,7 +7446,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           badge: isCarouselUpload ? 'CARRUSEL' : itemsToUpload[0].category.toUpperCase(),
           resourceId: itemsToUpload[0].id,
           author: newAuthor.trim() || 'Dr. Carlos Leal',
-          date: new Date().toISOString().split('T')[0]
+          date: todayStr
         };
 
         publishNewNotification({
@@ -7257,7 +7455,6 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         });
         saveCloudNotification(notifData);
 
-        // Trigger Web Push Notification Broadcast
         if (sendPushNotificationOnUpload) {
           try {
             const pushTitle = `🔔 ${primaryTitle}`;
@@ -7281,8 +7478,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     } catch (err) {
       console.error('Error in handleBatchUpload:', err);
       setIsBatchUploading(false);
-      setToastMessage('Aviso: Guardado en almacenamiento local de tu dispositivo.');
-      setTimeout(() => setToastMessage(null), 4000);
+      setCompressingProgress('');
+      setToastMessage('⚠️ Error al publicar en la nube. Toca Sincronizar o reintenta.');
+      setTimeout(() => setToastMessage(null), 5000);
     }
   };
 
@@ -7292,18 +7490,38 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       return false;
     }
     const matchesCategory = activeCategory === 'todos' || res.category === activeCategory;
-    const matchesSearch = 
-      res.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      res.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      res.tags?.some(tag => tag.toLowerCase().includes(searchQuery.toLowerCase()));
+    const qLower = (searchQuery || '').toLowerCase();
+    const matchesSearch =
+      (res.title || '').toLowerCase().includes(qLower) ||
+      (res.description || '').toLowerCase().includes(qLower) ||
+      res.tags?.some(tag => (tag || '').toLowerCase().includes(qLower));
     return matchesCategory && matchesSearch;
   }));
 
-  const handleDownload = async (res: EducationalResource) => {
-    setDownloadingId(res.id);
-    recordDownload(res.id);
+  const handleDownload = async (rawRes: EducationalResource) => {
+    setDownloadingId(rawRes.id);
+    recordDownload(rawRes.id);
 
     try {
+      const builtinSpecialIds = new Set([
+        'res-bloqueo-peng-cadera-2026',
+        'res-preeclampsia-eclampsia-enfoque-anestesiologico',
+        'res-enfoque-vortex-via-aerea-dificil',
+        'res-orexina-interruptor-despertar-2026',
+        'res-guia-eras-cesarea-2025',
+        'res-fona-cricotiroidotomia',
+        'res-aminofilina-teofilina-cppd',
+        'res-articulo-metaanalisis-aminofilina-2023',
+        'res-articulo-estudio-aminofilina-2016',
+        'res-caso-elaine-bromiley'
+      ]);
+
+      const res = builtinSpecialIds.has(rawRes.id)
+        ? rawRes
+        : await ensureResourceMediaLoaded(rawRes).catch(() => rawRes);
+
+      const extLower = (res.fileExtension || '').toLowerCase();
+
       if (res.id === 'res-bloqueo-peng-cadera-2026') {
         downloadOriginalPengImage();
       } else if (res.id === 'res-preeclampsia-eclampsia-enfoque-anestesiologico') {
@@ -7335,11 +7553,11 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           if (i > 0) doc.addPage();
           doc.setFillColor(15, 23, 42);
           doc.rect(0, 0, 210, 297, 'F');
-          
+
           doc.setTextColor(255, 255, 255);
           doc.setFontSize(13);
           doc.text(res.title, 14, 15);
-          
+
           doc.setFontSize(9);
           doc.setTextColor(148, 163, 184);
           const caption = res.imageCaptions?.[i] || `Lámina ${i + 1} de ${res.images.length}`;
@@ -7353,51 +7571,57 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         }
         doc.save(`${res.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_Album_Carrusel.pdf`);
       } else if (
-        res.category === 'reel' || 
-        res.fileExtension === 'mp4' || 
-        res.fileExtension === 'mov' || 
-        res.fileExtension === 'webm' || 
-        Boolean(res.videoUrl) || 
-        (res.url && res.url.match(/\.(mp4|webm|mov|m4v|avi)(\?.*)?$/i))
+        res.category === 'reel' ||
+        ['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv', '3gp'].includes(extLower) ||
+        Boolean(res.videoUrl) ||
+        (res.url && res.url.match(/\.(mp4|webm|mov|m4v|avi|mkv|3gp)(\?.*)?$/i))
       ) {
-        // Real MP4 / Video File Download
         const vidUrl = res.videoUrl || res.url || res.fileDataUrl;
         if (vidUrl) {
-          const ext = res.fileExtension || 'mp4';
+          const ext = extLower || 'mp4';
           const fileName = res.fileName || `AnestesiaPro_${res.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${ext}`;
           await triggerFileDownload(vidUrl, fileName);
         }
       } else if (
-        res.category === 'infografia' || 
-        res.category === 'foto' || 
-        (res.fileExtension && ['jpg', 'jpeg', 'png', 'webp', 'svg', 'gif'].includes(res.fileExtension.toLowerCase())) || 
-        (res.url && res.url.match(/\.(jpg|jpeg|png|webp|svg|gif)(\?.*)?$/i)) ||
+        ['mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac'].includes(extLower) ||
+        res.fileType?.startsWith('audio/') ||
+        (res.fileDataUrl && res.fileDataUrl.startsWith('data:audio/')) ||
+        (res.url && res.url.match(/\.(mp3|wav|m4a|ogg|aac|flac)(\?.*)?$/i))
+      ) {
+        const audioSrc = res.fileDataUrl || res.url;
+        if (audioSrc) {
+          const ext = extLower || 'mp3';
+          const fileName = res.fileName || `AnestesiaPro_${res.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${ext}`;
+          await triggerFileDownload(audioSrc, fileName);
+        }
+      } else if (
+        res.category === 'infografia' ||
+        res.category === 'foto' ||
+        ['jpg', 'jpeg', 'png', 'webp', 'svg', 'gif', 'bmp', 'avif', 'tiff', 'tif', 'heic', 'heif'].includes(extLower) ||
+        (res.url && res.url.match(/\.(jpg|jpeg|png|webp|svg|gif|bmp|avif|tiff|tif|heic|heif)(\?.*)?$/i)) ||
         (res.fileDataUrl && res.fileDataUrl.startsWith('data:image'))
       ) {
-        // Real Image / Infographic Download
         const imgUrl = res.fileDataUrl || res.url || (res.images && res.images[0]);
         if (imgUrl) {
-          const ext = res.fileExtension || (imgUrl.match(/\.(png|webp|svg|gif)/i) ? RegExp.$1.toLowerCase() : 'jpg');
+          const ext = extLower || (imgUrl.match(/\.(png|webp|svg|gif|bmp|avif)/i) ? RegExp.$1.toLowerCase() : 'jpg');
           const fileName = res.fileName || `AnestesiaPro_${res.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${ext}`;
           await triggerFileDownload(imgUrl, fileName);
         }
       } else if (res.url && res.url.startsWith('/uploads/')) {
-        // Any other uploaded server asset (PDF, ZIP, DOCX, etc.)
-        const ext = res.fileExtension || res.url.split('.').pop()?.split('?')[0] || 'pdf';
+        const ext = extLower || res.url.split('.').pop()?.split('?')[0] || 'pdf';
         const fileName = res.fileName || `AnestesiaPro_${res.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${ext}`;
         await triggerFileDownload(res.url, fileName);
       } else if (res.fileDataUrl) {
-        const ext = res.fileExtension || ((res.category as string) === 'infografia' || (res.category as string) === 'foto' ? 'jpg' : 'pdf');
+        const ext = extLower || ((res.category as string) === 'infografia' || (res.category as string) === 'foto' ? 'jpg' : 'pdf');
         const fileName = res.fileName || `AnestesiaPro_${res.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${ext}`;
         await triggerFileDownload(res.fileDataUrl, fileName);
-      } else if (res.url && (res.url.endsWith('.pdf') || res.url.match(/\.(jpg|jpeg|png|gif|webp)$/i))) {
-        const ext = res.fileExtension || (res.url.endsWith('.pdf') ? 'pdf' : 'jpg');
+      } else if (res.url && res.url.match(/\.(pdf|pptx?|docx?|xlsx?|csv|txt|zip|rar|7z|jpg|jpeg|png|gif|webp)(\?.*)?$/i)) {
+        const ext = extLower || res.url.split('.').pop()?.split('?')[0] || 'pdf';
         const fileName = res.fileName || `AnestesiaPro_${res.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${ext}`;
         await triggerFileDownload(res.url, fileName);
       } else {
-        // Generate a 100% valid PDF document using jsPDF
-        const pdfFileName = res.fileName && res.fileName.toLowerCase().endsWith('.pdf') 
-          ? res.fileName 
+        const pdfFileName = res.fileName && res.fileName.toLowerCase().endsWith('.pdf')
+          ? res.fileName
           : `${res.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_EducacionContinua.pdf`;
 
         downloadGeneratedPDF(
@@ -7422,7 +7646,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       case 'carrusel':
         return { label: 'Álbum / Carrusel', icon: Layers, color: 'bg-rose-500/10 text-rose-600 border-rose-200' };
       case 'reel':
-        return { label: 'Video Reel MP4', icon: Video, color: 'bg-rose-500/10 text-rose-600 border-rose-200' };
+        return { label: 'Video Reel / Clip', icon: Video, color: 'bg-rose-500/10 text-rose-600 border-rose-200' };
       case 'pdf':
         return { label: 'Guía Clínica PDF', icon: FileText, color: 'bg-blue-500/10 text-blue-600 border-blue-200' };
       case 'infografia':
@@ -7433,7 +7657,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       case 'pauta':
         return { label: 'Protocolo / Pauta', icon: BookMarked, color: 'bg-emerald-500/10 text-emerald-600 border-emerald-200' };
       case 'archivo':
-        return { label: 'Paquete ZIP', icon: Archive, color: 'bg-slate-500/10 text-slate-700 border-slate-300' };
+        return { label: 'Archivo / Multimedia', icon: Archive, color: 'bg-slate-500/10 text-slate-700 border-slate-300' };
       default:
         return { label: 'Recurso', icon: Info, color: 'bg-slate-500/10 text-slate-600 border-slate-200' };
     }
@@ -7488,20 +7712,20 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                 className="bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 border border-cyan-400/40 text-[11px] font-black px-3.5 py-1 rounded-full uppercase tracking-wider flex items-center gap-1.5 shadow-sm cursor-pointer select-none active:scale-95 transition-transform"
               >
                 <GraduationCap className="w-3.5 h-3.5 text-cyan-400" />
-                Educación Continua Anestesiológica
+                {t('eduBadge')}
               </span>
               <span className="bg-slate-800/80 text-slate-300 border border-slate-700 text-[11px] font-extrabold px-3 py-1 rounded-full flex items-center gap-1">
                 <BookMarked className="w-3.5 h-3.5 text-cyan-400" />
-                Biblioteca Médica
+                {t('eduLibraryBadge')}
               </span>
               <div
                 className="bg-slate-900/80 text-slate-300 border border-slate-700/80 text-[11px] font-bold px-3.5 py-1.5 rounded-full flex items-center gap-2 shadow-sm"
               >
                 <Eye className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Consultas:</span>
+                <span>{t('eduViewsLabel')}</span>
                 <span className="text-white font-extrabold">{stats.visits}</span>
                 <span className="text-cyan-500">•</span>
-                <span className="text-emerald-400 font-extrabold">{stats.totalDownloads} Descargas</span>
+                <span className="text-emerald-400 font-extrabold">{stats.totalDownloads} {t('eduDownloadsLabel')}</span>
               </div>
             </div>
 
@@ -7511,22 +7735,22 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
               className="text-2xl md:text-3xl lg:text-4xl font-black text-white tracking-tight leading-tight select-none cursor-pointer active:scale-[0.99] transition-transform"
               title="Educación Continua Anestesiológica"
             >
-              Educación Continua <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-sky-300 to-indigo-200">& Biblioteca Digital</span>
+              {t('eduTitleMain')} <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-sky-300 to-indigo-200">{t('eduTitleAccent')}</span>
             </h2>
 
             <p className="text-xs md:text-sm text-slate-300 leading-relaxed max-w-2xl">
-              Repositorio médico oficial de consulta para la comunidad. Explora, visualiza y descarga guías clínicas en PDF, videos de demostración quirúrgica, infografías de procedimientos y protocolos actualizados.
+              {t('eduSubtitle')}
             </p>
 
             {/* Formatos interactivos en Biblioteca (Filtro Rápido) */}
             <div className="pt-1 flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1">Filtrar por Formato:</span>
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1">{t('eduFilterFormat')}</span>
               {[
-                { label: 'Guías PDF', icon: FileText, cat: 'pdf', bg: 'bg-blue-500/20 text-blue-300 hover:bg-blue-500/30' },
-                { label: 'Videos Reels MP4', icon: Video, cat: 'reel', bg: 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30' },
-                { label: 'Infografías y Guías', icon: ImageIcon, cat: 'infografia', bg: 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30' },
-                { label: 'Diapositivas PPTX', icon: Presentation, cat: 'presentacion', bg: 'bg-purple-500/20 text-purple-300 hover:bg-purple-500/30' },
-                { label: 'Protocolos / Pautas', icon: BookMarked, cat: 'pauta', bg: 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30' },
+                { label: t('eduTabPdf'), icon: FileText, cat: 'pdf', bg: 'bg-blue-500/20 text-blue-300 hover:bg-blue-500/30' },
+                { label: t('eduTabVideo'), icon: Video, cat: 'reel', bg: 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30' },
+                { label: t('eduTabInfo'), icon: ImageIcon, cat: 'infografia', bg: 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30' },
+                { label: t('eduTabSlide'), icon: Presentation, cat: 'presentacion', bg: 'bg-purple-500/20 text-purple-300 hover:bg-purple-500/30' },
+                { label: t('eduTabProto'), icon: BookMarked, cat: 'pauta', bg: 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30' },
               ].map((fmt, i) => {
                 const Icon = fmt.icon;
                 const isSelected = activeCategory === fmt.cat;
@@ -7537,7 +7761,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                     className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-lg border transition-all cursor-pointer active:scale-95 ${fmt.bg} ${
                       isSelected ? 'ring-2 ring-cyan-400 border-cyan-300 shadow-md scale-105' : 'border-white/10'
                     }`}
-                    title={`Filtrar solo ${fmt.label}`}
+                    title={fmt.label}
                   >
                     <Icon className="w-3 h-3" />
                     <span>{fmt.label}</span>
@@ -7549,17 +7773,17 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                 className={`inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-lg border transition-all cursor-pointer active:scale-95 bg-cyan-500/25 text-cyan-200 hover:bg-cyan-500/35 ${
                   activeCategory === 'evaluacion' ? 'ring-2 ring-cyan-300 border-cyan-300 shadow-md scale-105' : 'border-cyan-400/40'
                 }`}
-                title="Evaluación en Tiempo Real con Casos Clínicos y Nota"
+                title={t('eduEvalTitle')}
               >
                 <Timer className="w-3 h-3" />
-                <span>Evaluación Tiempo Real</span>
+                <span>{t('eduTabEval')}</span>
               </button>
               {activeCategory !== 'todos' && (
                 <button
                   onClick={() => setActiveCategory('todos')}
                   className="text-[10px] font-bold text-cyan-300 hover:text-white px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/30 cursor-pointer ml-1"
                 >
-                  Ver Todos
+                  {t('eduTabAll')}
                 </button>
               )}
             </div>
@@ -7715,7 +7939,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-xs text-slate-400 font-medium flex items-center gap-1.5">
                       <BookOpen className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>{resources.length} Recursos Clínicos Verificados</span>
+                      <span>{resources.length} {t('eduVerifiedResources')}</span>
                     </span>
 
                     <button
@@ -7725,7 +7949,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                       title="Sincronizar y buscar actualizaciones en la nube"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWithServer ? 'animate-spin text-cyan-400' : 'text-cyan-400'}`} />
-                      <span>{isSyncingWithServer ? 'Sincronizando...' : 'Sincronizar Nube'}</span>
+                      <span>{isSyncingWithServer ? t('eduSyncingCloud') : t('eduSyncCloudBtn')}</span>
                     </button>
                     {lastManualSyncTime && (
                       <span className="text-[10px] text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded-lg border border-emerald-500/30 flex items-center gap-1">
@@ -7855,10 +8079,10 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                 <span className="text-[11px] font-bold text-emerald-300">6 Casos Clínicos • Monitor + Contador + Nota</span>
               </div>
               <h3 className="text-sm sm:text-base font-black text-white">
-                Evaluación en Tiempo Real & Autoevaluación de Anestesiología
+                {t('eduEvalTitle')}
               </h3>
               <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
-                Resuelve casos críticos de obstetricia, hipertermia maligna, toxicidad por anestésicos locales, broncoespasmo, isquemia y vía aérea con reloj regresivo, calificación sobre 20 pts y respuestas explicadas al final.
+                {t('eduEvalDesc')}
               </p>
             </div>
           </div>
@@ -7868,7 +8092,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             className="w-full sm:w-auto shrink-0 px-5 py-3 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-slate-950 font-black text-xs sm:text-sm shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
           >
             <Play className="w-4 h-4 fill-current" />
-            <span>Iniciar Autoevaluación</span>
+            <span>{t('eduStartEvalBtn')}</span>
           </button>
         </div>
       )}
@@ -7884,7 +8108,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
               className="w-full lg:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer transition-all"
             >
               <ArrowLeft className="w-4 h-4 text-cyan-400" />
-              <span>Volver a la Biblioteca Digital</span>
+              <span>{t('eduBackLibrary')}</span>
             </button>
           ) : (
             <div className="relative w-full lg:w-96">
@@ -7893,7 +8117,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar por tema, guía (.pdf), video (.mp4) o #tag..."
+                placeholder={t('eduSearchPlaceholder')}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all font-medium"
               />
               {searchQuery && (
@@ -7910,14 +8134,14 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           {/* Categories */}
           <div className="flex items-center gap-1.5 overflow-x-auto w-full lg:w-auto pb-1 lg:pb-0 scrollbar-none">
             {[
-              { id: 'todos', label: 'Todos', icon: Sparkles },
-              { id: 'evaluacion', label: '⏱️ Evaluación Tiempo Real', icon: Timer },
-              { id: 'pdf', label: '📄 Guías PDF', icon: FileText },
-              { id: 'reel', label: '🎬 Videos MP4', icon: Video },
-              { id: 'infografia', label: '📸 Infografías', icon: ImageIcon },
-              { id: 'presentacion', label: '📊 Presentaciones', icon: Presentation },
-              { id: 'pauta', label: '📌 Protocolos', icon: BookMarked },
-              { id: 'archivo', label: '📦 Archivos ZIP', icon: Archive },
+              { id: 'todos', label: t('eduTabAll'), icon: Sparkles },
+              { id: 'evaluacion', label: t('eduTabEval'), icon: Timer },
+              { id: 'pdf', label: t('eduTabPdf'), icon: FileText },
+              { id: 'reel', label: t('eduTabVideo'), icon: Video },
+              { id: 'infografia', label: t('eduTabInfo'), icon: ImageIcon },
+              { id: 'presentacion', label: t('eduTabSlide'), icon: Presentation },
+              { id: 'pauta', label: t('eduTabProto'), icon: BookMarked },
+              { id: 'archivo', label: t('eduTabArchive'), icon: Archive },
             ].map(tab => {
               const Icon = tab.icon;
               const isActive = activeCategory === tab.id;
@@ -9410,8 +9634,11 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                 />
               )}
 
-              {/* 1. VIDEO / REEL PLAYER (Pure video viewer, no PDF paper clutter) */}
-              {(selectedResource.category === 'reel' || selectedResource.fileExtension === 'mp4' || selectedResource.fileExtension === 'mov' || selectedResource.fileExtension === 'webm' || selectedResource.videoUrl || (selectedResource.url && selectedResource.url.match(/\.(mp4|webm|mov|m4v)(\?.*)?$/i))) ? (
+              {/* 1. VIDEO / REEL PLAYER */}
+              {(selectedResource.category === 'reel' ||
+                ['mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv', '3gp'].includes((selectedResource.fileExtension || '').toLowerCase()) ||
+                Boolean(selectedResource.videoUrl) ||
+                (selectedResource.url && selectedResource.url.match(/\.(mp4|webm|mov|m4v|avi|mkv|3gp)(\?.*)?$/i))) ? (
                 <div className="space-y-5">
                   <div className="bg-slate-950 rounded-3xl p-4 sm:p-5 border border-slate-800 shadow-2xl relative overflow-hidden w-full max-w-4xl mx-auto space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-bold px-1">
@@ -9420,21 +9647,37 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                       </span>
                       <span className="bg-rose-500/20 text-rose-300 text-[10px] font-black px-2.5 py-1 rounded-md border border-rose-500/30 flex items-center gap-1">
                         <Video className="w-3 h-3" />
-                        {selectedResource.fileSize || '1080p HD'}
+                        {selectedResource.fileSize || 'HD'}
                       </span>
                     </div>
 
-                    {/* Real Video Element - Aspect 16:9 Theatre Mode, Object-Contain on Pure Black */}
                     <div className="bg-black rounded-2xl overflow-hidden border border-slate-800 shadow-2xl w-full aspect-video flex items-center justify-center relative">
-                      <video
-                        controls
-                        autoPlay={isPlayingReel}
-                        playsInline
-                        src={selectedResource.videoUrl || selectedResource.url || selectedResource.fileDataUrl}
-                        className="w-full h-full object-contain rounded-2xl bg-black"
-                      >
-                        Tu navegador no soporta el reproductor de video HTML5.
-                      </video>
+                      {!videoPlaybackError ? (
+                        <video
+                          controls
+                          autoPlay={isPlayingReel}
+                          playsInline
+                          src={selectedResource.videoUrl || selectedResource.url || selectedResource.fileDataUrl}
+                          onError={() => setVideoPlaybackError(true)}
+                          className="w-full h-full object-contain rounded-2xl bg-black"
+                        >
+                          Tu navegador no soporta la reproducción directa de este formato de video.
+                        </video>
+                      ) : (
+                        <div className="p-6 text-center space-y-3 max-w-md">
+                          <Film className="w-10 h-10 text-rose-400 mx-auto" />
+                          <p className="text-xs font-bold text-white">
+                            Este formato ({(selectedResource.fileExtension || 'video').toUpperCase()}) no es decodificado directamente por este navegador móvil.
+                          </p>
+                          <button
+                            onClick={() => handleDownload(selectedResource)}
+                            className="bg-rose-600 hover:bg-rose-500 text-white font-black text-xs px-4 py-2.5 rounded-xl inline-flex items-center gap-2 cursor-pointer shadow-lg"
+                          >
+                            <Download className="w-4 h-4" />
+                            <span>Descargar Video para Reproducir</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="pt-2 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 border-t border-slate-900">
@@ -9443,7 +9686,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                           📁 {selectedResource.fileName || 'video_educativo.mp4'}
                         </span>
                         <span className="text-[10px] text-slate-500 hidden sm:inline">
-                          • Compatible con todos los dispositivos móviles y de escritorio
+                          • Compatible con dispositivos móviles y de escritorio
                         </span>
                       </div>
                       <button
@@ -9451,12 +9694,11 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                         className="bg-rose-600 hover:bg-rose-500 text-white font-black text-xs px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer shadow-md active:scale-95 ml-auto"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Descargar Video MP4</span>
+                        <span>Descargar Video (.{(selectedResource.fileExtension || 'mp4').toUpperCase()})</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* Video Notes & Clinical Summary */}
                   {selectedResource.description && (
                     <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-3 max-w-4xl mx-auto">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
@@ -9471,18 +9713,18 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
               ) : (selectedResource.isCarousel || (selectedResource.images && selectedResource.images.length > 1)) ? (
                 /* 2. CAROUSEL / ALBUM VIEWER */
                 <div className="space-y-4">
-                  <InstagramCarouselViewer 
-                    resource={selectedResource} 
-                    onDownload={handleDownload} 
+                  <InstagramCarouselViewer
+                    resource={selectedResource}
+                    onDownload={handleDownload}
                     isAdmin={isAdmin}
                     onTriggerPush={handleSendResourcePush}
                   />
                 </div>
               ) : selectedResource.id === 'res-bloqueo-peng-cadera-2026' ? (
                 <div className="space-y-4">
-                  <PengBlockVisualizer 
-                    onDownload={() => downloadOriginalPengImage()} 
-                    onDownloadPdf={() => downloadPengBlockPDF()} 
+                  <PengBlockVisualizer
+                    onDownload={() => downloadOriginalPengImage()}
+                    onDownloadPdf={() => downloadPengBlockPDF()}
                   />
                 </div>
               ) : selectedResource.id === 'res-preeclampsia-eclampsia-enfoque-anestesiologico' ? (
@@ -9532,14 +9774,19 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     </div>
                   </div>
                 </div>
-              ) : (selectedResource.category === 'infografia' || selectedResource.category === 'foto' || (selectedResource.images && selectedResource.images.length > 0) || ['jpg', 'jpeg', 'png', 'webp', 'svg', 'gif'].includes(selectedResource.fileExtension?.toLowerCase() || '') || (selectedResource.url && selectedResource.url.match(/\.(jpg|jpeg|png|webp|svg|gif)(\?.*)?$/i)) || (selectedResource.fileDataUrl && selectedResource.fileDataUrl.startsWith('data:image'))) ? (
+              ) : (selectedResource.category === 'infografia' ||
+                selectedResource.category === 'foto' ||
+                (selectedResource.images && selectedResource.images.length > 0) ||
+                ['jpg', 'jpeg', 'png', 'webp', 'svg', 'gif', 'bmp', 'avif', 'tiff', 'tif', 'heic', 'heif'].includes((selectedResource.fileExtension || '').toLowerCase()) ||
+                (selectedResource.url && selectedResource.url.match(/\.(jpg|jpeg|png|webp|svg|gif|bmp|avif|tiff|tif|heic|heif)(\?.*)?$/i)) ||
+                (selectedResource.fileDataUrl && selectedResource.fileDataUrl.startsWith('data:image'))) ? (
                 /* 4. HIGH-DEFINITION IMAGE / INFOGRAPHIC / CAROUSEL VIEWER */
                 <div className="space-y-5 max-w-4xl mx-auto">
                   {(() => {
                     const allImages: string[] = (selectedResource.images && selectedResource.images.length > 0)
                       ? selectedResource.images
                       : (selectedResource.url ? [selectedResource.url] : (selectedResource.fileDataUrl ? [selectedResource.fileDataUrl] : []));
-                    
+
                     const hasMultiple = allImages.length > 1;
                     const safeIndex = Math.min(Math.max(0, carouselSlideIndex), Math.max(0, allImages.length - 1));
                     const activeImg = allImages[safeIndex] || allImages[0] || selectedResource.url || selectedResource.fileDataUrl;
@@ -9562,12 +9809,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                             <button
                               onClick={() => {
                                 if (activeImg) {
-                                  const link = document.createElement('a');
-                                  link.href = activeImg;
-                                  link.download = `${selectedResource.title}_lamina_${safeIndex + 1}.jpg`;
-                                  document.body.appendChild(link);
-                                  link.click();
-                                  document.body.removeChild(link);
+                                  triggerFileDownload(activeImg, `${selectedResource.title}_lamina_${safeIndex + 1}.${selectedResource.fileExtension || 'jpg'}`);
                                 } else {
                                   handleDownload(selectedResource);
                                 }
@@ -9591,7 +9833,6 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                           </div>
                         </div>
 
-                        {/* Top Carousel Navigation Buttons (when multiple) */}
                         {hasMultiple && (
                           <div className="flex items-center justify-between bg-slate-950/80 border border-slate-800/80 rounded-xl px-4 py-2 text-xs">
                             <button
@@ -9618,7 +9859,6 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                           </div>
                         )}
 
-                        {/* Main Image Stage */}
                         <div className="relative bg-black/90 rounded-2xl p-2 flex items-center justify-center overflow-hidden border border-slate-800/80 min-h-[350px] group">
                           <img
                             src={activeImg}
@@ -9627,7 +9867,6 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                             className="max-h-[75vh] w-auto max-w-full object-contain rounded-xl shadow-2xl transition-all"
                           />
 
-                          {/* Big Overlay Chevrons */}
                           {hasMultiple && (
                             <>
                               <button
@@ -9651,7 +9890,6 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                           )}
                         </div>
 
-                        {/* Interactive Thumbnail Filmstrip */}
                         {hasMultiple && (
                           <div className="space-y-1.5 pt-1">
                             <div className="text-[11px] font-bold text-slate-400 px-1">
@@ -9686,7 +9924,6 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     );
                   })()}
 
-                  {/* Notes & Description for image */}
                   {selectedResource.description && (
                     <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-3">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-teal-400 flex items-center gap-1.5">
@@ -9698,11 +9935,53 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     </div>
                   )}
                 </div>
-              ) : (selectedResource.category === 'pdf' || selectedResource.fileExtension === 'pdf' || (selectedResource.url && selectedResource.url.endsWith('.pdf')) || selectedResource.category === 'pauta' || selectedResource.category === 'presentacion') ? (
+              ) : (['mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac'].includes((selectedResource.fileExtension || '').toLowerCase()) ||
+                selectedResource.fileType?.startsWith('audio/') ||
+                (selectedResource.fileDataUrl && selectedResource.fileDataUrl.startsWith('data:audio/')) ||
+                (selectedResource.url && selectedResource.url.match(/\.(mp3|wav|m4a|ogg|aac|flac)(\?.*)?$/i))) ? (
+                /* 4B. AUDIO / PODCAST CLÍNICO VIEWER */
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 max-w-3xl mx-auto space-y-5 text-center shadow-2xl">
+                  <div className="w-16 h-16 rounded-2xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 flex items-center justify-center mx-auto shadow-lg">
+                    <Volume2 className="w-8 h-8" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-cyan-400">AUDIO / CÁPSULA CLÍNICA</span>
+                    <h3 className="text-lg font-black text-white mt-1">{selectedResource.title}</h3>
+                    <p className="text-xs text-slate-400 mt-1">{selectedResource.fileName || 'audio_clinico.mp3'} • {selectedResource.fileSize || 'Audio'}</p>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4">
+                    <audio
+                      controls
+                      src={selectedResource.url || selectedResource.fileDataUrl}
+                      className="w-full"
+                    >
+                      Tu navegador no soporta el reproductor de audio HTML5.
+                    </audio>
+                  </div>
+                  {selectedResource.description && (
+                    <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-xs sm:text-sm text-slate-300 leading-relaxed text-left whitespace-pre-line">
+                      {selectedResource.description}
+                    </div>
+                  )}
+                  <button
+                    onClick={() => handleDownload(selectedResource)}
+                    className="bg-cyan-600 hover:bg-cyan-500 text-white font-black text-xs px-6 py-3 rounded-xl shadow-lg inline-flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Descargar Audio (.{(selectedResource.fileExtension || 'mp3').toUpperCase()})</span>
+                  </button>
+                </div>
+              ) : (() => {
+                const extLow = (selectedResource.fileExtension || '').toLowerCase();
+                const isPdfUrl = Boolean(selectedResource.url && selectedResource.url.split('?')[0].toLowerCase().endsWith('.pdf'));
+                const isPdfData = Boolean(selectedResource.fileDataUrl && selectedResource.fileDataUrl.startsWith('data:application/pdf'));
+                const isOfficeOrArchive = ['ppt', 'pptx', 'key', 'odp', 'doc', 'docx', 'rtf', 'odt', 'xlsx', 'xls', 'csv', 'ods', 'zip', 'rar', '7z', 'tar', 'gz', 'epub', 'txt', 'md'].includes(extLow);
+                const isTextGuideOnly = (selectedResource.category === 'pdf' || selectedResource.category === 'pauta') && !selectedResource.fileDataUrl && !isOfficeOrArchive && (!selectedResource.url || isPdfUrl);
+                return extLow === 'pdf' || isPdfUrl || isPdfData || isTextGuideOnly;
+              })() ? (
                 /* 5. PDF / CLINICAL DOCUMENT VIEWER */
                 <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl space-y-0 max-w-5xl mx-auto">
-                  {/* PDF Reader Toolbar */}
-                  <div className="bg-slate-950 px-4 py-3 border-b border-slate-800 flex items-center justify-between text-white text-xs font-bold">
+                  <div className="bg-slate-950 px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-white text-xs font-bold">
                     <div className="flex items-center gap-2">
                       <FileText className="w-4 h-4 text-cyan-400" />
                       <span className="text-cyan-200 font-extrabold">VISOR DE DOCUMENTO PDF OFICIAL</span>
@@ -9715,7 +9994,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                           rel="noopener noreferrer"
                           className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                         >
-                          <ExternalLink className="w-3 h-3" /> Pantalla Completa
+                          <ExternalLink className="w-3 h-3" /> Abrir Directo
                         </a>
                       )}
                       {selectedResource.downloadable !== false && (
@@ -9729,8 +10008,19 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     </div>
                   </div>
 
-                  {/* PDF Content Frame or HTML Data Viewer */}
-                  {selectedResource.url && selectedResource.url.endsWith('.pdf') ? (
+                  {(selectedResource.url?.split('?')[0].toLowerCase().endsWith('.pdf') || selectedResource.fileDataUrl?.startsWith('data:application/pdf')) && (
+                    <div className="bg-blue-950/60 border-b border-blue-500/30 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-blue-200">
+                      <span>📱 ¿En tu teléfono no se muestra el visor integrado? Toca descargar o abrir directo para verlo en tu lector nativo.</span>
+                      <button
+                        onClick={() => handleDownload(selectedResource)}
+                        className="bg-blue-600 hover:bg-blue-500 text-white font-bold px-2.5 py-1 rounded-lg cursor-pointer shrink-0"
+                      >
+                        Descargar ahora
+                      </button>
+                    </div>
+                  )}
+
+                  {selectedResource.url && selectedResource.url.split('?')[0].toLowerCase().endsWith('.pdf') ? (
                     <div className="w-full h-[650px] md:h-[800px] bg-slate-900 border-b border-slate-800 relative">
                       <iframe
                         src={selectedResource.url}
@@ -9747,9 +10037,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                       />
                     </div>
                   ) : (
-                    /* High-Fidelity Rendered PDF Paper View */
                     <div className="p-6 md:p-10 bg-slate-100 text-slate-900 font-serif space-y-6 shadow-inner rounded-b-3xl">
-                      {/* Document Sheet Header */}
                       <div className="border-b-2 border-slate-900 pb-4 flex justify-between items-start">
                         <div>
                           <p className="text-[10px] font-sans font-black tracking-widest text-slate-500 uppercase">
@@ -9769,7 +10057,6 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                         </div>
                       </div>
 
-                      {/* Main Text Content */}
                       <div className="text-sm leading-relaxed text-slate-800 space-y-4 font-sans">
                         <p className="font-bold text-slate-900 text-base">
                           Resumen Técnico y Pautas de Aplicación Perioperatoria:
@@ -9785,7 +10072,6 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                         </div>
                       </div>
 
-                      {/* PDF Sheet Footer */}
                       <div className="pt-4 border-t border-slate-300 flex items-center justify-between text-[11px] font-sans text-slate-500 font-semibold">
                         <span>AnestesiaPro Medical Guidelines</span>
                         <span>Formato Digital Oficial PDF • Documento Completo</span>
@@ -9794,28 +10080,82 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                   )}
                 </div>
               ) : (
-                /* 6. GENERIC UPLOADED FILE VIEWER */
-                <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 max-w-3xl mx-auto space-y-5 text-center">
-                  <div className="w-16 h-16 rounded-2xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center mx-auto shadow-lg">
-                    <FileText className="w-8 h-8" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-black text-white">{selectedResource.title}</h3>
-                    <p className="text-xs text-slate-400 mt-1">{selectedResource.fileName || 'Archivo adjunto'}</p>
-                  </div>
-                  {selectedResource.description && (
-                    <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-xs sm:text-sm text-slate-300 leading-relaxed text-left whitespace-pre-line">
-                      {selectedResource.description}
+                /* 6. OFFICE (PPTX, DOCX, XLSX), TEXT & ARCHIVE VIEWER */
+                (() => {
+                  const extLow = (selectedResource.fileExtension || '').toLowerCase();
+                  const isPpt = ['ppt', 'pptx', 'key', 'odp'].includes(extLow) || selectedResource.category === 'presentacion';
+                  const isWord = ['doc', 'docx', 'rtf', 'odt'].includes(extLow);
+                  const isExcel = ['xls', 'xlsx', 'csv', 'ods'].includes(extLow);
+                  const isTxt = ['txt', 'md', 'csv'].includes(extLow);
+                  let decodedTextPreview: string | null = null;
+                  if (isTxt && selectedResource.fileDataUrl && selectedResource.fileDataUrl.startsWith('data:')) {
+                    try {
+                      const b64 = selectedResource.fileDataUrl.split(',')[1];
+                      if (b64) {
+                        decodedTextPreview = decodeURIComponent(escape(atob(b64))).slice(0, 12000);
+                      }
+                    } catch {
+                      decodedTextPreview = null;
+                    }
+                  }
+                  const formatTitle = isPpt
+                    ? 'Presentación / Diapositivas'
+                    : isWord
+                    ? 'Documento Word / Texto Clínico'
+                    : isExcel
+                    ? 'Hoja de Cálculo / Datos Clínicos'
+                    : isTxt
+                    ? 'Documento de Texto'
+                    : 'Archivo / Paquete Descargable';
+
+                  return (
+                    <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 max-w-3xl mx-auto space-y-5 text-center shadow-2xl">
+                      <div className="w-16 h-16 rounded-2xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 flex items-center justify-center mx-auto shadow-lg">
+                        {isPpt ? <Presentation className="w-8 h-8 text-purple-300" /> : isWord ? <FileText className="w-8 h-8 text-blue-300" /> : <Archive className="w-8 h-8 text-cyan-300" />}
+                      </div>
+                      <div>
+                        <span className="inline-block bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full mb-2">
+                          {formatTitle} • .{extLow ? extLow.toUpperCase() : 'FILE'}
+                        </span>
+                        <h3 className="text-lg font-black text-white">{selectedResource.title}</h3>
+                        <p className="text-xs text-slate-400 mt-1">
+                          {selectedResource.fileName || 'Archivo adjunto'} {selectedResource.fileSize ? `• ${selectedResource.fileSize}` : ''}
+                        </p>
+                      </div>
+                      {selectedResource.description && (
+                        <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 text-xs sm:text-sm text-slate-300 leading-relaxed text-left whitespace-pre-line">
+                          {selectedResource.description}
+                        </div>
+                      )}
+                      {decodedTextPreview && (
+                        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-xs font-mono text-emerald-200 leading-relaxed text-left whitespace-pre-wrap max-h-72 overflow-y-auto">
+                          {decodedTextPreview}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                          onClick={() => handleDownload(selectedResource)}
+                          className="bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs px-6 py-3 rounded-xl shadow-lg inline-flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>Descargar {selectedResource.fileExtension ? `.${selectedResource.fileExtension.toUpperCase()}` : 'Archivo'}</span>
+                        </button>
+                        {selectedResource.url && (
+                          <a
+                            href={selectedResource.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => recordDownload(selectedResource.id)}
+                            className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs px-5 py-3 rounded-xl inline-flex items-center gap-2 transition-all"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                            <span>Abrir en App Externa</span>
+                          </a>
+                        )}
+                      </div>
                     </div>
-                  )}
-                  <button
-                    onClick={() => handleDownload(selectedResource)}
-                    className="bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs px-6 py-3 rounded-xl shadow-lg inline-flex items-center gap-2 cursor-pointer transition-all active:scale-95"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Descargar {selectedResource.fileExtension ? `.${selectedResource.fileExtension.toUpperCase()}` : 'Archivo'}</span>
-                  </button>
-                </div>
+                  );
+                })()
               )}
 
               {/* Tags */}
@@ -9831,7 +10171,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
               )}
 
               {/* External Web Link or PDF Download Section */}
-              {selectedResource.url && selectedResource.url.endsWith('.pdf') ? (
+              {selectedResource.url && selectedResource.url.split('?')[0].toLowerCase().endsWith('.pdf') ? (
                 <div className="bg-gradient-to-r from-slate-950 via-blue-950 to-slate-900 border border-blue-500/40 rounded-2xl p-4 md:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xl">
                   <div className="flex items-center gap-3">
                     <div className="p-3 bg-blue-500/20 text-blue-300 rounded-2xl border border-blue-400/30 shrink-0">
@@ -9880,10 +10220,10 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     </div>
                     <div>
                       <p className="text-xs font-black text-emerald-300 uppercase tracking-wider flex items-center gap-1.5">
-                        <span>Enlace Web Oficial / Fuente Original</span>
+                        <span>Enlace / Archivo Original en Nube</span>
                       </p>
                       <p className="text-xs text-slate-200 mt-0.5 font-mono break-all line-clamp-1">
-                        {selectedResource.url}
+                        {selectedResource.fileName || selectedResource.url}
                       </p>
                     </div>
                   </div>
@@ -9894,14 +10234,14 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     onClick={() => recordDownload(selectedResource.id)}
                     className="w-full sm:w-auto bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-xs px-6 py-3 rounded-xl shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer shrink-0"
                   >
-                    <span>Abrir Sitio Web Oficial</span>
+                    <span>Abrir Archivo / Enlace</span>
                     <ExternalLink className="w-4 h-4" />
                   </a>
                 </div>
               ) : null}
 
-              {/* Download Footer (For generated or base64 files) */}
-              {selectedResource.downloadable !== false && (!selectedResource.url || !selectedResource.url.endsWith('.pdf')) && (
+              {/* Download Footer */}
+              {selectedResource.downloadable !== false && (!selectedResource.url || !selectedResource.url.split('?')[0].toLowerCase().endsWith('.pdf')) && (
                 <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
                   <div className="flex items-center gap-3 w-full sm:w-auto">
                     <div className="p-3 bg-gradient-to-br from-cyan-500 to-blue-600 text-slate-950 rounded-2xl shadow-md shrink-0">
@@ -9986,10 +10326,10 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
               <div>
                 <label className="block text-xs font-bold text-slate-200 mb-1.5 flex items-center justify-between">
                   <span>Seleccionar o Arrastrar Archivos (Puedes elegir varios al mismo tiempo) *</span>
-                  <span className="text-[11px] text-cyan-400 font-extrabold">JPG, PNG, PDF, MP4, PPTX, ZIP</span>
+                  <span className="text-[11px] text-cyan-400 font-extrabold">JPG, PNG, SVG, GIF, PDF, MP4, PPTX, DOCX, XLSX, MP3, ZIP</span>
                 </label>
 
-                <div 
+                <div
                   onDragOver={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -10007,7 +10347,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     type="file"
                     id="multi-file-upload"
                     multiple
-                    accept="image/*,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.heic,.heif,.avif,.tiff,.mp4,.mov,.pptx,.ppt,.docx,.doc,.txt,.zip,.rar"
+                    accept="image/*,video/*,audio/*,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,.heic,.heif,.avif,.tiff,.mp4,.mov,.webm,.m4v,.avi,.mkv,.mp3,.wav,.m4a,.ogg,.pptx,.ppt,.key,.docx,.doc,.xlsx,.xls,.csv,.txt,.rtf,.odt,.zip,.rar,.7z"
                     onChange={(e) => {
                       if (e.target.files && e.target.files.length > 0) {
                         handleFilesSelected(e.target.files);
@@ -10450,7 +10790,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                   {isBatchUploading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin text-cyan-200" />
-                      <span>Transmitiendo al servidor público...</span>
+                      <span>{compressingProgress || 'Publicando y respaldando en la nube...'}</span>
                     </>
                   ) : (
                     <>

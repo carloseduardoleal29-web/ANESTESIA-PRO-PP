@@ -6,23 +6,33 @@ service cloud.firestore {
       return request.resource.data;
     }
 
+    function isValidMapPayload() {
+      return request.resource.data is map;
+    }
+
+    // Sonda de verificación de conexión inicial de la app
+    match /test/connection {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // Colecciones de médicos registrados en AnestesiaPro
     match /usuarios_anestesiapro/{userId} {
       allow read: if true;
-      allow create, update: if true;
-      allow delete: if false;
+      allow create, update: if isValidMapPayload();
+      allow delete: if true;
     }
 
     match /registered_users/{userId} {
       allow read: if true;
-      allow create, update: if true;
-      allow delete: if false;
+      allow create, update: if isValidMapPayload();
+      allow delete: if true;
     }
 
     match /medicos_registrados/{userId} {
       allow read: if true;
-      allow create, update: if true;
-      allow delete: if false;
+      allow create, update: if isValidMapPayload();
+      allow delete: if true;
     }
 
     // Colección de recursos de educación continua sincronizados
@@ -42,27 +52,27 @@ service cloud.firestore {
     // Colección de suscripciones Web Push para notificaciones
     match /push_subscriptions/{subId} {
       allow read: if true;
-      allow create, update: if true;
-      allow delete: if false;
+      allow create, update: if isValidMapPayload();
+      allow delete: if true;
     }
 
     // Colección de notificaciones y difusiones push
     match /notificaciones_anestesiapro/{notifId} {
       allow read: if true;
-      allow create, update: if true;
+      allow create, update: if isValidMapPayload();
       allow delete: if false;
     }
 
     match /notifications/{notifId} {
       allow read: if true;
-      allow create, update: if true;
+      allow create, update: if isValidMapPayload();
       allow delete: if false;
     }
 
-    // Colección de eventos de auditoría y actividad
+    // Colección de eventos de auditoría y actividad (solo lectura y creación inmutable)
     match /eventos_anestesiapro/{eventId} {
       allow read: if true;
-      allow create: if true;
+      allow create: if isValidMapPayload();
       allow update, delete: if false;
     }
 

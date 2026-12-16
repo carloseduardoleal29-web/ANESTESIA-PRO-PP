@@ -470,51 +470,99 @@ export const generatePreanesthesiaPdfDocument = (
   y = section7Top;
   addSectionHeader('7. CONFORMIDAD MÉDICO LEGAL, FIRMAS Y MATRÍCULAS', y);
 
-  // Configuración de escala y tamaño de firma del médico (mucho más grande, nítida y 100% legible)
-  const scale = formData.doctorSignatureScale || 'extraLarge';
-  const zoomFactor = typeof formData.doctorSignatureZoom === 'number' && formData.doctorSignatureZoom > 0 
-    ? formData.doctorSignatureZoom / 100 
+  // Configuración de escala y tamaño de firma del médico respetando proporción real e índice de zoom
+  const scale = formData.doctorSignatureScale || 'normal';
+  const zoomFactor = typeof formData.doctorSignatureZoom === 'number' && formData.doctorSignatureZoom > 0
+    ? formData.doctorSignatureZoom / 100
     : 1.0;
 
-  let baseSigW = 80;
-  let baseSigH = 19.5;
-  if (scale === 'jumbo' || scale === 'gigante') {
-    baseSigW = 86;
-    baseSigH = 22.0;
-  } else if (scale === 'extraLarge') {
-    baseSigW = 80;
-    baseSigH = 19.5;
-  } else if (scale === 'large') {
-    baseSigW = 74;
-    baseSigH = 17.5;
+  let baseMaxW = 38;
+  let baseMaxH = 11.5;
+  if (scale === 'small') {
+    baseMaxW = 26;
+    baseMaxH = 8.0;
   } else if (scale === 'normal') {
-    baseSigW = 62;
-    baseSigH = 14.5;
+    baseMaxW = 36;
+    baseMaxH = 11.0;
+  } else if (scale === 'large') {
+    baseMaxW = 48;
+    baseMaxH = 14.5;
+  } else if (scale === 'extraLarge') {
+    baseMaxW = 58;
+    baseMaxH = 17.5;
+  } else if (scale === 'jumbo' || scale === 'gigante') {
+    baseMaxW = 68;
+    baseMaxH = 20.0;
   }
 
-  const docSigW = Math.min(88, Math.max(50, Math.round(baseSigW * zoomFactor * 10) / 10));
-  const docSigH = Math.min(22.5, Math.max(12, Math.round(baseSigH * zoomFactor * 10) / 10));
-
-  const sigLineY = 260.0; // Línea de firma bajada estratégicamente para brindar 18.2 mm de altura vertical limpia
-  const docSigX = 12 + (82 - docSigW) / 2;
-  const docSigY = sigLineY - 0.5 - docSigH;
+  const sigLineY = 260.0;
 
   const getImgFormat = (dataUrl: string): 'PNG' | 'JPEG' => {
     const lower = dataUrl.slice(0, 40).toLowerCase();
     return lower.includes('image/jpeg') || lower.includes('image/jpg') ? 'JPEG' : 'PNG';
   };
 
-  // Renderizar Firma Manuscrita Digital del Doctor si existe (Grande y 100% legible)
-  if (formData.doctorSignatureDataUrl) {
+  const computeSigDimensions = (maxSlotW: number, maxSlotH: number) => {
+    const targetMaxW = Math.min(maxSlotW, Math.max(14, baseMaxW * zoomFactor));
+    const targetMaxH = Math.min(maxSlotH, Math.max(5.5, baseMaxH * zoomFactor));
+    let ratio = 2.6;
     try {
-      doc.addImage(formData.doctorSignatureDataUrl, getImgFormat(formData.doctorSignatureDataUrl), docSigX, docSigY, docSigW, docSigH);
+      if (formData.doctorSignatureDataUrl) {
+        const props = doc.getImageProperties(formData.doctorSignatureDataUrl);
+        if (props?.width && props?.height) {
+          ratio = props.width / props.height;
+        }
+      }
+    } catch {}
+    let w = targetMaxW;
+    let h = w / ratio;
+    if (h > targetMaxH) {
+      h = targetMaxH;
+      w = h * ratio;
+    }
+    return { w: Math.round(w * 10) / 10, h: Math.round(h * 10) / 10 };
+  };
+
+  // Renderizar Firma Manuscrita Digital y Sello Profesional Digital del Especialista (Lado a lado, estrictamente sin superponerse)
+  if (formData.doctorSignatureDataUrl && formData.doctorStampDataUrl) {
+    try {
+      const { w: sigW, h: sigH } = computeSigDimensions(40, 19.5);
+      const sigX = 12 + (40 - sigW) / 2;
+      const sigY = sigLineY - 0.5 - sigH;
+      doc.addImage(formData.doctorSignatureDataUrl, getImgFormat(formData.doctorSignatureDataUrl), sigX, sigY, sigW, sigH);
+
+      let ratio = 2.2;
+      try {
+        const props = doc.getImageProperties(formData.doctorStampDataUrl);
+        if (props?.width && props?.height) {
+          ratio = props.width / props.height;
+        }
+      } catch {}
+
+      const maxStampW = 39;
+      const maxStampH = 19.5;
+      let stampW = maxStampW;
+      let stampH = stampW / ratio;
+      if (stampH > maxStampH) {
+        stampH = maxStampH;
+        stampW = stampH * ratio;
+      }
+      const stampX = 54 + (40 - stampW) / 2; // Estrictamente al lado de la firma (X >= 54), sin superposición
+      const stampY = sigLineY - 0.5 - stampH;
+      doc.addImage(formData.doctorStampDataUrl, getImgFormat(formData.doctorStampDataUrl), stampX, stampY, stampW, stampH);
+    } catch (e) {
+      console.warn('Could not add side-by-side signature and stamp:', e);
+    }
+  } else if (formData.doctorSignatureDataUrl) {
+    try {
+      const { w: sigW, h: sigH } = computeSigDimensions(82, 20.5);
+      const docSigX = 12 + (82 - sigW) / 2;
+      const docSigY = sigLineY - 0.5 - sigH;
+      doc.addImage(formData.doctorSignatureDataUrl, getImgFormat(formData.doctorSignatureDataUrl), docSigX, docSigY, sigW, sigH);
     } catch (e) {
       console.warn('Could not add doctor signature to PDF:', e);
     }
-  }
-
-  // Renderizar Sello Profesional Digital del Especialista si existe (respetando proporción real)
-  if (formData.doctorStampDataUrl) {
+  } else if (formData.doctorStampDataUrl) {
     try {
       let ratio = 2.2;
       try {
@@ -524,18 +572,13 @@ export const generatePreanesthesiaPdfDocument = (
         }
       } catch {}
 
-      const maxBoxW = formData.doctorSignatureDataUrl ? 38 : 46;
-      const maxBoxH = formData.doctorSignatureDataUrl ? 18.5 : 20.5;
-      let stampW = maxBoxW;
+      let stampW = 46;
       let stampH = stampW / ratio;
-      if (stampH > maxBoxH) {
-        stampH = maxBoxH;
+      if (stampH > 20.5) {
+        stampH = 20.5;
         stampW = stampH * ratio;
       }
-
-      const stampX = formData.doctorSignatureDataUrl
-        ? Math.min(94 - stampW, Math.max(50, docSigX + docSigW - stampW * 0.45))
-        : (12 + (82 - stampW) / 2);
+      const stampX = 12 + (82 - stampW) / 2;
       const stampY = sigLineY - 0.5 - stampH;
       doc.addImage(formData.doctorStampDataUrl, getImgFormat(formData.doctorStampDataUrl), stampX, stampY, stampW, stampH);
     } catch (e) {

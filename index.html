@@ -1,7 +1,8 @@
 <!doctype html>
-<html lang="es" class="dark">
+<html lang="es" translate="no" class="dark notranslate">
   <head>
     <meta charset="UTF-8" />
+    <meta name="google" content="notranslate" />
     <script>
       // Filter benign Vite websocket disconnection logs in AI Studio preview environment
       (function() {
@@ -14,13 +15,13 @@
         };
       })();
     </script>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, shrink-to-fit=no, interactive-widget=resizes-content" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <!-- Auto-Framing & Mobile Viewport Engine: Guarantees 100% pixel-perfect framing without requiring desktop-mode toggle -->
     <script>
       (function() {
         function autoFrameDevice() {
           var viewportMeta = document.querySelector('meta[name="viewport"]');
-          var targetConfig = 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, shrink-to-fit=no, interactive-widget=resizes-content';
+          var targetConfig = 'width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content';
           if (viewportMeta && viewportMeta.getAttribute('content') !== targetConfig) {
             viewportMeta.setAttribute('content', targetConfig);
           }
@@ -76,6 +77,10 @@
     <meta name="twitter:title" content="AnestesiaPro - Suite Anestésica Clínica" />
     <meta name="twitter:description" content="Aplicación clínica para anestesiólogos y residentes: evaluación preanestésica, calculadoras de dosis, vía aérea y protocolos 100% offline." />
     <meta name="twitter:image" content="https://anestesiapro.ai.studio/og_banner.jpg?v=6" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Allura&family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Great+Vibes&family=Homemade+Apple&family=Pacifico&family=Parisienne&family=Pinyon+Script&family=Playball&family=Sacramento&family=Satisfy&display=swap" rel="stylesheet" />
 
     <title>AnestesiaPro - Suite Anestésica Clínica</title>
   </head>

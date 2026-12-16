@@ -17,6 +17,7 @@ import { isUserEliteActive } from '../../lib/userRegistrationService';
 import { EliteAccessGate } from '../EliteAccessGate';
 import { CalculatorShareBanner } from './CalculatorShareBanner';
 import { ModuleErrorBoundary } from '../ErrorBoundary';
+import { useTranslation } from '../../lib/i18nService';
 
 import pediatricCalcImg from '../../assets/images/pediatric_calc_cover_1793321097040.jpg';
 import mablBloodImg from '../../assets/images/mabl_blood_cover_1793321112499.jpg';
@@ -66,6 +67,7 @@ interface MedicalCalculatorsEliteModuleProps {
 export const MedicalCalculatorsEliteModule: React.FC<MedicalCalculatorsEliteModuleProps> = ({
   initialCalculatorKey
 }) => {
+  const { t } = useTranslation();
   const [unlockedState, setUnlockedState] = useState(false);
 
   const [activeKey, setActiveKey] = useState<CalculatorKey>(() => {
@@ -363,7 +365,7 @@ export const MedicalCalculatorsEliteModule: React.FC<MedicalCalculatorsEliteModu
             </div>
             <h2 className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
               <Calculator className="w-5 h-5 text-cyan-400" />
-              Calculadoras Clínicas Especializadas
+              {t('eliteCalcModuleTitle')}
             </h2>
           </div>
 
@@ -509,7 +511,7 @@ export const MedicalCalculatorsEliteModule: React.FC<MedicalCalculatorsEliteModu
                 className="flex items-center gap-2 text-xs font-black text-cyan-400 hover:text-cyan-300 transition-all cursor-pointer bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800 hover:border-cyan-500/50 shrink-0"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
-                <span>← Ver Todas las Calculadoras ({allCalculators.length})</span>
+                <span>{t('eliteCalcBackOverview')} ({allCalculators.length})</span>
               </button>
 
               {/* QUICK DIRECT SELECTOR DROPDOWN */}

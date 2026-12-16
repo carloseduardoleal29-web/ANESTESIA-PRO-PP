@@ -11,6 +11,7 @@ import {
   MessageSquare
 } from 'lucide-react';
 import { getCanonicalAppOrigin, SHORT_APP_URL } from '../lib/statsService';
+import { useTranslation } from '../lib/i18nService';
 
 export interface ShareData {
   title?: string;
@@ -31,6 +32,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   onClose,
   shareData
 }) => {
+  const { t } = useTranslation();
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
   const [showQr, setShowQr] = useState(false);
@@ -149,7 +151,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               <Share2 className="w-4 h-4" />
             </span>
             <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">
-              Compartir Enlace
+              {t('shareModalTitle')}
             </h3>
           </div>
           <p className="text-xs font-bold text-cyan-300">
@@ -180,7 +182,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               }`}
             >
               {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedLink ? 'Copiado' : 'Copiar'}</span>
+              <span>{copiedLink ? t('waCopied') : t('waCopy')}</span>
             </button>
           </div>
         </div>
@@ -197,7 +199,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.664-.699c.971.54 1.83.822 2.796.823h.001c3.182 0 5.768-2.587 5.769-5.766.001-3.182-2.585-5.809-5.77-5.809zm3.376 8.21c-.14.394-.813.738-1.121.78-.291.04-.664.062-1.076-.07-.251-.08-.574-.187-1.002-.372-1.802-.782-2.969-2.614-3.06-2.735-.09-.122-.738-.982-.738-1.872 0-.89.467-1.328.634-1.509.167-.181.365-.226.486-.226.121 0 .243.001.35.006.112.005.263-.042.411.314.152.366.518 1.264.563 1.355.046.091.076.198.016.319-.06.121-.091.197-.182.303-.091.106-.192.237-.274.318-.091.091-.186.19-.08.372.106.182.472.778 1.014 1.261.696.62 1.282.812 1.464.903.182.091.289.076.395-.046.106-.121.456-.532.578-.715.121-.182.243-.152.41-.091.167.061 1.064.502 1.246.593.182.091.304.137.35.213.045.076.045.441-.095.835z"/>
               <path d="M12 2C6.477 2 2 6.477 2 12c0 1.89.525 3.66 1.438 5.168L2 22l4.98-1.306A9.957 9.957 0 0012 22c5.523 0 10-4.477 10-10S17.523 2 12 2zm0 18.167c-1.637 0-3.15-.478-4.432-1.3l-.318-.204-2.964.777.791-2.89-.208-.33A8.136 8.136 0 013.833 12c0-4.503 3.664-8.167 8.167-8.167 4.503 0 8.167 3.664 8.167 8.167 0 4.503-3.664 8.167-8.167 8.167z"/>
             </svg>
-            <span>Enviar por WhatsApp</span>
+            <span>{t('shareSendWa')}</span>
             <ExternalLink className="w-3.5 h-3.5 opacity-70" />
           </a>
         </div>
@@ -246,7 +248,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             title="Abrir menú de compartir del teléfono"
           >
             <Smartphone className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Móvil</span>
+            <span>{t('shareMobile')}</span>
           </button>
         </div>
 
@@ -257,7 +259,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             className="w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-all cursor-pointer"
           >
             <QrCode className="w-3.5 h-3.5 text-cyan-400" />
-            <span>{showQr ? 'Ocultar Código QR' : 'Mostrar Código QR'}</span>
+            <span>{showQr ? t('shareHideQr') : t('shareShowQr')}</span>
           </button>
         </div>
 
@@ -265,7 +267,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         {showQr && (
           <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center space-y-2 animate-fadeIn">
             <p className="text-xs text-slate-300">
-              Escanea con la cámara del móvil:
+              {t('shareScanQr')}
             </p>
             <div className="flex justify-center p-2 bg-white rounded-xl w-fit mx-auto shadow">
               <img

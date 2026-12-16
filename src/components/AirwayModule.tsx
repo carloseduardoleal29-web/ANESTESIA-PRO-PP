@@ -21,8 +21,10 @@ import {
 } from 'lucide-react';
 import { MallampatiDiagram, CormackDiagram, VortexDiagram, PogoScaleDiagram } from './MedicalDiagrams';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
+import { useTranslation } from '../lib/i18nService';
 
 export const AirwayModule: React.FC = () => {
+  const { t } = useTranslation();
   // Active main tab in airway module
   const [activeTab, setActiveTab] = useState<'scales' | 'pharma' | 'videos'>('scales');
 
@@ -140,9 +142,9 @@ export const AirwayModule: React.FC = () => {
               <Wind className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-xl font-black text-white">Vía Aérea, Farmacología y Cortes Anatómicos</h2>
+              <h2 className="text-xl font-black text-white">{t('airwayTitle')}</h2>
               <p className="text-xs text-slate-400">
-                Escalas Predictivas, Dosis y Mecanismos de Secuencia Rápida (SRI) y Demostraciones en Video / Cortes Anatómicos
+                {t('airwaySubtitle')}
               </p>
             </div>
           </div>
@@ -157,7 +159,7 @@ export const AirwayModule: React.FC = () => {
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              <Activity className="w-3.5 h-3.5" /> Escalas e Índices
+              <Activity className="w-3.5 h-3.5" /> {t('airwayTabScales')}
             </button>
 
             <button
@@ -168,7 +170,7 @@ export const AirwayModule: React.FC = () => {
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              <Pill className="w-3.5 h-3.5 text-cyan-400" /> Fármacos SRI
+              <Pill className="w-3.5 h-3.5 text-cyan-400" /> {t('airwayTabPharma')}
             </button>
 
             <button
@@ -179,7 +181,7 @@ export const AirwayModule: React.FC = () => {
                   : 'text-slate-400 hover:text-white hover:bg-slate-900'
               }`}
             >
-              <Video className="w-3.5 h-3.5 text-rose-400" /> Videos y Cortes
+              <Video className="w-3.5 h-3.5 text-rose-400" /> {t('airwayTabVideos')}
             </button>
           </div>
         </div>
@@ -219,10 +221,9 @@ export const AirwayModule: React.FC = () => {
                     ? 'bg-slate-800 text-slate-500'
                     : 'bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 border border-indigo-500/40'
                 }`}
-                title="Desplegar todas las escalas simultáneamente"
               >
                 <ChevronDown className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Desplegar Todas</span>
+                <span>{t('airwayExpandAll')}</span>
               </button>
               <button
                 onClick={collapseAll}
@@ -231,10 +232,9 @@ export const AirwayModule: React.FC = () => {
                     ? 'bg-slate-800 text-slate-500'
                     : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
                 }`}
-                title="Recoger y cerrar todas las escalas"
               >
                 <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
-                <span>Recoger Todas</span>
+                <span>{t('airwayCollapseAll')}</span>
               </button>
             </div>
           </div>
@@ -247,7 +247,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  🧮 EGRI: Índice Multivariado de El-Ganzouri
+                  🧮 {t('airwayEgriTitle')}
                 </span>
                 <span className="bg-indigo-950/60 text-indigo-300 border border-indigo-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
                   Predicción VAD (0 - 14 pts)
@@ -496,7 +496,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  👅 Clasificación de Mallampati Modificada (Samsoon & Young)
+                  👅 {t('airwayMallampatiTitle')}
                 </span>
                 <span className="bg-indigo-950/60 text-indigo-300 border border-indigo-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
                   Orofaríngea (Clases I - IV)
@@ -555,7 +555,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  📏 Predictores Clínicos & Distancias Anatómicas
+                  📏 {t('airwayDistancesTitle')}
                 </span>
                 <span className="bg-slate-800 text-cyan-300 text-[10px] font-bold px-2 py-0.5 rounded-md border border-slate-700">
                   Patil-Aldreti, Savva, Interincisivos, ULBT & Bellhouse
@@ -628,7 +628,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  🎭 Escala de Ventilación con Mascarilla Facial (Han)
+                  🎭 {t('airwayHanTitle')}
                 </span>
                 <span className="bg-slate-800 text-cyan-300 text-[10px] font-bold px-2 py-0.5 rounded-md border border-slate-700">
                   Grados I - IV
@@ -675,7 +675,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  👁️ Clasificación Laringoscópica de Cormack-Lehane
+                  👁️ {t('airwayCormackTitle')}
                 </span>
                 <span className="bg-slate-800 text-cyan-300 text-[10px] font-bold px-2 py-0.5 rounded-md border border-slate-700">
                   Visión Glótica (Grados I - IV)
@@ -723,7 +723,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  🎯 Escala POGO (Percentage of Glottic Opening)
+                  🎯 {t('airwayPogoTitle')}
                 </span>
                 <span className="bg-cyan-950/60 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
                   Apertura Glótica (0 - 100%)
@@ -757,7 +757,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  🏥 Score MACOCHA (Vía Aérea Difícil en UCI / Paciente Crítico)
+                  🏥 {t('airwayMacochaTitle')}
                 </span>
                 <span className="bg-rose-950 text-rose-300 border border-rose-500/40 text-[10px] font-black px-2 py-0.5 rounded-md uppercase">
                   Paciente Crítico (0 - 12 pts)
@@ -826,7 +826,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  🌀 Algoritmo de Rescate: Enfoque Vórtex (Vortex Approach)
+                  🌀 {t('airwayVortexTitle')}
                 </span>
                 <span className="bg-indigo-950/60 text-indigo-300 border border-indigo-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
                   Modelo Cognitivo de Crisis
@@ -873,7 +873,7 @@ export const AirwayModule: React.FC = () => {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-                  🚨 Protocolo DAS (Difficult Airway Society: Planes A, B, C y D)
+                  🚨 {t('airwayDasTitle')}
                 </span>
                 <span className="bg-blue-950/60 text-blue-300 border border-blue-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
                   Guía de Intubación Difícil No Prevista
@@ -933,22 +933,22 @@ export const AirwayModule: React.FC = () => {
               <div>
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
                   <Pill className="w-5 h-5 text-cyan-400" />
-                  Farmacología Detallada de Vía Aérea y Secuencia de Intubación Rápida (SRI)
+                  {t('airwayPharmaTitle')}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Mecanismos de acción completos, posología de inducción/SRI, onset, duración y perlas clínicas avanzadas
+                  {t('airwaySubtitle')}
                 </p>
               </div>
 
               {/* Filter Pills */}
-              <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold">
+              <div className="flex flex-wrap bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold">
                 <button
                   onClick={() => setPharmaFilter('all')}
                   className={`px-3 py-1.5 rounded-lg transition-all ${
                     pharmaFilter === 'all' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Todos
+                  {t('airwayPharmaAll')}
                 </button>
                 <button
                   onClick={() => setPharmaFilter('neuromuscular')}
@@ -956,7 +956,7 @@ export const AirwayModule: React.FC = () => {
                     pharmaFilter === 'neuromuscular' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Relajantes Musculares
+                  {t('airwayPharmaNmba')}
                 </button>
                 <button
                   onClick={() => setPharmaFilter('hypnotics')}
@@ -964,7 +964,7 @@ export const AirwayModule: React.FC = () => {
                     pharmaFilter === 'hypnotics' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Inductores / Hipnóticos
+                  {t('airwayPharmaHypnotics')}
                 </button>
                 <button
                   onClick={() => setPharmaFilter('adjuvants')}
@@ -972,7 +972,7 @@ export const AirwayModule: React.FC = () => {
                     pharmaFilter === 'adjuvants' ? 'bg-cyan-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Coadyuvantes
+                  {t('airwayPharmaAdjuvants')}
                 </button>
               </div>
             </div>
@@ -1260,7 +1260,7 @@ export const AirwayModule: React.FC = () => {
               <div>
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
                   <Video className="w-5 h-5 text-rose-400" />
-                  Demostración Visual de Cortes Anatómicos y Procedimientos de Vía Aérea
+                  {t('airwayVideosTitle')}
                 </h3>
                 <p className="text-xs text-slate-400">
                   Visualizaciones estructuradas, anatomía laríngea, cortes quirúrgicos y reproductor de video clínico

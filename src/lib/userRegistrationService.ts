@@ -1,12 +1,98 @@
-import { RegisteredUser, ElitePlanConfig, RegistrationStatsSummary } from '../types/user';
-import { db, doc, setDoc, getDocs, collection, deleteDoc, getDoc, serverTimestamp } from './firebase';
+import { RegisteredUser, ElitePlanConfig, RegistrationStatsSummary, InstallSource, AppLanguage } from '../types/user';
+import { db, doc, setDoc, getDocs, collection, deleteDoc, getDoc, query, where, orderBy, limit, startAfter, getCountFromServer, serverTimestamp } from './firebase';
 import { resolveAppUrl } from './statsService';
 import { getCurrentPushEndpoint } from './pushNotificationService';
 
-export type { RegisteredUser, ElitePlanConfig, RegistrationStatsSummary };
+export type { RegisteredUser, ElitePlanConfig, RegistrationStatsSummary, InstallSource, AppLanguage };
 
 const USER_STORAGE_KEY = 'anestesiapro_registered_user';
 const USER_PROMPT_DISMISSED_KEY = 'anestesiapro_user_reg_dismissed_v1';
+const PENDING_CLOUD_SYNC_KEY = 'anestesiapro_pending_cloud_sync_v1';
+const LAST_ACTIVE_HEARTBEAT_KEY = 'anestesiapro_last_active_heartbeat_v1';
+const APP_VERSION = '2026.2';
+const HEARTBEAT_TTL_MS = 24 * 60 * 60 * 1000;
+const CLIENT_CACHE_TTL_MS = 3 * 60 * 1000;
+
+let clientUserFirestoreQuotaUntil = 0;
+let clientUsersCache: {
+  timestamp: number;
+  users: RegisteredUser[];
+  stats: RegistrationStatsSummary;
+  lastDocSnapshot: any;
+  hasMore: boolean;
+} | null = null;
+
+export function invalidateRegisteredUsersCache(): void {
+  clientUsersCache = null;
+}
+
+export function detectInstallSource(): InstallSource {
+  if (typeof window === 'undefined') return 'web';
+  try {
+    const referrer = (document.referrer || '').toLowerCase();
+    const ua = (navigator.userAgent || '').toLowerCase();
+    const search = (window.location.search || '').toLowerCase();
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true;
+
+    if (
+      referrer.includes('android-app://') ||
+      search.includes('source=play_store') ||
+      search.includes('utm_source=playstore') ||
+      (ua.includes('android') && (ua.includes('; wv)') || isStandalone) && localStorage.getItem('anestesiapro_play_store_twa') === 'true')
+    ) {
+      try { localStorage.setItem('anestesiapro_play_store_twa', 'true'); } catch {}
+      return 'play_store';
+    }
+    if (isStandalone || localStorage.getItem('anestesiapro_pwa_standalone_recorded') === 'true') {
+      return 'pwa';
+    }
+  } catch {}
+  return 'web';
+}
+
+export function detectAppLanguage(): AppLanguage {
+  if (typeof window === 'undefined') return 'es';
+  try {
+    const stored = (localStorage.getItem('anestesiapro_language') || '').toLowerCase();
+    if (stored === 'en' || stored === 'pt' || stored === 'es') return stored;
+    const navLang = (navigator.language || 'es').toLowerCase();
+    if (navLang.startsWith('en')) return 'en';
+    if (navLang.startsWith('pt')) return 'pt';
+  } catch {}
+  return 'es';
+}
+
+function pickBestElitePlan(a?: ElitePlanConfig, b?: ElitePlanConfig): ElitePlanConfig {
+  if (a?.status === 'active') return a;
+  if (b?.status === 'active') return b;
+  if (a?.status === 'pending') return a;
+  if (b?.status === 'pending') return b;
+  return a || b || {
+    status: 'inactive',
+    planType: 'standard',
+    expiresAt: 'Plan Estándar Gratuito'
+  };
+}
+
+function setPendingCloudSyncFlag(pending: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (pending) {
+      localStorage.setItem(PENDING_CLOUD_SYNC_KEY, 'true');
+    } else {
+      localStorage.removeItem(PENDING_CLOUD_SYNC_KEY);
+    }
+  } catch {}
+}
+
+export function hasPendingCloudSync(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(PENDING_CLOUD_SYNC_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 // Available countries with medical flags for convenient selection
 export const SUPPORTED_COUNTRIES = [
@@ -117,17 +203,93 @@ function getPermanentCookie(name: string): string | null {
   }
 }
 
+export function isCarlosAdminUser(user?: Partial<RegisteredUser> | null): boolean {
+  if (!user || typeof user !== 'object') return false;
+  const id = String(user.id || '').toLowerCase().trim();
+  const email = String(user.email || '').toLowerCase().trim();
+  const cedulaDigits = String(user.idNumber || '').replace(/[^0-9]/g, '');
+  const phoneDigits = String(user.phone || '').replace(/[^0-9]/g, '');
+  const role = String(user.role || '').toLowerCase().trim();
+
+  return Boolean(
+    id === 'usr_carlos_leal_admin' ||
+    role === 'admin' ||
+    user.isAdmin === true ||
+    email === 'carloseduardoleal29@gmail.com' ||
+    email === 'carlos.leal@anestesiapro.com' ||
+    email.includes('carloseduardoleal') ||
+    cedulaDigits === '15489288' ||
+    (phoneDigits.length >= 10 && phoneDigits.endsWith('4243291438'))
+  );
+}
+
+export function persistAuthorAdminFlags(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('anestesiapro_is_author_admin', 'true');
+    localStorage.setItem('anestesiapro_author_admin', 'true');
+    localStorage.setItem('anestesiapro_pin_authorized', 'true');
+    localStorage.setItem('anestesiapro_admin_mode', 'true');
+    localStorage.setItem('anestesiapro_admin_pin_verified', 'true');
+    sessionStorage.setItem('anestesiapro_author_session', 'true');
+    sessionStorage.setItem('anestesiapro_pin_authorized', 'true');
+    setPermanentCookie('anestesiapro_is_author_admin', 'true');
+    setPermanentCookie('anestesiapro_pin_authorized', 'true');
+    (window as any).__ANESTESIAPRO_IS_ADMIN__ = true;
+  } catch {}
+}
+
+function buildMasterCarlosProfile(base?: Partial<RegisteredUser> | null): RegisteredUser {
+  return {
+    ...(base || {}),
+    id: 'usr_carlos_leal_admin',
+    fullName: base?.fullName && base.fullName.toLowerCase().includes('carlos') ? base.fullName : 'Dr. Carlos Eduardo Leal',
+    idNumber: base?.idNumber && base.idNumber.replace(/[^0-9]/g, '') === '15489288' ? base.idNumber : 'V-15.489.288',
+    email: 'carloseduardoleal29@gmail.com',
+    country: base?.country || '🇻🇪 Venezuela',
+    specialty: base?.specialty || 'Médico Especialista en Anestesiología y Reanimación',
+    subspecialty: base?.subspecialty || 'Anestesiología Cardiovascular y TIVA',
+    workplace: base?.workplace || 'Maracay, Edo. Aragua',
+    phone: base?.phone || '+584243291438',
+    medicalLicenseNumber: base?.medicalLicenseNumber || 'MPPS-84920',
+    collegeRegistration: base?.collegeRegistration || 'CM-4521',
+    role: 'admin',
+    isAdmin: true,
+    registeredAt: base?.registeredAt || '2026-10-01T00:00:00.000Z',
+    lastActiveAt: new Date().toISOString(),
+    device: base?.device || 'Smartphone / Web (Autor y Fundador)',
+    elitePlan: {
+      status: 'active',
+      planType: 'lifetime',
+      activatedAt: base?.elitePlan?.activatedAt || '2026-10-01T00:00:00.000Z',
+      expiresAt: 'Permanente (Autor y Fundador)'
+    }
+  };
+}
+
 /**
  * Gets the current registered user profile saved in this device's storage
  */
 export function getStoredUserProfile(): RegisteredUser | null {
   if (typeof window === 'undefined') return null;
   try {
+    const normalizeIfAdmin = (candidate: RegisteredUser): RegisteredUser => {
+      if (isCarlosAdminUser(candidate)) {
+        const master = buildMasterCarlosProfile(candidate);
+        persistAuthorAdminFlags();
+        try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(master)); } catch {}
+        return master;
+      }
+      return candidate;
+    };
+
     // 1. Primary: localStorage
     const raw = localStorage.getItem(USER_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && parsed.fullName) return parsed as RegisteredUser;
+      if (parsed && typeof parsed === 'object' && parsed.fullName) {
+        return normalizeIfAdmin(parsed as RegisteredUser);
+      }
     }
 
     // 2. Fallback: sessionStorage
@@ -136,18 +298,19 @@ export function getStoredUserProfile(): RegisteredUser | null {
       const parsed = JSON.parse(rawSession);
       if (parsed && typeof parsed === 'object' && parsed.fullName) {
         try { localStorage.setItem(USER_STORAGE_KEY, rawSession); } catch {}
-        return parsed as RegisteredUser;
+        return normalizeIfAdmin(parsed as RegisteredUser);
       }
     }
 
-    // 3. Fallback: Permanent Cookie JSON
+    // 3. Fallback: Permanent Cookie JSON (compact, without heavy base64 images)
     const cookieJson = getPermanentCookie(USER_STORAGE_KEY);
     if (cookieJson) {
       try {
         const parsed = JSON.parse(cookieJson);
         if (parsed && typeof parsed === 'object' && parsed.fullName) {
-          try { localStorage.setItem(USER_STORAGE_KEY, cookieJson); } catch {}
-          return parsed as RegisteredUser;
+          const resolved = normalizeIfAdmin(parsed as RegisteredUser);
+          try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(resolved)); } catch {}
+          return resolved;
         }
       } catch {}
     }
@@ -157,38 +320,100 @@ export function getStoredUserProfile(): RegisteredUser | null {
       try {
         const parsedWin = JSON.parse(window.name);
         if (parsedWin && parsedWin.__anestesiapro_user__ && parsedWin.__anestesiapro_user__.fullName) {
-          const user = parsedWin.__anestesiapro_user__ as RegisteredUser;
-          try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user)); } catch {}
-          return user;
+          const resolved = normalizeIfAdmin(parsedWin.__anestesiapro_user__ as RegisteredUser);
+          try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(resolved)); } catch {}
+          return resolved;
         }
       } catch {}
     }
 
-    // 5. Fallback: individual redundant keys
+    // 5. Fallback: auxiliary local keys (doctor_user / medico / preanesthesia)
+    for (const altKey of ['anestesiapro_doctor_user', 'activeDoctor', 'anestesiapro_medico', 'preanesthesia_doctor_profile']) {
+      try {
+        const altRaw = localStorage.getItem(altKey);
+        if (altRaw) {
+          const alt = JSON.parse(altRaw);
+          const candidateName = alt?.fullName || alt?.doctorName;
+          const candidateEmail = alt?.email || alt?.doctorEmail || '';
+          const candidateCedula = alt?.idNumber || alt?.doctorCedula || '';
+          if (candidateName && (candidateEmail || candidateCedula || alt?.phone || alt?.doctorPhone)) {
+            const rebuilt: RegisteredUser = {
+              id: alt?.id || `usr_${Date.now()}`,
+              fullName: candidateName,
+              email: candidateEmail,
+              idNumber: candidateCedula,
+              phone: alt?.phone || alt?.doctorPhone || '',
+              country: alt?.country || '🇻🇪 Venezuela',
+              specialty: alt?.specialty || alt?.doctorSpecialty || 'Médico Especialista en Anestesiología',
+              digitalSignatureUrl: alt?.digitalSignatureUrl || alt?.doctorSignatureDataUrl || undefined,
+              digitalStampUrl: alt?.digitalStampUrl || alt?.doctorStampDataUrl || undefined,
+              registeredAt: alt?.registeredAt || alt?.createdAt || new Date().toISOString(),
+              lastActiveAt: new Date().toISOString(),
+              elitePlan: alt?.elitePlan || { status: 'inactive', planType: 'standard', expiresAt: 'Plan Estándar Gratuito' }
+            };
+            const resolved = normalizeIfAdmin(rebuilt);
+            try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(resolved)); } catch {}
+            return resolved;
+          }
+        }
+      } catch {}
+    }
+
+    // 6. Fallback: individual redundant keys & persistent cookies
     const name = localStorage.getItem('anestesiapro_reg_user_name') || getPermanentCookie('anestesiapro_user_name');
     const email = localStorage.getItem('anestesiapro_reg_user_email') || getPermanentCookie('anestesiapro_user_email');
-    if (name && email) {
+    const cedula = localStorage.getItem('anestesiapro_reg_user_cedula') || getPermanentCookie('anestesiapro_user_cedula');
+    const phone = localStorage.getItem('anestesiapro_reg_user_phone') || getPermanentCookie('anestesiapro_user_phone');
+    const storedId = localStorage.getItem('anestesiapro_reg_user_id') || getPermanentCookie('anestesiapro_user_id');
+    const cedulaDigits = String(cedula || '').replace(/[^0-9]/g, '');
+    const emailLower = String(email || '').toLowerCase().trim();
+
+    if (
+      cedulaDigits === '15489288' ||
+      emailLower === 'carloseduardoleal29@gmail.com' ||
+      emailLower === 'carlos.leal@anestesiapro.com' ||
+      storedId === 'usr_carlos_leal_admin'
+    ) {
+      const master = buildMasterCarlosProfile({
+        fullName: name || undefined,
+        email: emailLower || undefined,
+        idNumber: cedula || undefined,
+        phone: phone || undefined
+      });
+      persistAuthorAdminFlags();
+      try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(master)); } catch {}
+      return master;
+    }
+
+    if (name && (email || cedula || phone)) {
+      const savedEliteStatus = getPermanentCookie('anestesiapro_user_elite');
       const rebuilt: RegisteredUser = {
-        id: localStorage.getItem('anestesiapro_reg_user_id') || getPermanentCookie('anestesiapro_user_id') || `usr_${Date.now()}`,
+        id: storedId || `usr_${Date.now()}`,
         fullName: name,
-        email: email,
-        idNumber: localStorage.getItem('anestesiapro_reg_user_cedula') || getPermanentCookie('anestesiapro_user_cedula') || 'V-REGISTRADO',
+        email: email || '',
+        idNumber: cedula || '',
+        phone: phone || '',
         country: '🇻🇪 Venezuela',
         specialty: 'Médico Especialista en Anestesiología',
         registeredAt: new Date().toISOString(),
         lastActiveAt: new Date().toISOString(),
-        elitePlan: { status: 'inactive', planType: 'standard', expiresAt: 'Plan Estándar Gratuito' }
+        elitePlan: savedEliteStatus === 'active'
+          ? { status: 'active', planType: '1y', expiresAt: 'ilimitado' }
+          : { status: 'inactive', planType: 'standard', expiresAt: 'Plan Estándar Gratuito' }
       };
-      try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(rebuilt)); } catch {}
-      return rebuilt;
+      const resolved = normalizeIfAdmin(rebuilt);
+      try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(resolved)); } catch {}
+      return resolved;
     }
 
-    // 6. Check if author / admin mode is active (Dr. Carlos Leal)
-    const isAuthorDetected = 
+    // 7. Check if author / admin mode is active (Dr. Carlos Leal) across localStorage, sessionStorage & cookies
+    const isAuthorDetected =
       localStorage.getItem('anestesiapro_is_author_admin') === 'true' ||
       localStorage.getItem('anestesiapro_author_admin') === 'true' ||
       localStorage.getItem('anestesiapro_pin_authorized') === 'true' ||
       localStorage.getItem('anestesiapro_admin_mode') === 'true' ||
+      getPermanentCookie('anestesiapro_is_author_admin') === 'true' ||
+      getPermanentCookie('anestesiapro_pin_authorized') === 'true' ||
       sessionStorage.getItem('anestesiapro_author_session') === 'true' ||
       (typeof window !== 'undefined' && (
         window.location.search.includes('carlos=2534') ||
@@ -197,30 +422,8 @@ export function getStoredUserProfile(): RegisteredUser | null {
       ));
 
     if (isAuthorDetected) {
-      const authorProfile: RegisteredUser = {
-        id: 'usr_carlos_leal_admin',
-        fullName: 'Dr. Carlos Eduardo Leal',
-        idNumber: 'V-15.489.288',
-        email: 'carloseduardoleal29@gmail.com',
-        country: '🇻🇪 Venezuela',
-        specialty: 'Médico Especialista en Anestesiología y Reanimación',
-        subspecialty: 'Anestesiología Cardiovascular y TIVA',
-        workplace: 'Maracay, Edo. Aragua',
-        phone: '+584243291438',
-        medicalLicenseNumber: 'MPPS-84920',
-        collegeRegistration: 'CM-4521',
-        role: 'admin',
-        isAdmin: true,
-        registeredAt: '2026-10-01T00:00:00.000Z',
-        lastActiveAt: new Date().toISOString(),
-        device: 'Smartphone / Web (Autor y Fundador)',
-        elitePlan: {
-          status: 'active',
-          planType: 'lifetime',
-          activatedAt: '2026-10-01T00:00:00.000Z',
-          expiresAt: 'Permanente (Autor y Fundador)'
-        }
-      };
+      const authorProfile = buildMasterCarlosProfile();
+      persistAuthorAdminFlags();
       try { localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(authorProfile)); } catch {}
       return authorProfile;
     }
@@ -240,40 +443,68 @@ export function getStoredUserProfile(): RegisteredUser | null {
 export function saveStoredUserProfile(user: RegisteredUser): void {
   if (typeof window === 'undefined') return;
   try {
-    const json = JSON.stringify(user);
+    const isAdminUser = isCarlosAdminUser(user);
+    const normalizedUser: RegisteredUser = isAdminUser ? buildMasterCarlosProfile(user) : user;
+
+    if (isAdminUser) {
+      persistAuthorAdminFlags();
+    }
+
+    const json = JSON.stringify(normalizedUser);
     // 1. Primary localStorage
     localStorage.setItem(USER_STORAGE_KEY, json);
     localStorage.setItem('anestesiapro_device_registered', 'true');
     localStorage.setItem('anestesiapro_user_registered_permanently', 'true');
-    localStorage.setItem('anestesiapro_reg_user_name', user.fullName || '');
-    localStorage.setItem('anestesiapro_reg_user_email', user.email || '');
-    localStorage.setItem('anestesiapro_registered_name', user.fullName || '');
-    localStorage.setItem('anestesiapro_registered_email', user.email || '');
-    if (user.idNumber) localStorage.setItem('anestesiapro_reg_user_cedula', user.idNumber);
-    if (user.id) localStorage.setItem('anestesiapro_reg_user_id', user.id);
+    localStorage.setItem('anestesiapro_reg_user_name', normalizedUser.fullName || '');
+    localStorage.setItem('anestesiapro_reg_user_email', normalizedUser.email || '');
+    localStorage.setItem('anestesiapro_registered_name', normalizedUser.fullName || '');
+    localStorage.setItem('anestesiapro_registered_email', normalizedUser.email || '');
+    if (normalizedUser.idNumber) localStorage.setItem('anestesiapro_reg_user_cedula', normalizedUser.idNumber);
+    if (normalizedUser.phone) localStorage.setItem('anestesiapro_reg_user_phone', normalizedUser.phone);
+    if (normalizedUser.id) localStorage.setItem('anestesiapro_reg_user_id', normalizedUser.id);
 
     // 2. SessionStorage for current active session
     sessionStorage.setItem(USER_STORAGE_KEY, json);
     sessionStorage.setItem('anestesiapro_device_registered', 'true');
 
-    // 3. Persistent 10-year Cookies (survives PWA cache flushes and iOS Safari resets)
-    setPermanentCookie(USER_STORAGE_KEY, json);
+    // 3. Persistent 10-year Cookies: strip heavy base64 signature/stamp so cookie NEVER exceeds browser 4KB limit
+    const { digitalSignatureUrl: _sig, digitalStampUrl: _stamp, ...cookieSafeProfile } = normalizedUser;
+    const cookieJson = JSON.stringify(cookieSafeProfile);
+    if (cookieJson.length < 3500) {
+      setPermanentCookie(USER_STORAGE_KEY, cookieJson);
+    } else {
+      setPermanentCookie(USER_STORAGE_KEY, JSON.stringify({
+        id: normalizedUser.id,
+        fullName: normalizedUser.fullName,
+        email: normalizedUser.email,
+        idNumber: normalizedUser.idNumber,
+        phone: normalizedUser.phone,
+        role: normalizedUser.role,
+        isAdmin: normalizedUser.isAdmin,
+        elitePlan: normalizedUser.elitePlan
+      }));
+    }
     setPermanentCookie('anestesiapro_device_registered', 'true');
-    setPermanentCookie('anestesiapro_user_name', user.fullName || '');
-    setPermanentCookie('anestesiapro_user_email', user.email || '');
-    if (user.idNumber) setPermanentCookie('anestesiapro_user_cedula', user.idNumber);
-    if (user.id) setPermanentCookie('anestesiapro_user_id', user.id);
+    setPermanentCookie('anestesiapro_user_name', normalizedUser.fullName || '');
+    setPermanentCookie('anestesiapro_user_email', normalizedUser.email || '');
+    setPermanentCookie('anestesiapro_user_elite', normalizedUser.elitePlan?.status || 'inactive');
+    if (normalizedUser.idNumber) setPermanentCookie('anestesiapro_user_cedula', normalizedUser.idNumber);
+    if (normalizedUser.phone) setPermanentCookie('anestesiapro_user_phone', normalizedUser.phone);
+    if (normalizedUser.id) setPermanentCookie('anestesiapro_user_id', normalizedUser.id);
 
-    // 4. IndexedDB async backup (deep browser storage)
-    saveToIndexedDB(USER_STORAGE_KEY, user).catch(() => {});
+    // 4. IndexedDB async backup (deep browser storage with full signature & stamp)
+    saveToIndexedDB(USER_STORAGE_KEY, normalizedUser).catch(() => {});
 
-    // 5. Window.Name session memory
+    // 5. Window.Name session memory (compact safe payload)
     try {
-      window.name = JSON.stringify({ __anestesiapro_user__: user });
+      window.name = JSON.stringify({ __anestesiapro_user__: cookieSafeProfile });
     } catch {}
 
     // Also notify any listeners across the app
-    window.dispatchEvent(new CustomEvent('anestesiapro_user_profile_updated', { detail: user }));
+    window.dispatchEvent(new CustomEvent('anestesiapro_user_profile_updated', { detail: normalizedUser }));
+    if (isAdminUser || normalizedUser.elitePlan?.status === 'active') {
+      window.dispatchEvent(new CustomEvent('anestesiapro_elite_unlocked', { detail: { isAuthor: isAdminUser } }));
+    }
   } catch (e) {
     console.warn('[AnestesiaPro User] Error saving profile to storage:', e);
   }
@@ -286,39 +517,75 @@ export function saveStoredUserProfile(user: RegisteredUser): void {
 export async function autoRestoreRegistrationAsync(): Promise<RegisteredUser | null> {
   if (typeof window === 'undefined') return null;
 
+  const shouldRunHeartbeat = (): boolean => {
+    if (hasPendingCloudSync()) return true;
+    try {
+      const lastBeat = Number(localStorage.getItem(LAST_ACTIVE_HEARTBEAT_KEY) || '0');
+      return !lastBeat || (Date.now() - lastBeat) > HEARTBEAT_TTL_MS;
+    } catch {
+      return false;
+    }
+  };
+
   // 1. Check synchronous storage first
   const current = getStoredUserProfile();
   if (current && current.fullName && current.fullName.trim().length >= 3) {
+    if (isCarlosAdminUser(current)) {
+      persistAuthorAdminFlags();
+    }
     saveStoredUserProfile(current);
-    syncLocalProfileToCloudFirestore(current).catch(() => {});
+    if (shouldRunHeartbeat()) {
+      const wasActive = current.elitePlan?.status === 'active';
+      syncLocalProfileToCloudFirestore(current).then((res) => {
+        if (res.cloudSynced) {
+          try { localStorage.setItem(LAST_ACTIVE_HEARTBEAT_KEY, String(Date.now())); } catch {}
+          if (res.user && res.user.elitePlan?.status === 'active' && !wasActive && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('anestesiapro_user_profile_updated', { detail: res.user }));
+            window.dispatchEvent(new CustomEvent('anestesiapro_elite_unlocked', { detail: { isAuthor: false } }));
+          }
+        }
+      }).catch(() => {});
+    } else if (!isCarlosAdminUser(current) && current.elitePlan?.status !== 'active') {
+      try {
+        const bootChecked = sessionStorage.getItem('anestesiapro_elite_boot_checked');
+        if (!bootChecked) {
+          sessionStorage.setItem('anestesiapro_elite_boot_checked', '1');
+          refreshUserEliteStatusFromCloud(false).catch(() => {});
+        }
+      } catch {}
+    }
     return current;
   }
 
   // 2. Deep check in IndexedDB
   try {
     const idbProfile = await getFromIndexedDB(USER_STORAGE_KEY);
-    if (idbProfile && idbProfile.fullName && (idbProfile.email || idbProfile.idNumber)) {
+    if (idbProfile && idbProfile.fullName && (idbProfile.email || idbProfile.idNumber || idbProfile.phone || isCarlosAdminUser(idbProfile))) {
       saveStoredUserProfile(idbProfile as RegisteredUser);
-      syncLocalProfileToCloudFirestore(idbProfile as RegisteredUser).catch(() => {});
-      return idbProfile as RegisteredUser;
+      if (shouldRunHeartbeat()) {
+        syncLocalProfileToCloudFirestore(idbProfile as RegisteredUser).catch(() => {});
+      }
+      return getStoredUserProfile() || (idbProfile as RegisteredUser);
     }
   } catch {}
 
-  // 3. Check Cookie / LocalStorage identifier against Server API
+  // 3. Check Cookie / LocalStorage identifier against Server API + Cloud Firestore
   try {
-    const identifier = getPermanentCookie('anestesiapro_user_email') || 
+    const identifier = getPermanentCookie('anestesiapro_user_email') ||
                        getPermanentCookie('anestesiapro_user_cedula') ||
+                       getPermanentCookie('anestesiapro_user_phone') ||
                        localStorage.getItem('anestesiapro_reg_user_email') ||
-                       localStorage.getItem('anestesiapro_reg_user_cedula');
+                       localStorage.getItem('anestesiapro_reg_user_cedula') ||
+                       localStorage.getItem('anestesiapro_reg_user_phone');
 
     if (identifier && identifier.trim().length >= 3) {
-      const res = await fetch(`/api/users/status/${encodeURIComponent(identifier.trim())}`);
-      const data = await res.json();
-      if (data.success && data.exists && data.user) {
-        const restoredUser = data.user as RegisteredUser;
+      const restoredUser = await lookupUserProfileInCloud(identifier.trim());
+      if (restoredUser) {
         saveStoredUserProfile(restoredUser);
-        syncLocalProfileToCloudFirestore(restoredUser).catch(() => {});
-        return restoredUser;
+        if (shouldRunHeartbeat()) {
+          syncLocalProfileToCloudFirestore(restoredUser).catch(() => {});
+        }
+        return getStoredUserProfile() || restoredUser;
       }
     }
   } catch {}
@@ -327,54 +594,195 @@ export async function autoRestoreRegistrationAsync(): Promise<RegisteredUser | n
 }
 
 /**
+ * Looks up a doctor profile across Express backend AND Cloud Firestore (cross-device recovery)
+ */
+export async function lookupUserProfileInCloud(identifier: string, forceCloud: boolean = false): Promise<RegisteredUser | null> {
+  const raw = (identifier || '').trim();
+  if (!raw) return null;
+
+  const clean = raw.toLowerCase();
+  const cleanStripped = clean.replace(/[\s.\-]/g, '');
+  const cleanDigits = clean.replace(/[^0-9]/g, '');
+  const cleanPhone = normalizePhoneDigits(clean);
+
+  // Instant recognition for Dr. Carlos Leal (even if cloud/quota is busy)
+  const isCarlosIdentifier =
+    clean === 'usr_carlos_leal_admin' ||
+    clean === 'carloseduardoleal29@gmail.com' ||
+    clean === 'carlos.leal@anestesiapro.com' ||
+    cleanDigits === '15489288' ||
+    (cleanPhone.length >= 10 && cleanPhone.endsWith('4243291438'));
+
+  // 1. Express backend lookup (supports force=true for immediate license verification)
+  try {
+    const res = await fetch(resolveAppUrl(`/api/users/status/${encodeURIComponent(raw)}?force=${forceCloud ? 'true' : 'false'}&_t=${Date.now()}`));
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && data.exists && data.user) {
+        return data.user as RegisteredUser;
+      }
+    }
+  } catch {}
+
+  if (isCarlosIdentifier) {
+    return buildMasterCarlosProfile();
+  }
+
+  // 2. Direct Cloud Firestore targeted fallback (respecting quota backoff)
+  if (!db || Date.now() < clientUserFirestoreQuotaUntil) return null;
+
+  const matchesDoctor = (u: any): boolean => {
+    if (!u || !u.fullName) return false;
+    const uId = String(u.id || '').toLowerCase().trim();
+    const uEmail = String(u.email || '').toLowerCase().trim();
+    const uIdNumber = String(u.idNumber || '').toLowerCase().trim();
+    const uIdStripped = uIdNumber.replace(/[\s.\-]/g, '');
+    const uIdDigits = uIdNumber.replace(/[^0-9]/g, '');
+    const uPhone = normalizePhoneDigits(u.phone);
+
+    return (
+      uId === clean ||
+      (uEmail.length >= 4 && uEmail === clean) ||
+      (uIdNumber.length >= 4 && uIdNumber === clean) ||
+      (uIdStripped.length >= 6 && cleanStripped.length >= 6 && uIdStripped === cleanStripped) ||
+      (uIdDigits.length >= 6 && cleanDigits.length >= 6 && uIdDigits === cleanDigits) ||
+      (uPhone.length >= 8 && cleanPhone.length >= 8 && uPhone === cleanPhone)
+    );
+  };
+
+  for (const colName of ['registered_users', 'usuarios_anestesiapro', 'medicos_registrados']) {
+    try {
+      // Targeted query by email first to avoid full collection scan
+      if (clean.includes('@')) {
+        const qEmail = query(collection(db, colName), where('email', '==', clean), limit(1));
+        const emailSnap = await Promise.race([
+          getDocs(qEmail),
+          new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500))
+        ]);
+        if (emailSnap && !emailSnap.empty) {
+          const d = emailSnap.docs[0];
+          const data = { ...d.data(), id: d.data()?.id || d.id };
+          if (matchesDoctor(data)) return data as RegisteredUser;
+        }
+      }
+
+      // Bounded scan fallback (max 100 docs in canonical, 60 in legacy)
+      const scanLimit = colName === 'registered_users' ? 100 : 60;
+      const snap = await Promise.race([
+        getDocs(query(collection(db, colName), limit(scanLimit))),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 4500))
+      ]);
+      if (snap && !snap.empty) {
+        let found: RegisteredUser | null = null;
+        snap.forEach((d) => {
+          if (found) return;
+          const data = { ...d.data(), id: d.data()?.id || d.id };
+          if (matchesDoctor(data)) {
+            found = data as RegisteredUser;
+          }
+        });
+        if (found) return found;
+      }
+    } catch (err: any) {
+      if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
+        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+        break;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Ensures any profile stored locally on the user's phone/PC is safely uploaded
  * to Google Cloud Firestore and server backups, recovering any trapped offline registrations.
  */
-export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser | null): Promise<void> {
+export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser | null): Promise<{
+  serverSynced: boolean;
+  firestoreSynced: boolean;
+  cloudSynced: boolean;
+  user?: RegisteredUser;
+}> {
   const user = profile || getStoredUserProfile();
-  if (!user || !user.fullName || !user.idNumber) return;
+  if (!user || !user.fullName || (!user.email && !user.idNumber && !user.phone)) {
+    return { serverSynced: false, firestoreSynced: false, cloudSynced: false };
+  }
+
+  let serverSynced = false;
+  let firestoreSynced = false;
+  let finalUser: RegisteredUser = {
+    ...user,
+    id: user.id || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    installSource: user.installSource || detectInstallSource(),
+    appLanguage: user.appLanguage || detectAppLanguage(),
+    appVersion: APP_VERSION,
+    lastActiveAt: new Date().toISOString()
+  };
 
   try {
-    const userId = user.id || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const updatedUser: RegisteredUser = {
-      ...user,
-      id: userId,
-      lastActiveAt: new Date().toISOString()
-    };
-
     // 1. Upload to server backup first (reliable Express API)
-    fetch('/api/users/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updatedUser)
-    }).catch(() => {});
+    try {
+      const srvRes = await fetch(resolveAppUrl('/api/users/register'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(finalUser)
+      });
+      if (srvRes.ok) {
+        const srvData = await srvRes.json();
+        if (srvData.success && srvData.user) {
+          serverSynced = true;
+          finalUser = {
+            ...finalUser,
+            ...srvData.user,
+            elitePlan: pickBestElitePlan(srvData.user.elitePlan, finalUser.elitePlan)
+          };
+          saveStoredUserProfile(finalUser);
+        }
+      }
+    } catch {}
 
-    // 2. Upload directly to Cloud Firestore safely (registered_users & medicos_registrados)
-    if (db) {
+    // 2. Write ONLY to single canonical Cloud Firestore collection (`registered_users`)
+    if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
       try {
-        const cleanPayload = JSON.parse(JSON.stringify(updatedUser));
-        const docRef1 = doc(db, 'registered_users', userId);
-        await setDoc(docRef1, cleanPayload, { merge: true });
-
-        const medicoRecord = {
-          id: userId,
-          fullName: updatedUser.fullName,
-          email: updatedUser.email || '',
-          phone: updatedUser.phone || '',
-          country: updatedUser.country || 'Venezuela',
-          registeredAt: updatedUser.registeredAt || new Date().toISOString(),
-          device: updatedUser.device || 'Dispositivo móvil',
-          createdAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
-        };
-        const docRef2 = doc(db, 'medicos_registrados', userId);
-        await setDoc(docRef2, medicoRecord, { merge: true });
-      } catch (fbErr) {
-        // Silent catch for Firestore quota limits
+        const userId = finalUser.id;
+        const cleanPayload = JSON.parse(JSON.stringify(finalUser));
+        await Promise.race([
+          setDoc(doc(db, 'registered_users', userId), {
+            ...cleanPayload,
+            updatedAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
+          }, { merge: true }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
+        ]);
+        firestoreSynced = true;
+      } catch (err: any) {
+        if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
+          clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+        }
       }
     }
   } catch (err) {
     console.warn('[AnestesiaPro User] Background profile sync notice:', err);
   }
+
+  const cloudSynced = serverSynced || firestoreSynced;
+  setPendingCloudSyncFlag(!cloudSynced);
+  if (cloudSynced) {
+    invalidateRegisteredUsersCache();
+    try { localStorage.setItem(LAST_ACTIVE_HEARTBEAT_KEY, String(Date.now())); } catch {}
+  }
+
+  return { serverSynced, firestoreSynced, cloudSynced, user: finalUser };
+}
+
+/**
+ * Flushes any queued offline registration or credential update as soon as connectivity resumes.
+ */
+export async function flushPendingProfileSync(): Promise<boolean> {
+  if (!hasPendingCloudSync()) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const res = await syncLocalProfileToCloudFirestore();
+  return res.cloudSynced;
 }
 
 /**
@@ -410,9 +818,9 @@ export function isUserRegistered(): boolean {
     return true;
   }
 
-  // 2. Strict check: Must have a legitimate stored medical user profile with full name and identifier
+  // 2. Strict check: Must have a legitimate stored medical user profile with full name and contact/identifier
   const profile = getStoredUserProfile();
-  if (profile && profile.fullName && profile.fullName.trim().length >= 3 && (profile.email || profile.idNumber)) {
+  if (profile && profile.fullName && profile.fullName.trim().length >= 3 && (profile.email || profile.idNumber || profile.phone)) {
     return true;
   }
 
@@ -428,11 +836,6 @@ export function isUserEliteActive(targetUser?: RegisteredUser | null): boolean {
       localStorage.getItem('anestesiapro_is_author_admin') === 'true' ||
       sessionStorage.getItem('anestesiapro_author_session') === 'true'
     ) {
-      return true;
-    }
-    const search = window.location.search || '';
-    if (search.includes('carlos=2534') || search.includes('pin=2534') || search.includes('admin=2534') || search.includes('carlos=calc')) {
-      localStorage.setItem('anestesiapro_is_author_admin', 'true');
       return true;
     }
   }
@@ -469,10 +872,9 @@ export function hasActiveElitePlan(targetUser?: RegisteredUser | null): boolean 
 }
 
 export function activateUserEliteWithCode(code: string): { success: boolean; message: string } {
-  if (!code) return { success: false, message: 'Ingresa un código de activación o PIN de autor válido.' };
+  if (!code) return { success: false, message: 'Ingresa un código de autorización o PIN de autor válido.' };
   const cleanCode = code.trim().toUpperCase();
   const masterAdminCodes = ['2534', 'CARLOS2534'];
-  const validDoctorCodes = ['ELITE2026'];
 
   if (masterAdminCodes.includes(cleanCode)) {
     if (typeof window !== 'undefined') {
@@ -497,6 +899,7 @@ export function activateUserEliteWithCode(code: string): { success: boolean; mes
       }
     };
     saveStoredUserProfile(profile);
+    syncLocalProfileToCloudFirestore(profile).catch(() => {});
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('anestesiapro_user_profile_updated', { detail: profile }));
       window.dispatchEvent(new CustomEvent('anestesiapro_elite_unlocked', { detail: { isAuthor: true } }));
@@ -504,30 +907,123 @@ export function activateUserEliteWithCode(code: string): { success: boolean; mes
     return { success: true, message: '¡Identidad verificada: Dr. Carlos Leal (Autor Master)! Todos los módulos élite desbloqueados.' };
   }
 
-  if (validDoctorCodes.includes(cleanCode)) {
-    const profile = getStoredUserProfile();
-    if (!profile || !profile.fullName || !profile.email) {
-      return {
-        success: false,
-        message: 'Primero debes completar tu registro gratuito con tu nombre y correo antes de activar un código Élite.'
-      };
-    }
+  return {
+    success: false,
+    message: 'Código no autorizado. Las licencias Élite se activan directamente por tu cuenta registrada desde la nube: pulsa "Verificar Licencia" si ya fue aprobada.'
+  };
+}
 
-    profile.elitePlan = {
-      status: 'active',
-      planType: '1y',
-      activatedAt: new Date().toISOString(),
-      expiresAt: 'ilimitado'
+/**
+ * Verifies and refreshes the registered doctor's Élite status directly from the cloud
+ * (Express server + Cloud Firestore). Used when Dr. Carlos Leal activates a doctor remotely.
+ */
+export async function refreshUserEliteStatusFromCloud(forceCloud: boolean = true): Promise<{
+  success: boolean;
+  isElite: boolean;
+  user?: RegisteredUser;
+  message: string;
+}> {
+  const localProfile = getStoredUserProfile();
+  const identifier =
+    localProfile?.id ||
+    localProfile?.email ||
+    localProfile?.idNumber ||
+    localProfile?.phone ||
+    getPermanentCookie('anestesiapro_user_email') ||
+    getPermanentCookie('anestesiapro_user_cedula') ||
+    getPermanentCookie('anestesiapro_user_phone');
+
+  if (!identifier || !localProfile || !localProfile.fullName) {
+    return {
+      success: false,
+      isElite: false,
+      message: 'Primero completa tu registro gratuito (Nombre, Cédula y Correo) para poder vincular y verificar tu licencia.'
     };
-    saveStoredUserProfile(profile);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('anestesiapro_user_profile_updated', { detail: profile }));
-      window.dispatchEvent(new CustomEvent('anestesiapro_elite_unlocked', { detail: { isAuthor: false } }));
-    }
-    return { success: true, message: '¡Plan Élite PRO desbloqueado exitosamente para tu cuenta!' };
   }
 
-  return { success: false, message: 'Código de activación o licencia no válida. Solicítalo al Dr. Carlos Leal.' };
+  if (isCarlosAdminUser(localProfile)) {
+    persistAuthorAdminFlags();
+    return {
+      success: true,
+      isElite: true,
+      user: localProfile,
+      message: 'Licencia de Autor Fundador activa.'
+    };
+  }
+
+  let cloudUser: RegisteredUser | null = null;
+
+  // 1. Direct Firestore document check by exact ID when forced (fastest way to pick up admin plan changes)
+  if (forceCloud && db && localProfile.id && Date.now() >= clientUserFirestoreQuotaUntil) {
+    try {
+      const snap = await Promise.race([
+        getDoc(doc(db, 'registered_users', localProfile.id)),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000))
+      ]);
+      if (snap && snap.exists()) {
+        cloudUser = { ...(snap.data() as RegisteredUser), id: snap.id };
+      }
+    } catch (err: any) {
+      if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
+        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+      }
+    }
+  }
+
+  // 2. Fallback or cross-field lookup via Express + Firestore query
+  const queriedUser = await lookupUserProfileInCloud(
+    localProfile.email || localProfile.idNumber || identifier,
+    forceCloud
+  );
+
+  if (!cloudUser) {
+    cloudUser = queriedUser;
+  } else if (queriedUser && queriedUser.elitePlan?.status === 'active' && cloudUser.elitePlan?.status !== 'active') {
+    cloudUser = queriedUser;
+  }
+
+  if (!cloudUser) {
+    // Ensure local profile is synced to cloud in case it never finished uploading
+    await syncLocalProfileToCloudFirestore(localProfile).catch(() => {});
+    return {
+      success: false,
+      isElite: isUserEliteActive(localProfile),
+      user: localProfile,
+      message: 'No pudimos consultar tu registro en la nube en este momento. Verifica tu conexión e intenta de nuevo.'
+    };
+  }
+
+  const mergedUser: RegisteredUser = {
+    ...localProfile,
+    ...cloudUser,
+    elitePlan: cloudUser.elitePlan || localProfile.elitePlan
+  };
+
+  saveStoredUserProfile(mergedUser);
+  const eliteNowActive = isUserEliteActive(mergedUser);
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('anestesiapro_user_profile_updated', { detail: mergedUser }));
+    if (eliteNowActive) {
+      window.dispatchEvent(new CustomEvent('anestesiapro_elite_unlocked', { detail: { isAuthor: false } }));
+    }
+  }
+
+  if (eliteNowActive) {
+    return {
+      success: true,
+      isElite: true,
+      user: mergedUser,
+      message: '¡Licencia Élite PRO verificada y activada en tu dispositivo!'
+    };
+  }
+
+  return {
+    success: true,
+    isElite: false,
+    user: mergedUser,
+    message: 'Tu perfil está en Plan Estándar Gratuito. Cuando el Dr. Carlos Leal habilite tu licencia institucional, pulsa Verificar nuevamente.'
+  };
 }
 
 /**
@@ -583,8 +1079,8 @@ function getDevicePlatformString(): { device: string; platform: 'android' | 'ios
  */
 export async function registerUserProfile(formData: {
   fullName: string;
-  email: string;
-  idNumber: string;
+  email?: string;
+  idNumber?: string;
   country: string;
   specialty: string;
   phone?: string;
@@ -600,16 +1096,22 @@ export async function registerUserProfile(formData: {
     defaultRecipientPhone?: string;
     defaultRecipientEmail?: string;
   };
-}): Promise<{ success: boolean; user?: RegisteredUser; isNewUser?: boolean; error?: string }> {
+}): Promise<{ success: boolean; user?: RegisteredUser; isNewUser?: boolean; cloudSynced?: boolean; error?: string }> {
   const existing = getStoredUserProfile();
   const { device, platform, isInstalledPWA } = getDevicePlatformString();
+  const installSource = detectInstallSource();
+  const appLanguage = detectAppLanguage();
 
   const userId = existing?.id || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const cleanName = formData.fullName.trim();
+  const rawEmail = (formData.email || '').trim().toLowerCase();
+  const slug = cleanName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const resolvedEmail = rawEmail || `${slug || 'colega'}@anestesiapro.app`;
 
   const userPayload: RegisteredUser = {
     id: userId,
-    fullName: formData.fullName.trim(),
-    email: formData.email.trim().toLowerCase(),
+    fullName: cleanName,
+    email: resolvedEmail,
     idNumber: (formData.idNumber || '').trim().toUpperCase(),
     country: formData.country,
     specialty: formData.specialty,
@@ -627,14 +1129,17 @@ export async function registerUserProfile(formData: {
     device,
     platform,
     isInstalledPWA,
+    installSource: existing?.installSource || installSource,
+    appLanguage,
+    appVersion: APP_VERSION,
     registeredAt: existing?.registeredAt || new Date().toISOString(),
     lastActiveAt: new Date().toISOString(),
-    elitePlan: {
+    elitePlan: pickBestElitePlan(existing?.elitePlan, {
       status: 'inactive',
       planType: 'standard',
       activatedAt: new Date().toISOString(),
       expiresAt: 'Plan Estándar Gratuito'
-    }
+    })
   };
 
   // Reconocimiento especial e inmediato para el Dr. Carlos Leal (Super Administrador y Autor)
@@ -667,6 +1172,8 @@ export async function registerUserProfile(formData: {
 
   // 2. GUARDA EN EL SERVIDOR EXPRESS (Persiste en Firestore + disco + alerta al admin + push bienvenida)
   let serverSaved = false;
+  let serverFirestoreSaved = false;
+  let firestoreDirectSaved = false;
   let isNewUser = !existing;
   let pushEndpoint: string | null = null;
   try {
@@ -683,53 +1190,78 @@ export async function registerUserProfile(formData: {
       const serverData = await serverRes.json();
       if (serverData.success && serverData.user) {
         serverSaved = true;
+        serverFirestoreSaved = Boolean(serverData.firestorePersisted);
         if (typeof serverData.isNewUser === 'boolean') {
           isNewUser = serverData.isNewUser;
         }
+        const mergedPlan = pickBestElitePlan(serverData.user.elitePlan, userPayload.elitePlan);
         userPayload.id = serverData.user.id;
         Object.assign(userPayload, serverData.user);
-        saveStoredUserProfile(serverData.user);
+        userPayload.elitePlan = mergedPlan;
+        saveStoredUserProfile(userPayload);
       }
     }
   } catch (srvErr) {
     console.warn('[AnestesiaPro User] Server registration notice:', srvErr);
   }
 
-  // 3. GARANTIZA ESCRITURA DIRECTA EN CLOUD FIRESTORE (Awaited con timeout seguro de 5s para evitar pérdida en móvil)
-  try {
-    const finalDocId = userPayload.id;
-    const sanitizedPayload = JSON.parse(JSON.stringify(userPayload));
-    const docRef1 = doc(db, 'registered_users', finalDocId);
-    const medicoRecord = {
-      id: finalDocId,
-      fullName: userPayload.fullName,
-      email: userPayload.email || '',
-      idNumber: userPayload.idNumber || '',
-      phone: userPayload.phone || '',
-      country: userPayload.country || '🇻🇪 Venezuela',
-      specialty: userPayload.specialty || 'Médico Especialista en Anestesiología',
-      workplace: userPayload.workplace || '',
-      registeredAt: userPayload.registeredAt || new Date().toISOString(),
-      lastActiveAt: new Date().toISOString(),
-      device: userPayload.device || 'Dispositivo móvil',
-      createdAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
-    };
-    const docRef2 = doc(db, 'medicos_registrados', finalDocId);
+  // 3. GARANTIZA ESCRITURA DIRECTA EN COLECCIÓN CANÓNICA DE CLOUD FIRESTORE (si el servidor no lo persistió o como refuerzo único)
+  if (db && Date.now() >= clientUserFirestoreQuotaUntil && !serverFirestoreSaved) {
+    try {
+      const finalDocId = userPayload.id;
+      const sanitizedPayload = JSON.parse(JSON.stringify(userPayload));
+      const writeBatch: Promise<any>[] = [
+        setDoc(doc(db, 'registered_users', finalDocId), {
+          ...sanitizedPayload,
+          updatedAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
+        }, { merge: true })
+      ];
 
-    const firestoreWrites = Promise.allSettled([
-      setDoc(docRef1, sanitizedPayload, { merge: true }),
-      setDoc(docRef2, medicoRecord, { merge: true })
-    ]);
+      if (!serverSaved && isNewUser) {
+        const evtId = `evt-client-${finalDocId}-${Date.now()}`;
+        writeBatch.push(
+          setDoc(doc(db, 'eventos_anestesiapro', evtId), {
+            id: evtId,
+            type: 'registration',
+            title: `👤 ¡NUEVO COLEGA REGISTRADO: ${userPayload.fullName}!`,
+            detail: `Dr(a). ${userPayload.fullName} • ${userPayload.specialty} • ${userPayload.country} • Fuente: ${installSource} • Correo: ${userPayload.email} • Tel: ${userPayload.phone || 'No especificado'}`,
+            device: userPayload.device || 'Dispositivo móvil',
+            location: userPayload.country || '🇻🇪 Venezuela',
+            timestamp: userPayload.registeredAt || new Date().toISOString(),
+            timeMs: Date.now(),
+            isRegistered: true,
+            userId: finalDocId,
+            userName: userPayload.fullName,
+            userEmail: userPayload.email || '',
+            userPhone: userPayload.phone || '',
+            userSpecialty: userPayload.specialty || '',
+            userCountry: userPayload.country || '',
+            userRegisteredAt: userPayload.registeredAt || new Date().toISOString()
+          })
+        );
+      }
 
-    await Promise.race([
-      firestoreWrites,
-      new Promise((resolve) => setTimeout(resolve, serverSaved ? 2500 : 5000))
-    ]);
-  } catch (fbErr) {
-    console.warn('[AnestesiaPro User] Aviso guardando directo en Firestore:', fbErr);
+      const fbResults = await Promise.race([
+        Promise.allSettled(writeBatch),
+        new Promise<PromiseSettledResult<any>[]>((resolve) => setTimeout(() => resolve([]), serverSaved ? 3000 : 6000))
+      ]);
+      firestoreDirectSaved = Array.isArray(fbResults) && fbResults.slice(0, 1).some((r) => r.status === 'fulfilled');
+    } catch (fbErr: any) {
+      if (String(fbErr?.message || fbErr?.code || '').toLowerCase().includes('quota') || fbErr?.code === 'resource-exhausted') {
+        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+      }
+      console.warn('[AnestesiaPro User] Aviso guardando directo en Firestore:', fbErr);
+    }
   }
 
-  return { success: true, user: userPayload, isNewUser };
+  const cloudSynced = serverSaved || serverFirestoreSaved || firestoreDirectSaved;
+  setPendingCloudSyncFlag(!cloudSynced);
+  if (cloudSynced) {
+    invalidateRegisteredUsersCache();
+    try { localStorage.setItem(LAST_ACTIVE_HEARTBEAT_KEY, String(Date.now())); } catch {}
+  }
+
+  return { success: true, user: userPayload, isNewUser, cloudSynced };
 }
 
 export function cleanDoctorName(val?: string): string {
@@ -771,7 +1303,22 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
       uId === 'usr_carlos_leal_admin';
   };
 
-  const validUsers = rawUsers.filter(u => u && u.fullName && u.email);
+  const validUsers = rawUsers.filter(u => {
+    if (!u || !u.fullName || String(u.fullName).trim().length < 3) return false;
+    const lowerName = String(u.fullName).toLowerCase().trim();
+    if (
+      lowerName === 'colega visitante' ||
+      lowerName === 'colega anónimo' ||
+      lowerName === 'colega anonimo' ||
+      lowerName === 'visitante' ||
+      lowerName.includes('usuario de prueba') ||
+      lowerName.includes('prueba cloud') ||
+      lowerName.includes('test verification')
+    ) {
+      return false;
+    }
+    return Boolean(u.email || u.phone || u.idNumber || u.id);
+  });
   const carlosRecords = validUsers.filter(isCarlosLeal);
   const otherUsers = validUsers.filter(u => !isCarlosLeal(u));
 
@@ -868,24 +1415,29 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
 
     if (existingIdx !== -1) {
       const existing = deduplicatedOthers[existingIdx];
+      const mergedEmail = (existing.email && !existing.email.endsWith('@anestesiapro.app'))
+        ? existing.email
+        : (userEmail || existing.email || '');
       deduplicatedOthers[existingIdx] = {
         ...existing,
         ...user,
         id: existing.id || user.id,
-        fullName: existing.fullName || user.fullName,
-        email: existing.email || user.email,
-        idNumber: existing.idNumber || user.idNumber,
-        phone: existing.phone || user.phone,
-        workplace: existing.workplace || user.workplace,
-        specialty: existing.specialty || user.specialty,
-        digitalSignatureUrl: existing.digitalSignatureUrl || user.digitalSignatureUrl,
+        fullName: (existing.fullName && existing.fullName.length >= (user.fullName || '').length) ? existing.fullName : (user.fullName || existing.fullName),
+        email: mergedEmail,
+        idNumber: (!existing.idNumber || existing.idNumber === 'V-REGISTRADO') ? (user.idNumber || existing.idNumber || '') : existing.idNumber,
+        phone: existing.phone || user.phone || '',
+        workplace: existing.workplace || user.workplace || '',
+        specialty: existing.specialty || user.specialty || 'Médico Especialista en Anestesiología',
+        country: existing.country || user.country || '🇻🇪 Venezuela',
+        medicalLicenseNumber: (user.medicalLicenseNumber || '').trim() || existing.medicalLicenseNumber || '',
+        collegeRegistration: (user.collegeRegistration || '').trim() || existing.collegeRegistration || '',
+        subspecialty: (user.subspecialty || '').trim() || existing.subspecialty || '',
+        digitalSignatureUrl: user.digitalSignatureUrl || existing.digitalSignatureUrl,
+        digitalStampUrl: user.digitalStampUrl || existing.digitalStampUrl,
+        autoSendConfig: user.autoSendConfig || existing.autoSendConfig,
         role: 'user',
         isAdmin: false,
-        elitePlan: {
-          status: 'inactive',
-          planType: 'standard',
-          expiresAt: 'Plan Estándar Gratuito'
-        },
+        elitePlan: pickBestElitePlan(existing.elitePlan, user.elitePlan),
         registeredAt: existing.registeredAt && user.registeredAt
           ? (new Date(existing.registeredAt).getTime() < new Date(user.registeredAt).getTime() ? existing.registeredAt : user.registeredAt)
           : (existing.registeredAt || user.registeredAt || new Date().toISOString()),
@@ -897,11 +1449,7 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
         role: 'user',
         isAdmin: false,
         email: userEmail,
-        elitePlan: {
-          status: 'inactive',
-          planType: 'standard',
-          expiresAt: 'Plan Estándar Gratuito'
-        },
+        elitePlan: pickBestElitePlan(user.elitePlan),
         registeredAt: user.registeredAt || new Date().toISOString(),
         lastActiveAt: user.lastActiveAt || new Date().toISOString()
       });
@@ -912,194 +1460,168 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
 }
 
 /**
+ * Reconstructs a doctor profile from auxiliary Firestore docs (events, notifications, push_subscriptions)
+ */
+function extractClientDoctorFromSource(data: any, docId: string = ''): RegisteredUser | null {
+  if (!data || typeof data !== 'object') return null;
+
+  const isInvalidName = (name?: string) => {
+    if (!name) return true;
+    const n = String(name).trim().toLowerCase();
+    return (
+      n.length < 4 ||
+      n === 'colega visitante' ||
+      n === 'colega anónimo' ||
+      n === 'colega anonimo' ||
+      n === 'visitante' ||
+      n === 'médico' ||
+      n === 'medico' ||
+      n.includes('usuario de prueba') ||
+      n.includes('prueba cloud') ||
+      n.includes('test verification')
+    );
+  };
+
+  const parseText = (text: string) => {
+    const emailMatch = text.match(/Correo:\s*([^\s•|,;]+@[^\s•|,;]+)/i) || text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+    const ciMatch = text.match(/C\.?I\.?:\s*([A-Z0-9.-]{4,20})/i);
+    const phoneMatch = text.match(/Tel(?:[ée]fono)?:\s*([^•|\n]+)/i);
+    const deviceMatch = text.match(/Dispositivo:\s*([^•|\n]+)/i);
+    const specMatch = text.match(/•\s*(M[ée]dico[^•\n]+|Anestesi[^•\n]+|Residente[^•\n]+|Licenciad[^•\n]+|Estudiante[^•\n]+)/i);
+    const countryMatch = text.match(/((?:🇻🇪|🇨🇴|🇲🇽|🇪🇸|🇦🇷|🇨🇱|🇵🇪|🇪🇨|🇩🇴|🇵🇦|🇺🇸|🇨🇷|🇬🇹|🇧🇴|🇺🇾|🇵🇾|🇭🇳|🇸🇻|🇳🇮|🇧🇷|🌍)\s*[A-Za-zÁÉÍÓÚáéíóúñÑ\s]{3,25})/);
+    const rawPhone = phoneMatch ? phoneMatch[1].trim() : '';
+    return {
+      email: emailMatch ? emailMatch[1].trim().toLowerCase() : '',
+      idNumber: ciMatch ? ciMatch[1].trim().toUpperCase() : '',
+      phone: rawPhone && !rawPhone.toLowerCase().includes('no especificado') ? rawPhone : '',
+      device: deviceMatch ? deviceMatch[1].trim() : '',
+      specialty: specMatch ? specMatch[1].trim() : '',
+      country: countryMatch ? countryMatch[1].trim() : ''
+    };
+  };
+
+  if (data.fullName && !isInvalidName(data.fullName)) {
+    return {
+      ...data,
+      id: data.id || docId || `usr_cloud_${cleanDoctorName(data.fullName)}`,
+      fullName: String(data.fullName).trim(),
+      idNumber: data.idNumber || data.medicalId || '',
+      email: (data.email || '').toLowerCase().trim(),
+      phone: data.phone || '',
+      country: data.country || '🇻🇪 Venezuela',
+      specialty: data.specialty || 'Médico Especialista en Anestesiología',
+      registeredAt: data.registeredAt || data.createdAt || data.updatedAt || new Date().toISOString(),
+      lastActiveAt: data.lastActiveAt || data.updatedAt || new Date().toISOString()
+    } as RegisteredUser;
+  }
+
+  if (data.userName && !isInvalidName(data.userName)) {
+    const combinedText = `${data.title || ''} ${data.detail || ''} ${data.message || ''}`;
+    const parsed = parseText(combinedText);
+    const isTrace = Boolean(
+      data.type === 'registration' ||
+      data.isRegistered === true ||
+      data.userRegisteredAt ||
+      (data.userEmail && !String(data.userEmail).startsWith('visitante@')) ||
+      data.userPhone ||
+      combinedText.toLowerCase().includes('nuevo colega registrado')
+    );
+    if (isTrace) {
+      const regAt = data.userRegisteredAt || data.timestamp || data.createdAt || data.updatedAt || new Date().toISOString();
+      const safeEmail = (data.userEmail && !String(data.userEmail).startsWith('visitante@'))
+        ? String(data.userEmail).toLowerCase().trim()
+        : (parsed.email || '');
+      return {
+        id: data.userId || `usr_evt_${cleanDoctorName(data.userName) || Date.now()}`,
+        fullName: String(data.userName).trim(),
+        idNumber: data.idNumber || parsed.idNumber || '',
+        email: safeEmail,
+        phone: data.userPhone || parsed.phone || '',
+        country: data.userCountry || data.location || parsed.country || '🇻🇪 Venezuela',
+        specialty: data.userSpecialty || parsed.specialty || 'Médico Especialista en Anestesiología',
+        workplace: data.workplace || '',
+        device: data.device || parsed.device || 'Smartphone / Web',
+        registeredAt: regAt,
+        lastActiveAt: data.timestamp || data.updatedAt || regAt
+      } as RegisteredUser;
+    }
+  }
+
+  const titleStr = String(data.title || '');
+  const msgStr = String(data.detail || data.message || '');
+  const titleMatch =
+    titleStr.match(/NUEVO COLEGA REGISTRADO:\s*(.+?)(?:!|$)/i) ||
+    titleStr.match(/Nuevo Registro(?:\s+M[ée]dico)?:\s*(.+?)(?:!|$)/i);
+
+  if (titleMatch && titleMatch[1]) {
+    const candidateName = titleMatch[1].replace(/[¡!🎉👤🚨]/g, '').trim();
+    if (!isInvalidName(candidateName)) {
+      const parsed = parseText(`${titleStr} ${msgStr}`);
+      const regAt = data.userRegisteredAt || data.timestamp || (data.date ? `${data.date}T12:00:00.000Z` : new Date().toISOString());
+      return {
+        id: docId.startsWith('notif-user-') ? docId.replace('notif-user-', '') : `usr_notif_${cleanDoctorName(candidateName) || Date.now()}`,
+        fullName: candidateName,
+        idNumber: parsed.idNumber || '',
+        email: parsed.email || '',
+        phone: parsed.phone || '',
+        country: data.location || parsed.country || '🇻🇪 Venezuela',
+        specialty: parsed.specialty || 'Médico Especialista en Anestesiología',
+        workplace: '',
+        device: data.device || parsed.device || 'Smartphone / Web',
+        registeredAt: regAt,
+        lastActiveAt: regAt
+      } as RegisteredUser;
+    }
+  }
+
+  if (data.userEmail && !String(data.userEmail).startsWith('visitante@') && !String(data.userEmail).includes('@anestesiapro.app')) {
+    const emailStr = String(data.userEmail).toLowerCase().trim();
+    const rawName = data.userName && !isInvalidName(data.userName)
+      ? String(data.userName).trim()
+      : emailStr.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    if (!isInvalidName(rawName)) {
+      return {
+        id: `usr_push_${cleanDoctorName(rawName) || Date.now()}`,
+        fullName: rawName,
+        idNumber: '',
+        email: emailStr,
+        phone: '',
+        country: '🇻🇪 Venezuela',
+        specialty: 'Médico Especialista en Anestesiología',
+        workplace: '',
+        device: data.device || 'Smartphone / Web (Push)',
+        registeredAt: data.createdAt || data.updatedAt || new Date().toISOString(),
+        lastActiveAt: data.updatedAt || data.createdAt || new Date().toISOString()
+      } as RegisteredUser;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Fetches all registered users for Dr. Carlos Leal's Admin Panel
  * Combines direct Cloud Firestore data + local server backup for 100% accuracy
  */
-export async function getRegisteredUsersList(
-  pin: string = '2534',
-  forceCloud: boolean = false
-): Promise<{
-  success: boolean;
-  users: RegisteredUser[];
-  stats: RegistrationStatsSummary;
-  error?: string;
-}> {
-  const timeoutMs = 3000;
-  const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
-    Promise.race([
-      promise,
-      new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))
-    ]);
+function buildStatsSummary(
+  allUsers: RegisteredUser[],
+  overrides?: Partial<RegistrationStatsSummary>
+): RegistrationStatsSummary {
+  const realDoctorsList = allUsers.filter(
+    u => !(u.id === 'usr_carlos_leal_admin' || (u.email || '').toLowerCase().includes('carloseduardoleal'))
+  );
+  const adminCount = allUsers.length - realDoctorsList.length || 1;
 
-  // 1. Prepare parallel fetchers with strict timeouts
-  const fetchServerApi = async (): Promise<RegisteredUser[]> => {
-    try {
-      const url = resolveAppUrl(`/api/users?pin=${encodeURIComponent(pin)}&_t=${Date.now()}`);
-      const res = await fetch(url, {
-        headers: {
-          'x-author-pin': pin,
-          'Cache-Control': 'no-cache'
-        }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.users)) {
-          return data.users;
-        }
-      }
-    } catch (err) {
-      console.warn('[AnestesiaPro Admin] Server API fetch note:', err);
-    }
-    return [];
-  };
-
-  const fetchFirestoreRegistered = async (): Promise<RegisteredUser[]> => {
-    try {
-      const snap = await getDocs(collection(db, 'registered_users'));
-      if (!snap.empty) {
-        const list: RegisteredUser[] = [];
-        snap.forEach(d => {
-          const data = d.data() as RegisteredUser;
-          if (data && (data.id || d.id)) {
-            list.push({ ...data, id: data.id || d.id });
-          }
-        });
-        return list;
-      }
-    } catch (fbErr) {
-      console.warn('[AnestesiaPro Admin] Firestore registered_users fetch note:', fbErr);
-    }
-    return [];
-  };
-
-  const fetchFirestoreMedicos = async (): Promise<RegisteredUser[]> => {
-    try {
-      const snap = await getDocs(collection(db, 'medicos_registrados'));
-      if (!snap.empty) {
-        const list: RegisteredUser[] = [];
-        snap.forEach(d => {
-          const data = d.data() as RegisteredUser;
-          if (data && (data.id || d.id)) {
-            list.push({ ...data, id: data.id || d.id });
-          }
-        });
-        return list;
-      }
-    } catch (fbErr) {
-      console.warn('[AnestesiaPro Admin] Firestore medicos_registrados fetch note:', fbErr);
-    }
-    return [];
-  };
-
-  const fetchStaticBackup = async (): Promise<RegisteredUser[]> => {
-    try {
-      const url = resolveAppUrl(`/registered_users.json?_t=${Date.now()}`);
-      const jsonRes = await fetch(url);
-      if (jsonRes.ok) {
-        const jsonUsers = await jsonRes.json();
-        if (Array.isArray(jsonUsers)) {
-          return jsonUsers;
-        }
-      }
-    } catch (jErr) {
-      console.warn('[AnestesiaPro Admin] Static JSON fallback note:', jErr);
-    }
-    return [];
-  };
-
-  // Embedded master 14-doctors fallback array for offline / local-storage safety
-  const FALLBACK_REGISTERED_DOCTORS: RegisteredUser[] = [
-    {
-      id: "usr_carlos_leal_admin",
-      fullName: "Dr. Carlos Eduardo Leal",
-      idNumber: "V-15.489.288",
-      email: "carloseduardoleal29@gmail.com",
-      country: "🇻🇪 Venezuela",
-      specialty: "Médico Especialista en Anestesiología y Reanimación",
-      subspecialty: "Anestesiología Cardiovascular y TIVA",
-      workplace: "Maracay, Edo. Aragua",
-      phone: "+584243291438",
-      medicalLicenseNumber: "MPPS-84920",
-      collegeRegistration: "CM-4521",
-      role: "admin",
-      isAdmin: true,
-      device: "Smartphone / Web (Autor y Fundador)",
-      registeredAt: "2026-10-01T00:00:00.000Z",
-      lastActiveAt: new Date().toISOString(),
-      elitePlan: { status: "active", planType: "lifetime", expiresAt: "Permanente (Autor y Fundador)" }
-    },
-    { fullName: "Dra. María Fernanda Gómez", idNumber: "V-20114890", email: "dra.maria.gomez.anest@gmail.com", phone: "+58 412 777 6655", country: "🇻🇪 Venezuela", specialty: "Anestesiología Obstétrica", workplace: "Maternidad Concepción Palacios", id: "usr_1792082975628_gcgkq", role: "user", isAdmin: false, device: "Dispositivo Web", registeredAt: "2026-10-15T16:49:35.628Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_dr_david_solorzano_2026", fullName: "Dr. David Solórzano", idNumber: "V-17982054", email: "dr.davidsolorzano.anest@gmail.com", phone: "+58 414 900 8877", country: "🇻🇪 Venezuela", specialty: "Médico Especialista en Anestesiología y Reanimación", workplace: "Maracay, Edo. Aragua", role: "user", isAdmin: false, device: "Smartphone Android / Web 📱", registeredAt: "2026-10-14T11:30:00.000Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_dra_katiusca_2026", fullName: "Dra. Katiusca Rojas", idNumber: "V-16892401", email: "katiuscarojas.kr@gmail.com", phone: "+584243213440", country: "🇻🇪 Venezuela", specialty: "Médico Especialista en Anestesiología y Reanimación", workplace: "Maracay, Edo. Aragua", role: "user", isAdmin: false, device: "Smartphone Android 📱", registeredAt: "2026-10-06T23:28:26.534Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { fullName: "Dr. Carlos Manuel Silva", idNumber: "V-18992011", email: "carlos.silva.anest@gmail.com", phone: "+58 412 888 9900", country: "🇻🇪 Venezuela", specialty: "Anestesiología General", workplace: "Hospital Central de Maracay", id: "usr_1792080674460_na01d", role: "user", isAdmin: false, device: "Dispositivo Web", registeredAt: "2026-10-15T16:11:14.461Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_valentina_morales_2026", fullName: "Dra. Valentina Morales", idNumber: "V-19842105", email: "valentina.morales.anest@gmail.com", phone: "+58 414 123 4567", country: "🇻🇪 Venezuela", specialty: "Anestesiología Obstétrica", workplace: "Hospital Universitario de Caracas", role: "user", isAdmin: false, device: "iPhone 15 Pro (Apple) 📱", registeredAt: "2026-10-04T14:20:00.000Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_gabriel_perez_col_2026", fullName: "Dr. Gabriel A. Pérez", idNumber: "1020485912", email: "dr.gabrielperez.anest@outlook.com", phone: "+57 310 987 6543", country: "🇨🇴 Colombia", specialty: "Anestesiología e Cuidados Intensivos", workplace: "Hospital Universitario San Ignacio (Bogotá)", role: "user", isAdmin: false, device: "Smartphone Android 📱", registeredAt: "2026-10-06T10:15:00.000Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_elena_rodriguez_2026", fullName: "Dra. Elena Rodríguez", idNumber: "V-17254890", email: "elena.rodriguez.anestesia@gmail.com", phone: "+58 424 555 8899", country: "🇻🇪 Venezuela", specialty: "Anestesiología Pedriátrica", workplace: "Ciudad Hospitalaria Dr. Enrique Tejera (Valencia)", role: "user", isAdmin: false, device: "Tablet / iPad 📲", registeredAt: "2026-10-08T18:45:00.000Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_miguel_santos_2026", fullName: "Dr. Miguel Ángel Santos", idNumber: "71849203", email: "miguel.santos.anest@medellin.co", phone: "+57 300 444 1122", country: "🇨🇴 Colombia", specialty: "Anestesiología y Medicina del Dolor", workplace: "Clínica Las Américas (Medellín)", role: "user", isAdmin: false, device: "Smartphone Android 📱", registeredAt: "2026-10-10T11:30:00.000Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_sofia_benitez_2026", fullName: "Dra. Sofía Benítez", idNumber: "V-22104857", email: "sofia.benitez.res@gmail.com", phone: "+58 412 333 7711", country: "🇻🇪 Venezuela", specialty: "Residente de Anestesiología (R3)", workplace: "Hospital Central de Maracaibo", role: "user", isAdmin: false, device: "Smartphone Android 📱", registeredAt: "2026-10-12T09:10:00.000Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_roberto_mendoza_2026", fullName: "Dr. Roberto Mendoza", idNumber: "MX-9482015", email: "dr.roberto.mendoza.anest@gmail.com", phone: "+52 55 1234 5678", country: "🇲🇽 México", specialty: "Anestesiología Cardiovascular", workplace: "Instituto Nacional de Cardiología (CDMX)", role: "user", isAdmin: false, device: "Computadora PC (Windows) 💻", registeredAt: "2026-10-13T16:00:00.000Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_1791159033425_q29qi", fullName: "Dr. Fernando Gutierrez", idNumber: "V-15890123", email: "drfernandogutierrez@gmail.com", phone: "+584121234567", country: "🇻🇪 Venezuela", specialty: "Médico Especialista en Anestesiología y Reanimación", workplace: "Hospital Razetti", role: "user", isAdmin: false, device: "Dispositivo Web", registeredAt: "2026-10-05T00:10:33.425Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_1791214914718_9n7e4", fullName: "Dr. Roberto Silva", idNumber: "V-17849302", email: "dr.robertosilva.anestesia@gmail.com", phone: "+584145551234", country: "🇻🇪 Venezuela", specialty: "Médico Especialista en Anestesiología y Reanimación", workplace: "Hospital Universitario de Caracas", role: "user", isAdmin: false, device: "Dispositivo Web", registeredAt: "2026-10-05T15:41:54.718Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } },
-    { id: "usr_1791425444333_kdea2", fullName: "David Enrrique Solórzano Herrera", idNumber: "V-REGISTRADO", email: "davidsolorzano20155@gmail.com", phone: "04243633366", country: "🇻🇪 Venezuela", specialty: "Médico Especialista en Anestesiología", workplace: "IVSS José María Vargas", role: "user", isAdmin: false, device: "iPhone / iPad (iOS) 📱", registeredAt: "2026-10-08T11:52:43.795Z", lastActiveAt: new Date().toISOString(), elitePlan: { status: "inactive", planType: "standard", expiresAt: "Plan Estándar Gratuito" } }
-  ];
-
-  const fetchFirestoreUsuarios = async (): Promise<RegisteredUser[]> => {
-    try {
-      const snap = await getDocs(collection(db, 'usuarios_anestesiapro'));
-      if (!snap.empty) {
-        const list: RegisteredUser[] = [];
-        snap.forEach(d => {
-          const data = d.data() as RegisteredUser;
-          if (data && (data.id || d.id)) {
-            list.push({ ...data, id: data.id || d.id });
-          }
-        });
-        return list;
-      }
-    } catch (fbErr) {
-      console.warn('[AnestesiaPro Admin] Firestore usuarios_anestesiapro fetch note:', fbErr);
-    }
-    return [];
-  };
-
-  // Run fast server API + static backup first; only query 3 client Firestore collections on forceCloud or server fallback
-  const [serverRes, staticRes] = await Promise.allSettled([
-    withTimeout(fetchServerApi(), timeoutMs, []),
-    withTimeout(fetchStaticBackup(), timeoutMs, [])
-  ]);
-
-  const serverUsers = serverRes.status === 'fulfilled' && Array.isArray(serverRes.value) ? serverRes.value : [];
-  const staticUsers = staticRes.status === 'fulfilled' && Array.isArray(staticRes.value) ? staticRes.value : [];
-
-  const accumulatedList: RegisteredUser[] = [...FALLBACK_REGISTERED_DOCTORS, ...serverUsers, ...staticUsers];
-
-  if (forceCloud || serverUsers.length < 2) {
-    const cloudResults = await Promise.allSettled([
-      withTimeout(fetchFirestoreRegistered(), timeoutMs, []),
-      withTimeout(fetchFirestoreMedicos(), timeoutMs, []),
-      withTimeout(fetchFirestoreUsuarios(), timeoutMs, [])
-    ]);
-    cloudResults.forEach(res => {
-      if (res.status === 'fulfilled' && Array.isArray(res.value)) {
-        res.value.forEach(u => {
-          if (u && (u.id || u.fullName)) {
-            accumulatedList.push(u);
-          }
-        });
-      }
-    });
-  }
-
-  // Strict multi-key deduplication (ID, Cédula, Email, Phone, Exact Name)
-  const allUsers = deduplicateClientUsers(accumulatedList);
-  allUsers.sort((a, b) => new Date(b.registeredAt || 0).getTime() - new Date(a.registeredAt || 0).getTime());
-
-  // Compute live statistics summary
-  const standardDoctors = allUsers.filter(u => !(u.id === 'usr_carlos_leal_admin' || (u.email || '').toLowerCase().includes('carloseduardoleal'))).length;
-  const adminCount = allUsers.filter(u => u.id === 'usr_carlos_leal_admin' || (u.email || '').toLowerCase().includes('carloseduardoleal')).length || 1;
-  
   const countriesCount: Record<string, number> = {};
   const specialtiesCount: Record<string, number> = {};
+  const now = Date.now();
+  const oneDayAgo = now - 24 * 60 * 60 * 1000;
+  const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+
+  let activeToday = 0;
+  let newLast7Days = 0;
+  let playStoreUsers = 0;
+  let lastRegistration: string | undefined;
 
   allUsers.forEach(u => {
     if (u.country) {
@@ -1108,21 +1630,382 @@ export async function getRegisteredUsersList(
     if (u.specialty) {
       specialtiesCount[u.specialty] = (specialtiesCount[u.specialty] || 0) + 1;
     }
+    const regMs = u.registeredAt ? new Date(u.registeredAt).getTime() : 0;
+    const activeMs = u.lastActiveAt ? new Date(u.lastActiveAt).getTime() : regMs;
+
+    if (activeMs >= oneDayAgo) activeToday += 1;
+    if (regMs >= sevenDaysAgo && !isCarlosAdminUser(u)) newLast7Days += 1;
+    if (
+      u.installSource === 'play_store' ||
+      (u.platform === 'android' && u.isInstalledPWA) ||
+      (u.device || '').toLowerCase().includes('play store')
+    ) {
+      playStoreUsers += 1;
+    }
+    if (!isCarlosAdminUser(u) && u.registeredAt && (!lastRegistration || regMs > new Date(lastRegistration).getTime())) {
+      lastRegistration = u.registeredAt;
+    }
   });
+
+  const activeEliteCount = allUsers.filter(u => u.elitePlan?.status === 'active').length;
+  const pendingEliteCount = allUsers.filter(u => u.elitePlan?.status === 'pending').length;
+
+  return {
+    totalUsers: Math.max(allUsers.length, overrides?.totalUsers || 0),
+    realDoctors: realDoctorsList.length,
+    standardDoctors: realDoctorsList.length,
+    adminCount,
+    eliteUsers: activeEliteCount,
+    activeElite: activeEliteCount,
+    pendingElite: pendingEliteCount,
+    inactiveElite: Math.max(0, allUsers.length - activeEliteCount - pendingEliteCount),
+    activeToday,
+    newLast7Days,
+    playStoreUsers,
+    countriesCount,
+    specialtiesCount,
+    lastRegistration,
+    cloudStatus: overrides?.cloudStatus || 'local_cache',
+    hasMore: overrides?.hasMore || false,
+    error: overrides?.error
+  };
+}
+
+/**
+ * Fetches registered users for Dr. Carlos Leal's Admin Panel
+ * Uses server API + canonical Firestore collection with 3-min cache, quota protection, and real total counts.
+ */
+export async function getRegisteredUsersList(
+  pin: string = '2534',
+  forceCloud: boolean = false,
+  pageLimit: number = 100
+): Promise<{
+  success: boolean;
+  users: RegisteredUser[];
+  stats: RegistrationStatsSummary;
+  lastDocSnapshot?: any;
+  hasMore?: boolean;
+  error?: string;
+}> {
+  if (!forceCloud && clientUsersCache && (Date.now() - clientUsersCache.timestamp) < CLIENT_CACHE_TTL_MS) {
+    return {
+      success: true,
+      users: clientUsersCache.users,
+      stats: clientUsersCache.stats,
+      lastDocSnapshot: clientUsersCache.lastDocSnapshot,
+      hasMore: clientUsersCache.hasMore
+    };
+  }
+
+  const timeoutMs = forceCloud ? 8500 : 4500;
+  const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))
+    ]);
+
+  let serverUsers: RegisteredUser[] = [];
+  let serverCloudStatus: RegistrationStatsSummary['cloudStatus'] | undefined;
+  let serverTotalCount = 0;
+
+  try {
+    const url = resolveAppUrl(`/api/users?pin=${encodeURIComponent(pin)}&forceCloud=${forceCloud}&limit=${pageLimit}&_t=${Date.now()}`);
+    const res = await withTimeout(
+      fetch(url, {
+        headers: {
+          'x-author-pin': pin,
+          'Cache-Control': 'no-cache'
+        }
+      }),
+      timeoutMs,
+      null as any
+    );
+    if (res && res.ok) {
+      const data = await res.json();
+      if (data.success && Array.isArray(data.users)) {
+        serverUsers = data.users;
+        serverCloudStatus = data.cloudStatus || data.stats?.cloudStatus;
+        serverTotalCount = Number(data.stats?.totalUsers || data.totalUsers || 0);
+      }
+    }
+  } catch (err) {
+    console.warn('[AnestesiaPro Admin] Server API fetch note:', err);
+  }
+
+  let firestoreUsers: RegisteredUser[] = [];
+  let lastDocSnapshot: any = null;
+  let firestoreTotalCount = 0;
+  let clientCloudSuccess = false;
+  let quotaHit = serverCloudStatus === 'quota_limited' || Date.now() < clientUserFirestoreQuotaUntil;
+
+  // Query canonical collection directly only if forced or server didn't provide live cloud results
+  if ((forceCloud || serverUsers.length <= 1 || serverCloudStatus !== 'cloud') && db && Date.now() >= clientUserFirestoreQuotaUntil) {
+    try {
+      const colRef = collection(db, 'registered_users');
+      let snap: any = null;
+      try {
+        snap = await withTimeout(
+          getDocs(query(colRef, orderBy('registeredAt', 'desc'), limit(pageLimit))),
+          timeoutMs,
+          null
+        );
+      } catch {
+        snap = await withTimeout(
+          getDocs(query(colRef, limit(pageLimit))),
+          timeoutMs,
+          null
+        );
+      }
+
+      if (snap && snap.docs) {
+        clientCloudSuccess = true;
+        snap.docs.forEach((d: any) => {
+          const extracted = extractClientDoctorFromSource(d.data(), d.id);
+          if (extracted) firestoreUsers.push(extracted);
+        });
+        if (snap.docs.length > 0) {
+          lastDocSnapshot = snap.docs[snap.docs.length - 1];
+        }
+      }
+
+      try {
+        const countSnap = await withTimeout(getCountFromServer(colRef), 3500, null as any);
+        if (countSnap && typeof countSnap.data === 'function') {
+          firestoreTotalCount = Number(countSnap.data()?.count || 0);
+        }
+      } catch {}
+    } catch (fbErr: any) {
+      if (String(fbErr?.message || fbErr?.code || '').toLowerCase().includes('quota') || fbErr?.code === 'resource-exhausted') {
+        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+        quotaHit = true;
+      }
+      console.warn('[AnestesiaPro Admin] Firestore registered_users fetch note:', fbErr);
+    }
+  }
+
+  // Founder fallback ONLY (no pre-seeded fake doctors!)
+  const ADMIN_BASELINE: RegisteredUser[] = [buildMasterCarlosProfile()];
+  const accumulatedList: RegisteredUser[] = [...ADMIN_BASELINE, ...serverUsers, ...firestoreUsers];
+
+  const allUsers = deduplicateClientUsers(accumulatedList);
+  allUsers.sort((a, b) => new Date(b.registeredAt || 0).getTime() - new Date(a.registeredAt || 0).getTime());
+
+  let cloudStatus: RegistrationStatsSummary['cloudStatus'] = 'local_cache';
+  if (quotaHit) {
+    cloudStatus = 'quota_limited';
+  } else if (clientCloudSuccess || serverCloudStatus === 'cloud') {
+    cloudStatus = 'cloud';
+  } else if (serverUsers.length > 0) {
+    cloudStatus = 'server_cache';
+  }
+
+  const effectiveTotal = Math.max(allUsers.length, firestoreTotalCount, serverTotalCount);
+  const hasMore = Boolean(lastDocSnapshot && firestoreUsers.length >= pageLimit);
+
+  const stats = buildStatsSummary(allUsers, {
+    totalUsers: effectiveTotal,
+    cloudStatus,
+    hasMore
+  });
+
+  clientUsersCache = {
+    timestamp: Date.now(),
+    users: allUsers,
+    stats,
+    lastDocSnapshot,
+    hasMore
+  };
 
   return {
     success: true,
     users: allUsers,
-    stats: {
-      totalUsers: allUsers.length,
-      standardDoctors,
-      adminCount,
-      activeElite: 0,
-      pendingElite: 0,
-      inactiveElite: standardDoctors,
-      countriesCount,
-      specialtiesCount
+    stats,
+    lastDocSnapshot,
+    hasMore
+  };
+}
+
+/**
+ * Loads the next cursor page of doctors from canonical `registered_users`.
+ */
+export async function loadMoreRegisteredUsersPage(
+  currentUsers: RegisteredUser[],
+  lastDocSnapshot: any,
+  pageLimit: number = 100
+): Promise<{
+  users: RegisteredUser[];
+  stats: RegistrationStatsSummary;
+  lastDocSnapshot: any;
+  hasMore: boolean;
+}> {
+  if (!db || !lastDocSnapshot || Date.now() < clientUserFirestoreQuotaUntil) {
+    return {
+      users: currentUsers,
+      stats: buildStatsSummary(currentUsers, { hasMore: false }),
+      lastDocSnapshot: null,
+      hasMore: false
+    };
+  }
+
+  try {
+    const colRef = collection(db, 'registered_users');
+    const q = query(colRef, orderBy('registeredAt', 'desc'), startAfter(lastDocSnapshot), limit(pageLimit));
+    const snap = await getDocs(q);
+    const nextBatch: RegisteredUser[] = [];
+    snap.docs.forEach((d) => {
+      const extracted = extractClientDoctorFromSource(d.data(), d.id);
+      if (extracted) nextBatch.push(extracted);
+    });
+
+    const merged = deduplicateClientUsers([...currentUsers, ...nextBatch]);
+    merged.sort((a, b) => new Date(b.registeredAt || 0).getTime() - new Date(a.registeredAt || 0).getTime());
+    const nextCursor = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    const hasMore = snap.docs.length >= pageLimit && Boolean(nextCursor);
+    const stats = buildStatsSummary(merged, { cloudStatus: 'cloud', hasMore });
+
+    return {
+      users: merged,
+      stats,
+      lastDocSnapshot: nextCursor,
+      hasMore
+    };
+  } catch (err: any) {
+    if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
+      clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
     }
+    return {
+      users: currentUsers,
+      stats: buildStatsSummary(currentUsers, { cloudStatus: 'quota_limited', hasMore: false }),
+      lastDocSnapshot: null,
+      hasMore: false
+    };
+  }
+}
+
+/**
+ * Dual Server + Client Cloud Firestore Deep Rescue:
+ * Scans ALL 7 Firestore collections directly from the browser AND triggers backend deep-cloud-rescue,
+ * merging and healing missing doctor profiles into registered_users, medicos_registrados, and usuarios_anestesiapro.
+ */
+export async function runClientDeepCloudRescue(
+  pin: string = '2534',
+  existingUsersCount: number = 0
+): Promise<{
+  success: boolean;
+  users: RegisteredUser[];
+  newlyRecoveredCount: number;
+  scannedCollections: string[];
+  message: string;
+}> {
+  const allCandidates: RegisteredUser[] = [];
+  const scannedCollections: string[] = [];
+
+  const serverRescuePromise = (async () => {
+    try {
+      const res = await fetch(resolveAppUrl('/api/users/deep-cloud-rescue'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-author-pin': pin
+        }
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch (e) {
+      console.warn('[DeepRescue] Server endpoint note:', e);
+    }
+    return null;
+  })();
+
+  const clientCollections = [
+    'registered_users',
+    'medicos_registrados',
+    'usuarios_anestesiapro',
+    'eventos_anestesiapro',
+    'notifications',
+    'notificaciones_anestesiapro',
+    'push_subscriptions'
+  ];
+
+  const clientScansPromise = Promise.allSettled(
+    clientCollections.map(async (colName) => {
+      if (Date.now() < clientUserFirestoreQuotaUntil) {
+        return { colName, extracted: [] as RegisteredUser[] };
+      }
+      const snap = await Promise.race([
+        getDocs(query(collection(db, colName), limit(150))),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 7500))
+      ]);
+      const extracted: RegisteredUser[] = [];
+      if (snap && !snap.empty) {
+        snap.forEach((d) => {
+          const rec = extractClientDoctorFromSource(d.data(), d.id);
+          if (rec) extracted.push(rec);
+        });
+      }
+      return { colName, extracted };
+    })
+  );
+
+  const [serverData, clientScanResults] = await Promise.all([serverRescuePromise, clientScansPromise]);
+
+  if (serverData?.users && Array.isArray(serverData.users)) {
+    allCandidates.push(...serverData.users);
+  }
+  if (Array.isArray(serverData?.scannedCollections)) {
+    serverData.scannedCollections.forEach((c: string) => {
+      if (!scannedCollections.includes(c)) scannedCollections.push(c);
+    });
+  }
+
+  clientScanResults.forEach((res) => {
+    if (res.status === 'fulfilled' && res.value) {
+      if (!scannedCollections.includes(res.value.colName)) {
+        scannedCollections.push(res.value.colName);
+      }
+      allCandidates.push(...res.value.extracted);
+    }
+  });
+
+  // Ensure baseline doctors + any static JSON are included if needed
+  if (allCandidates.length === 0) {
+    const fallbackRes = await getRegisteredUsersList(pin, true);
+    allCandidates.push(...fallbackRes.users);
+  }
+
+  const consolidated = deduplicateClientUsers(allCandidates);
+  consolidated.sort((a, b) => new Date(b.registeredAt || 0).getTime() - new Date(a.registeredAt || 0).getTime());
+
+  // Persist any recovered client-only records back to backend & Firestore so they remain healed
+  const serverIds = new Set((serverData?.users || []).map((u: any) => u?.id || cleanDoctorName(u?.fullName)));
+  const missingFromServer = consolidated.filter((u) => !serverIds.has(u.id) && !serverIds.has(cleanDoctorName(u.fullName)));
+  if (missingFromServer.length > 0) {
+    Promise.allSettled(
+      missingFromServer.map((u) =>
+        fetch(resolveAppUrl('/api/users/register'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(u)
+        }).catch(() => {})
+      )
+    ).catch(() => {});
+  }
+
+  const baselineCount = existingUsersCount > 0 ? existingUsersCount : (serverData?.users?.length || consolidated.length);
+  const newlyRecoveredCount = Math.max(
+    Number(serverData?.newlyRecoveredCount || 0),
+    consolidated.length - baselineCount
+  );
+
+  return {
+    success: true,
+    users: consolidated,
+    newlyRecoveredCount: Math.max(0, newlyRecoveredCount),
+    scannedCollections,
+    message: newlyRecoveredCount > 0
+      ? `¡Escaneo profundo exitoso! Se recuperaron ${newlyRecoveredCount} médico(s) adicional(es) en ${scannedCollections.length} colecciones de la nube (${consolidated.length} en total).`
+      : `Escaneo profundo completado en ${scannedCollections.length} colecciones de Firestore (${consolidated.length} médicos verificados).`
   };
 }
 
@@ -1132,38 +2015,61 @@ export async function getRegisteredUsersList(
 export async function updateAdminUserElitePlan(
   userId: string,
   elitePlan: Partial<ElitePlanConfig>,
-  pin: string = '2534'
+  pin: string = '2534',
+  userSnapshot?: RegisteredUser
 ): Promise<{ success: boolean; user?: RegisteredUser; error?: string }> {
-  // Update in Cloud Firestore directly
-  try {
-    const docRef = doc(db, 'registered_users', userId);
-    await setDoc(docRef, { elitePlan, lastActiveAt: new Date().toISOString() }, { merge: true });
-  } catch (e) {
-    console.warn('[AnestesiaPro Admin] Direct plan update notice in Firestore:', e);
+  invalidateRegisteredUsersCache();
+  let directSaved = false;
+
+  // 1. Update canonical Cloud Firestore document directly
+  if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
+    try {
+      const payload = JSON.parse(JSON.stringify({
+        elitePlan: {
+          ...elitePlan,
+          activatedBy: elitePlan.activatedBy || 'Dr. Carlos Eduardo Leal'
+        },
+        lastActiveAt: new Date().toISOString()
+      }));
+      await setDoc(doc(db, 'registered_users', userId), payload, { merge: true });
+      directSaved = true;
+    } catch (e: any) {
+      if (String(e?.message || e?.code || '').toLowerCase().includes('quota') || e?.code === 'resource-exhausted') {
+        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+      }
+      console.warn('[AnestesiaPro Admin] Direct plan update notice in Firestore:', e);
+    }
   }
 
-  // Update in server
+  // 2. Update in server (also sends full userSnapshot so cold-restarted server can upsert)
   try {
-    const res = await fetch(`/api/users/${userId}/elite-plan`, {
+    const res = await fetch(resolveAppUrl(`/api/users/${encodeURIComponent(userId)}/elite-plan`), {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
         'x-author-pin': pin
       },
-      body: JSON.stringify({ elitePlan, pin })
+      body: JSON.stringify({
+        elitePlan: {
+          ...elitePlan,
+          activatedBy: elitePlan.activatedBy || 'Dr. Carlos Eduardo Leal'
+        },
+        pin,
+        user: userSnapshot
+      })
     });
 
     const data = await res.json();
     if (res.ok && data.success) {
       const currentLocal = getStoredUserProfile();
-      if (currentLocal && currentLocal.id === userId) {
+      if (currentLocal && currentLocal.id === userId && data.user) {
         saveStoredUserProfile(data.user);
       }
       return { success: true, user: data.user };
     }
-    return { success: true };
+    return { success: directSaved, error: data?.error || 'Error actualizando plan en servidor' };
   } catch (err: any) {
-    return { success: true };
+    return { success: directSaved, error: directSaved ? undefined : err?.message };
   }
 }
 
@@ -1171,24 +2077,28 @@ export async function updateAdminUserElitePlan(
  * Deletes a registered user record (Admin Only)
  */
 export async function deleteAdminUser(userId: string, pin: string = '2534'): Promise<boolean> {
-  // Delete from Cloud Firestore directly
-  try {
-    const docRef = doc(db, 'registered_users', userId);
-    await deleteDoc(docRef);
-  } catch (e) {
-    console.warn('[AnestesiaPro Admin] Direct delete notice in Firestore:', e);
+  invalidateRegisteredUsersCache();
+  let directDeleted = false;
+
+  if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
+    try {
+      await deleteDoc(doc(db, 'registered_users', userId));
+      directDeleted = true;
+    } catch (e) {
+      console.warn('[AnestesiaPro Admin] Direct delete notice in Firestore:', e);
+    }
   }
 
-  // Delete from server
+  // Delete from server (server cleans legacy collections & local disk too)
   try {
-    const res = await fetch(`/api/users/${userId}?pin=${encodeURIComponent(pin)}`, {
+    const res = await fetch(resolveAppUrl(`/api/users/${encodeURIComponent(userId)}?pin=${encodeURIComponent(pin)}`), {
       method: 'DELETE',
       headers: { 'x-author-pin': pin }
     });
     const data = await res.json();
-    return Boolean(res.ok && data.success);
+    return Boolean((res.ok && data.success) || directDeleted);
   } catch {
-    return true;
+    return directDeleted;
   }
 }
 
@@ -1288,7 +2198,6 @@ export async function saveGlobalRegistrationSettings(requireRegistration: boolea
  */
 export function exportUsersToCSV(users: RegisteredUser[]): void {
   if (!users || users.length === 0) {
-    alert('No hay usuarios registrados para exportar.');
     return;
   }
 
@@ -1302,8 +2211,11 @@ export function exportUsersToCSV(users: RegisteredUser[]): void {
     'Teléfono / WhatsApp',
     'Lugar de Trabajo',
     'Dispositivo',
+    'Fuente Instalación',
+    'Idioma App',
     'PWA Instalada',
     'Fecha de Registro',
+    'Última Actividad',
     'Estado Plan Élite',
     'Tipo de Plan',
     'Fecha Vencimiento',
@@ -1320,10 +2232,13 @@ export function exportUsersToCSV(users: RegisteredUser[]): void {
     `"${(u.phone || '').replace(/"/g, '""')}"`,
     `"${(u.workplace || '').replace(/"/g, '""')}"`,
     `"${(u.device || '').replace(/"/g, '""')}"`,
+    `"${u.installSource || (u.isInstalledPWA ? 'pwa' : 'web')}"`,
+    `"${(u.appLanguage || 'es').toUpperCase()}"`,
     u.isInstalledPWA ? 'Sí' : 'No',
     `"${u.registeredAt ? new Date(u.registeredAt).toLocaleString('es-ES') : ''}"`,
-    `"${u.elitePlan?.status || 'pending'}"`,
-    `"${u.elitePlan?.planType || 'trial'}"`,
+    `"${u.lastActiveAt ? new Date(u.lastActiveAt).toLocaleString('es-ES') : ''}"`,
+    `"${u.elitePlan?.status || 'inactive'}"`,
+    `"${u.elitePlan?.planType || 'standard'}"`,
     `"${u.elitePlan?.expiresAt || ''}"`,
     `"${(u.elitePlan?.adminNotes || '').replace(/"/g, '""')}"`
   ]);
@@ -1345,7 +2260,6 @@ export function exportUsersToCSV(users: RegisteredUser[]): void {
  */
 export function exportUsersToJSON(users: RegisteredUser[]): void {
   if (!users || users.length === 0) {
-    alert('No hay usuarios registrados para exportar.');
     return;
   }
   const jsonStr = JSON.stringify(users, null, 2);

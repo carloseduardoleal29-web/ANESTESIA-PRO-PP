@@ -601,11 +601,23 @@ export const EducationRealtimeEval: React.FC = () => {
                 await publishNewNotification({ title, message: msg, badge: 'CASO CLÍNICO 🩺', resourceId: 'res-educacion-continua' });
                 alert('¡Notificación push enviada con éxito a todos los usuarios conectados!');
               }}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white shadow-md transition-all cursor-pointer ml-auto"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 text-white shadow-md transition-all cursor-pointer ml-auto"
             >
               <span>📢 Enviar Push de Casos Clínicos</span>
             </button>
           )}
+
+          <a
+            href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
+              `🩺 *Simulador de Casos Clínicos y Autoevaluación* — AnestesiaPro\n👨‍⚕️ Biblioteca de Educación Continua del Dr. Carlos Leal.\n\n⏱️ Resuelve casos reales de quirófano con cronómetro, nota final sobre 20 y solucionario detallado.\n\n📲 Entra a resolverlo aquí: https://tinyurl.com/AnestesiaProApp`
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-all cursor-pointer"
+            title="Compartir Simulador y Casos Clínicos por WhatsApp"
+          >
+            <span>💬 Compartir WhatsApp</span>
+          </a>
         </div>
       </div>
 

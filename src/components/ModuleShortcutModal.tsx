@@ -5,6 +5,7 @@ import {
   HelpCircle, Compass, Share
 } from 'lucide-react';
 import { SHORT_APP_URL } from '../lib/statsService';
+import { useTranslation } from '../lib/i18nService';
 
 interface ModuleShortcutModalProps {
   isOpen: boolean;
@@ -48,9 +49,9 @@ export const MODULE_SHORTCUTS: ModuleShortcutItem[] = [
   },
   {
     key: 'calc',
-    title: 'Calculadoras de Quirófano',
-    shortTitle: 'Calculadoras',
-    description: 'Dosis por peso, TIVA, gasometría y dosificación pediátrica al instante.',
+    title: 'Calculadora de Inducción Anestésica',
+    shortTitle: 'Inducción Anestésica',
+    description: 'Dosificación rápida de hipnóticos, opioides, relajantes neuromusculares y reversión por peso.',
     badge: 'CALC',
     tab: 'calculadora',
     themeColor: '#059669',
@@ -78,8 +79,8 @@ export const MODULE_SHORTCUTS: ModuleShortcutItem[] = [
   },
   {
     key: 'vademecum',
-    title: 'Vademécum Farmacológico',
-    shortTitle: 'Vademécum',
+    title: 'Vademécum Anestésico',
+    shortTitle: 'Vademécum Anestésico',
     description: 'Dosis, latencia, vida media, reversores específicos y límites tóxicos.',
     badge: 'FARMACOLOGÍA',
     tab: 'vademecum',
@@ -128,6 +129,7 @@ export const ModuleShortcutModal: React.FC<ModuleShortcutModalProps> = ({
   onClose,
   initialModuleKey = 'preanesthesia'
 }) => {
+  const { t } = useTranslation();
   const [selectedKey, setSelectedKey] = useState<string>(initialModuleKey);
   const [copiedLink, setCopiedLink] = useState(false);
   const [platformView, setPlatformView] = useState<'android' | 'ios' | 'pc'>(() => {
@@ -196,14 +198,14 @@ export const ModuleShortcutModal: React.FC<ModuleShortcutModalProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-base sm:text-lg font-black text-white">
-                  📲 Accesos Directos en tu Teléfono Móvil
+                  {t('shortcutModalTitle')}
                 </h3>
                 <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 uppercase tracking-wider">
-                  ✨ Disponible para todos
+                  {t('shortcutModalBadge')}
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
-                Coloca un ícono en la pantalla de inicio de tu celular para abrir directamente tu módulo preferido.
+                {t('shortcutModalDesc')}
               </p>
             </div>
           </div>
@@ -611,7 +613,7 @@ export const ModuleShortcutModal: React.FC<ModuleShortcutModalProps> = ({
               onClick={onClose}
               className="px-5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-black text-xs cursor-pointer transition-all shadow-md"
             >
-              Entendido / Cerrar
+              {t('shortcutModalClose')}
             </button>
           </div>
         </div>

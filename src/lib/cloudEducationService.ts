@@ -23,7 +23,8 @@ const NOTIFICATIONS_COLLECTION = 'notifications';
 
 // 350 KB safe chunk threshold for Firestore (limit is 1 MiB)
 const CHUNK_CHAR_LIMIT = 350000;
-const MAX_INLINE_MEDIA_SIZE = 400000; // ~400 KB base64
+const MAX_INLINE_MEDIA_SIZE = 320000; // ~320 KB safe inline threshold on parent doc
+const MAX_FIRESTORE_CHUNKABLE_CHARS = 14000000; // ~10.5 MB raw file limit for Firestore chunk backup
 
 export interface CloudResourceRecord {
   id: string;
@@ -77,29 +78,36 @@ function cleanForFirestore(obj: any): any {
 }
 
 /**
- * Save large file data URL as subcollection chunks
+ * Save large file data URL as subcollection chunks in parallel batches
  */
 async function saveMediaChunks(resourceId: string, fullDataUrl: string): Promise<number> {
   const chunksCol = collection(db, COLLECTION_NAME, resourceId, 'media_chunks');
   const totalChunks = Math.ceil(fullDataUrl.length / CHUNK_CHAR_LIMIT);
-  
-  for (let i = 0; i < totalChunks; i++) {
-    const chunkStr = fullDataUrl.substring(i * CHUNK_CHAR_LIMIT, (i + 1) * CHUNK_CHAR_LIMIT);
-    const chunkRef = doc(chunksCol, `chunk_${i}`);
-    await setDoc(chunkRef, {
-      index: i,
-      totalChunks,
-      data: chunkStr,
-      updatedAt: new Date().toISOString()
-    });
+  const nowIso = new Date().toISOString();
+
+  const indices = Array.from({ length: totalChunks }, (_, idx) => idx);
+  for (let start = 0; start < indices.length; start += 4) {
+    const batchSlice = indices.slice(start, start + 4);
+    await Promise.all(
+      batchSlice.map((i) => {
+        const chunkStr = fullDataUrl.substring(i * CHUNK_CHAR_LIMIT, (i + 1) * CHUNK_CHAR_LIMIT);
+        const chunkRef = doc(chunksCol, `chunk_${i}`);
+        return setDoc(chunkRef, {
+          index: i,
+          totalChunks,
+          data: chunkStr,
+          updatedAt: nowIso
+        });
+      })
+    );
   }
   return totalChunks;
 }
 
 /**
- * Load and reassemble media chunks from subcollection
+ * Load and reassemble media chunks from subcollection (exported for on-demand hydration)
  */
-async function loadMediaChunks(resourceId: string): Promise<string | null> {
+export async function loadMediaChunks(resourceId: string): Promise<string | null> {
   try {
     const chunksCol = collection(db, COLLECTION_NAME, resourceId, 'media_chunks');
     const snapshot = await getDocs(chunksCol);
@@ -122,7 +130,7 @@ async function loadMediaChunks(resourceId: string): Promise<string | null> {
 }
 
 /**
- * Save carousel slides as individual subcollection docs
+ * Save carousel slides as individual subcollection docs in parallel batches
  */
 async function saveCarouselSlides(
   resourceId: string, 
@@ -132,24 +140,34 @@ async function saveCarouselSlides(
 ): Promise<number> {
   const slidesCol = collection(db, COLLECTION_NAME, resourceId, 'carousel_slides');
   const count = Math.max(images.length, (imagesData?.length || 0));
-  
-  for (let i = 0; i < count; i++) {
-    const slideRef = doc(slidesCol, `slide_${i}`);
-    const imgUrl = images[i] || '';
-    const imgData = (imagesData && imagesData[i] && imagesData[i].startsWith('data:'))
-      ? imagesData[i]
-      : (imgUrl.startsWith('data:') ? imgUrl : '');
+  const nowIso = new Date().toISOString();
 
-    const slideData: Record<string, any> = {
-      index: i,
-      imageUrl: imgUrl || imgData,
-      caption: (captions && captions[i]) || `Lámina ${i + 1}`,
-      updatedAt: new Date().toISOString()
-    };
-    if (imgData) {
-      slideData.imageData = imgData;
-    }
-    await setDoc(slideRef, slideData);
+  const indices = Array.from({ length: count }, (_, idx) => idx);
+  for (let start = 0; start < indices.length; start += 4) {
+    const batchSlice = indices.slice(start, start + 4);
+    await Promise.all(
+      batchSlice.map((i) => {
+        const slideRef = doc(slidesCol, `slide_${i}`);
+        const imgUrl = images[i] || '';
+        const imgData = (imagesData && imagesData[i] && imagesData[i].startsWith('data:'))
+          ? imagesData[i]
+          : (imgUrl.startsWith('data:') ? imgUrl : '');
+
+        const safeSlideUrl = (imgUrl && !imgUrl.startsWith('data:')) ? imgUrl : (imgData.length <= 750000 ? imgData : '');
+        const safeSlideData = (imgData && imgData.length <= 750000) ? imgData : '';
+
+        const slideData: Record<string, any> = {
+          index: i,
+          imageUrl: safeSlideUrl || safeSlideData,
+          caption: (captions && captions[i]) || `Lámina ${i + 1}`,
+          updatedAt: nowIso
+        };
+        if (safeSlideData) {
+          slideData.imageData = safeSlideData;
+        }
+        return setDoc(slideRef, slideData);
+      })
+    );
   }
   return count;
 }
@@ -218,7 +236,7 @@ function withTimeout<T>(promise: Promise<T>, ms = 1500, fallback: T): Promise<T>
 /**
  * Save or update a single resource directly into Cloud Firestore.
  * Automatically chunks large base64 media and carousels so writes NEVER fail.
- * Bounded by a strict 1.5-second timeout and quota protection so the UI never freezes.
+ * Bounded by a strict 5-second timeout and quota protection so the UI never freezes.
  */
 export async function saveCloudResource(resource: CloudResourceRecord): Promise<boolean> {
   if (!resource || !resource.id) return false;
@@ -227,6 +245,7 @@ export async function saveCloudResource(resource: CloudResourceRecord): Promise<
   }
 
   const saveOperation = async (): Promise<boolean> => {
+    let docWriteOk = false;
     try {
       const docRef = doc(db, COLLECTION_NAME, resource.id);
       let payload: CloudResourceRecord = {
@@ -234,21 +253,31 @@ export async function saveCloudResource(resource: CloudResourceRecord): Promise<
         updatedAt: resource.updatedAt || new Date().toISOString()
       };
 
-      let hasMediaChunks = false;
-      let hasCarouselSlides = false;
-      let mediaChunksCount = 0;
+      let hasMediaChunks = Boolean(payload.hasMediaChunks);
+      let hasCarouselSlides = Boolean(payload.hasCarouselSlides);
+      let mediaChunksCount = Number(payload.mediaChunksCount || 0);
 
-      // Handle large single file (PDF, video, heavy photo)
+      // Handle large single file (PDF, DOCX, PPTX, video, heavy photo)
       if (payload.fileDataUrl && payload.fileDataUrl.length > MAX_INLINE_MEDIA_SIZE) {
-        try {
-          mediaChunksCount = await withTimeout(saveMediaChunks(payload.id, payload.fileDataUrl), 1500, 0);
-          hasMediaChunks = mediaChunksCount > 0;
-          payload.hasMediaChunks = hasMediaChunks;
-          payload.mediaChunksCount = mediaChunksCount;
-          payload.fileDataUrl = payload.url || '';
-        } catch (chunkErr) {
-          console.warn(`[Firestore] Warning saving media chunks for ${resource.id}:`, chunkErr);
+        if (payload.fileDataUrl.length <= MAX_FIRESTORE_CHUNKABLE_CHARS) {
+          try {
+            mediaChunksCount = await withTimeout(saveMediaChunks(payload.id, payload.fileDataUrl), 25000, 0);
+            hasMediaChunks = mediaChunksCount > 0;
+            payload.hasMediaChunks = hasMediaChunks;
+            payload.mediaChunksCount = mediaChunksCount;
+          } catch (chunkErr) {
+            console.warn(`[Firestore] Warning saving media chunks for ${resource.id}:`, chunkErr);
+          }
         }
+        // Always strip oversized base64 from parent doc so parent doc NEVER violates 1 MiB limit
+        payload.fileDataUrl = (payload.url && !payload.url.startsWith('data:')) ? payload.url : '';
+      }
+
+      if (payload.url && payload.url.startsWith('data:') && payload.url.length > MAX_INLINE_MEDIA_SIZE) {
+        payload.url = '';
+      }
+      if (payload.videoUrl && payload.videoUrl.startsWith('data:') && payload.videoUrl.length > MAX_INLINE_MEDIA_SIZE) {
+        payload.videoUrl = '';
       }
 
       // Handle multi-image carousels
@@ -262,17 +291,18 @@ export async function saveCloudResource(resource: CloudResourceRecord): Promise<
           const rawImagesData = payload.imagesData || [];
           const captions = payload.imageCaptions || [];
           
-          await withTimeout(saveCarouselSlides(payload.id, rawImages, rawImagesData, captions), 1500, 0);
-          hasCarouselSlides = true;
-          payload.hasCarouselSlides = true;
+          const savedSlidesCount = await withTimeout(saveCarouselSlides(payload.id, rawImages, rawImagesData, captions), 20000, 0);
+          hasCarouselSlides = savedSlidesCount > 0 || hasCarouselSlides;
+          payload.hasCarouselSlides = hasCarouselSlides;
 
-          // Keep first slide on main doc for instant cover card preview with genuine base64 data
-          const firstData = (rawImagesData[0] && rawImagesData[0].startsWith('data:')) 
-            ? rawImagesData[0] 
-            : (rawImages[0]?.startsWith('data:') ? rawImages[0] : '');
-          const firstUrl = rawImages[0] || firstData || '';
+          // Keep compact non-data URLs (or only first <=320KB preview) on parent doc
+          const compactUrls = rawImages.filter(u => typeof u === 'string' && (!u.startsWith('data:') || u.length <= MAX_INLINE_MEDIA_SIZE));
+          const firstData = (rawImagesData[0] && rawImagesData[0].startsWith('data:') && rawImagesData[0].length <= MAX_INLINE_MEDIA_SIZE)
+            ? rawImagesData[0]
+            : ((rawImages[0]?.startsWith('data:') && rawImages[0].length <= MAX_INLINE_MEDIA_SIZE) ? rawImages[0] : '');
+          const firstUrl = compactUrls[0] || firstData || '';
 
-          payload.images = firstUrl ? [firstUrl] : [];
+          payload.images = compactUrls.length > 0 ? compactUrls.slice(0, 20) : (firstUrl ? [firstUrl] : []);
           payload.imagesData = firstData ? [firstData] : [];
           if (!payload.url && firstUrl) {
             payload.url = firstUrl;
@@ -283,18 +313,46 @@ export async function saveCloudResource(resource: CloudResourceRecord): Promise<
         } catch (slideErr) {
           console.warn(`[Firestore] Warning saving carousel slides for ${resource.id}:`, slideErr);
         }
+      } else if (Array.isArray(payload.imagesData)) {
+        payload.imagesData = payload.imagesData.filter(d => typeof d === 'string' && (!d.startsWith('data:') || d.length <= MAX_INLINE_MEDIA_SIZE)).slice(0, 1);
       }
 
-      const cleanedPayload = cleanForFirestore({
+      let cleanedPayload = cleanForFirestore({
         ...payload,
         hasMediaChunks,
         hasCarouselSlides,
         mediaChunksCount
       });
 
-      await withTimeout(setDoc(docRef, cleanedPayload, { merge: true }), 1500, undefined);
-      console.log(`[Firestore] Saved cloud resource: ${resource.id} (${resource.title})`);
-      return true;
+      // Strict final 850KB safety guard before writing to Firestore
+      try {
+        const approxBytes = JSON.stringify(cleanedPayload).length;
+        if (approxBytes > 850000) {
+          cleanedPayload = {
+            ...cleanedPayload,
+            fileDataUrl: (cleanedPayload.url && !String(cleanedPayload.url).startsWith('data:')) ? cleanedPayload.url : '',
+            imagesData: [],
+            images: Array.isArray(cleanedPayload.images)
+              ? cleanedPayload.images.filter((u: string) => typeof u === 'string' && !u.startsWith('data:'))
+              : []
+          };
+        }
+      } catch {}
+
+      const writeRes = await withTimeout(
+        setDoc(docRef, cleanedPayload, { merge: true }).then(() => true).catch((err) => {
+          console.warn(`[Firestore] setDoc rejected for ${resource.id}:`, err?.message || err);
+          return false;
+        }),
+        8000,
+        false
+      );
+      docWriteOk = Boolean(writeRes);
+      if (docWriteOk) {
+        invalidateClientCloudCache();
+        console.log(`[Firestore] Saved cloud resource: ${resource.id} (${resource.title})`);
+      }
+      return docWriteOk;
     } catch (error: any) {
       if (error?.message?.includes('Quota') || error?.code === 'resource-exhausted') {
         clientFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
@@ -306,7 +364,7 @@ export async function saveCloudResource(resource: CloudResourceRecord): Promise<
     }
   };
 
-  return withTimeout(saveOperation(), 2000, false);
+  return withTimeout(saveOperation(), 35000, false);
 }
 
 /**
@@ -341,7 +399,7 @@ const PROTECTED_CORE_IDS = new Set([
 let cachedCloudResources: { resources: CloudResourceRecord[]; deletedIds: string[] } | null = null;
 let lastCloudFetchTime = 0;
 let clientFirestoreQuotaExceededUntil = 0;
-const CLIENT_CLOUD_CACHE_TTL = 3 * 60 * 1000; // 3 minutes cache
+const CLIENT_CLOUD_CACHE_TTL = 2 * 60 * 1000; // 2 minutes cache
 
 export function invalidateClientCloudCache() {
   cachedCloudResources = null;
@@ -349,11 +407,12 @@ export function invalidateClientCloudCache() {
 }
 
 /**
- * Fetch all resources stored in Cloud Firestore, automatically assembling chunked media
+ * Fetch all resources stored in Cloud Firestore, hydrating carousel slides cleanly
+ * (heavy binary media_chunks are lazy-loaded on demand when a user opens/downloads a resource).
  */
-export async function getCloudResources(): Promise<{ resources: CloudResourceRecord[]; deletedIds: string[] }> {
+export async function getCloudResources(forceRefresh = false): Promise<{ resources: CloudResourceRecord[]; deletedIds: string[] }> {
   const now = Date.now();
-  if (cachedCloudResources && (now - lastCloudFetchTime < CLIENT_CLOUD_CACHE_TTL)) {
+  if (!forceRefresh && cachedCloudResources && (now - lastCloudFetchTime < CLIENT_CLOUD_CACHE_TTL)) {
     return cachedCloudResources;
   }
   if (now < clientFirestoreQuotaExceededUntil) {
@@ -389,13 +448,13 @@ export async function getCloudResources(): Promise<{ resources: CloudResourceRec
 
     const filtered = rawList.filter(item => !deletedIds.includes(item.id) || PROTECTED_CORE_IDS.has(item.id));
 
-    // Hydrate any items that have subcollection chunks or carousel slides
+    // Hydrate only carousel slides if parent doc only has 0-1 slides
     const hydratedList = await Promise.all(
       filtered.map(async (item) => {
         let hydrated = { ...item };
         try {
-          if (item.hasCarouselSlides) {
-            const slidesData = await loadCarouselSlides(item.id);
+          if (item.hasCarouselSlides && (!Array.isArray(item.images) || item.images.length <= 1)) {
+            const slidesData = await withTimeout(loadCarouselSlides(item.id), 2500, null);
             if (slidesData && slidesData.images.length > 0) {
               hydrated.images = slidesData.images;
               if (slidesData.imagesData.length > 0) {
@@ -406,16 +465,6 @@ export async function getCloudResources(): Promise<{ resources: CloudResourceRec
               }
               if (!hydrated.url && slidesData.images[0]) {
                 hydrated.url = slidesData.images[0];
-              }
-            }
-          }
-
-          if (item.hasMediaChunks) {
-            const fullMedia = await loadMediaChunks(item.id);
-            if (fullMedia) {
-              hydrated.fileDataUrl = fullMedia;
-              if (!hydrated.url) {
-                hydrated.url = fullMedia;
               }
             }
           }
@@ -610,6 +659,7 @@ export async function saveCloudNotification(notification: {
   badge?: string;
   resourceId?: string;
   author?: string;
+  isPushBroadcast?: boolean;
 }): Promise<boolean> {
   if (!notification || !notification.id) return false;
   try {

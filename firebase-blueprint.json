@@ -23,6 +23,16 @@
           "minLength": 3,
           "maxLength": 60
         },
+        "idNumber": {
+          "type": "string",
+          "description": "Número de cédula o matrícula profesional (alias canónico)",
+          "maxLength": 60
+        },
+        "phone": {
+          "type": "string",
+          "description": "Teléfono / WhatsApp profesional",
+          "maxLength": 40
+        },
         "specialty": {
           "type": "string",
           "description": "Especialidad médica (ej: Anestesiología, Residente Anestesia, Cuidados Intensivos)",
@@ -33,14 +43,38 @@
           "description": "País de residencia / práctica médica",
           "maxLength": 80
         },
+        "installSource": {
+          "type": "string",
+          "description": "Canal de instalación (play_store, pwa, web)",
+          "maxLength": 30
+        },
+        "appLanguage": {
+          "type": "string",
+          "description": "Idioma activo de la app (es, en, pt)",
+          "maxLength": 10
+        },
+        "appVersion": {
+          "type": "string",
+          "description": "Versión instalada de AnestesiaPro",
+          "maxLength": 30
+        },
         "registeredAt": {
           "type": "string",
           "description": "Fecha y hora ISO de registro en la plataforma",
           "maxLength": 40
         },
+        "lastActiveAt": {
+          "type": "string",
+          "description": "Última actividad registrada en la aplicación",
+          "maxLength": 40
+        },
         "isPro": {
           "type": "boolean",
           "description": "Estado de suscripción / activación de Plan Pro"
+        },
+        "elitePlan": {
+          "type": "object",
+          "description": "Configuración de suscripción Plan Élite y módulos desbloqueados"
         },
         "updatedAt": {
           "type": "string",
@@ -48,7 +82,7 @@
           "maxLength": 40
         }
       },
-      "required": ["fullName", "email", "medicalId", "specialty", "country", "registeredAt"]
+      "required": ["fullName", "email", "specialty", "country", "registeredAt"]
     },
     "NotificationAnestesiaPro": {
       "title": "Notificación y Difusión AnestesiaPro",
@@ -121,11 +155,23 @@
   "firestore": {
     "/usuarios_anestesiapro/{userId}": {
       "schema": "UserAnestesiaPro",
-      "description": "Colección central con todos los registros de médicos en AnestesiaPro"
+      "description": "Colección central con todos los registros y credenciales completas de médicos en AnestesiaPro"
+    },
+    "/registered_users/{userId}": {
+      "schema": "UserAnestesiaPro",
+      "description": "Colección principal de perfiles de médicos registrados y estado de Plan Élite"
+    },
+    "/medicos_registrados/{userId}": {
+      "schema": "UserAnestesiaPro",
+      "description": "Resumen de directorio médico sincronizado en tiempo real"
     },
     "/notificaciones_anestesiapro/{notifId}": {
       "schema": "NotificationAnestesiaPro",
       "description": "Colección con las notificaciones y alertas push emitidas por los médicos administradores"
+    },
+    "/notifications/{notifId}": {
+      "schema": "NotificationAnestesiaPro",
+      "description": "Espejo de notificaciones para difusión push"
     },
     "/eventos_anestesiapro/{eventId}": {
       "schema": "EventAnestesiaPro",

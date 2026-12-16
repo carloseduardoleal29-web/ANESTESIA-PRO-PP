@@ -1,5 +1,5 @@
 // Professional Native Push & Auto-Updating PWA Service Worker for AnestesiaPro
-const CACHE_NAME = 'anestesiapro-pwa-v2026.12.13-firma-eval-v3';
+const CACHE_NAME = 'anestesiapro-pwa-v2026.12.16-edu-sync-v4';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

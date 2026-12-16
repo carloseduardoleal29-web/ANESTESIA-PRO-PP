@@ -14,6 +14,7 @@ import { getStoredUserProfile, isUserEliteActive, RegisteredUser } from '../lib/
 import { HomeNotificationBanner } from './HomeNotificationBanner';
 import { AnimatedEliteBanner } from './AnimatedEliteBanner';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
+import { useTranslation } from '../lib/i18nService';
 
 interface HomeModuleProps {
   setActiveTab: (tab: TabType) => void;
@@ -21,7 +22,9 @@ interface HomeModuleProps {
 }
 
 export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEducationResource }) => {
+  const { t } = useTranslation();
   const [currentUserProfile, setCurrentUserProfile] = useState<RegisteredUser | null>(() => getStoredUserProfile());
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const handleUserUpdate = (e: any) => {
@@ -64,7 +67,7 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
         'res-evaluacion-preanestesica': { title: 'Ficha Preanestésica en PDF', category: 'PDF Paciente', tab: 'preanestesia' },
         'res-enfoque-vortex-via-aerea-dificil': { title: 'Enfoque VORTEX Vía Aérea', category: 'PDF Guía', tab: 'educacion', educationId: 'res-enfoque-vortex-via-aerea-dificil' },
         'res-fona-cricotiroidotomia': { title: 'Algoritmo eFONA / CICO', category: 'PDF Rescate', tab: 'viaAerea' },
-        'res-calculadora-induccion': { title: 'Calculadora de Inducción', category: 'Dosis Peso', tab: 'calculadora' },
+        'res-calculadora-induccion': { title: 'Calculadora de Inducción Anestésica', category: 'Dosis Peso', tab: 'calculadora' },
         'res-indice-de-shock': { title: 'Índice de Shock & PAM', category: 'Calculadora', tab: 'indiceShock' },
       };
 
@@ -129,10 +132,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
   const cards = [
     {
       id: 'preanestesia_elite' as any,
-      title: '1. Evaluación Preanestésica & Membretes',
-      badge: 'ÉLITE 👑 • INFORME PDF',
+      title: `1. ${t('cardElitePreTitle')}`,
+      badge: `ÉLITE 👑 • ${t('cardPreBadge')}`,
       isElite: true,
-      desc: 'Formulario clínico con 7 parámetros de El-Ganzouri (EGRI), clasificación de Chien, paraclínicos, membrete hospitalario con logo, firma manuscrita y exportación PDF.',
+      desc: t('cardPreDesc'),
+      ctaLabel: t('cardPreCta'),
       icon: FileText,
       color: 'from-amber-400 via-yellow-400 to-amber-500',
       image: 'https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?auto=format&fit=crop&w=800&q=80',
@@ -140,10 +144,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'viaAerea' as TabType,
-      title: '2. Vía Aérea & Algoritmo VORTEX',
-      badge: 'ALGORITMOS VORTEX & DAS',
+      title: `2. ${t('cardAirwayTitle')}`,
+      badge: `VORTEX & DAS • ${t('cardAirwayBadge')}`,
       isElite: false,
-      desc: 'Índice EGRI (El-Ganzouri), Escalas Han, Cormack-Lehane, POGO, farmacología SRI y protocolo de rescate CICO / eFONA.',
+      desc: t('cardAirwayDesc'),
+      ctaLabel: t('cardAirwayCta'),
       icon: Wind,
       color: 'from-indigo-600 to-cyan-600',
       image: 'https://images.unsplash.com/photo-1551076805-e1869033e561?auto=format&fit=crop&w=800&q=80',
@@ -151,10 +156,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'escalas' as TabType,
-      title: '3. Escalas en Anestesiología',
-      badge: 'ASA, CAPRINI, PACU & SHOCK',
+      title: `3. ${t('cardScalesTitle')}`,
+      badge: t('cardScalesBadge'),
       isElite: false,
-      desc: 'Clasificación ASA (I-VI), Caprini (TEV/TVP), Índice de Shock (IS/MSI/PAM), Ramsay, Bromage, Aldrete para URPA, EVA y RASS.',
+      desc: t('cardScalesDesc'),
+      ctaLabel: t('cardScalesCta'),
       icon: BarChart2,
       color: 'from-cyan-600 to-teal-600',
       image: 'https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=800&q=80',
@@ -162,10 +168,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'calculadora' as TabType,
-      title: '4. Calculadora de Inducción Anestésica',
-      badge: '⚖️ DOSIS PESO REAL (BÁSICA)',
+      title: `4. ${t('cardCalcTitle')}`,
+      badge: `⚖️ ${t('cardCalcBadge')} (mg/kg)`,
       isElite: false,
-      desc: 'Cálculo de inducción estándar por peso en mg y mL para hipnóticos (Propofol, Ketamina, Midazolam), opioides, relajantes y reversores.',
+      desc: t('cardCalcDesc'),
+      ctaLabel: t('cardCalcCta'),
       icon: Syringe,
       color: 'from-amber-400 via-yellow-400 to-amber-500',
       image: 'https://images.unsplash.com/photo-1587854692152-cbe660dbde88?auto=format&fit=crop&w=800&q=80',
@@ -173,10 +180,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'indiceShock' as TabType,
-      title: '5. Índice de Shock & Reanimación',
-      badge: '🚨 EVALUACIÓN DE SHOCK & PAM',
+      title: `5. ${t('cardShockTitle')}`,
+      badge: `🚨 ${t('cardShockBadge')}`,
       isElite: false,
-      desc: 'Calculadora de IS (FC/PAS), MSI (FC/PAM) y PAM, con protocolo completo de hidratación balanceada, metas hemodinámicas y paquete PTM 1:1:1.',
+      desc: t('cardShockDesc'),
+      ctaLabel: t('cardShockCta'),
       icon: Activity,
       color: 'from-rose-600 via-indigo-600 to-cyan-600',
       image: 'https://images.unsplash.com/photo-1579154204601-01588f351e67?auto=format&fit=crop&w=800&q=80',
@@ -184,10 +192,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'calculadoras_avanzadas' as any,
-      title: '6. Calculadoras Médicas Avanzadas',
-      badge: 'ÉLITE 👑 • TIVA, TCI & UCI',
+      title: `6. ${t('cardEliteCalcTitle')}`,
+      badge: `ÉLITE 👑 • TIVA / TCI (${t('cardEliteCalcBadge')})`,
       isElite: true,
-      desc: 'Suite Élite de 15 calculadoras: TIVA/TCI (Schnider/Minto), infusiones vasoactivos directas/inversas (Noradrenalina/Adrenalina), gotero, pediatría, MABL, electrolitos.',
+      desc: t('cardEliteCalcDesc'),
+      ctaLabel: t('cardEliteCalcCta'),
       icon: Calculator,
       color: 'from-amber-400 via-yellow-400 to-emerald-500',
       image: 'https://images.unsplash.com/photo-1532187863486-abf9dbad1b69?auto=format&fit=crop&w=800&q=80',
@@ -195,10 +204,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'preeclampsia' as any,
-      title: '7. Protocolo Obstétrico & Preeclampsia',
+      title: '7. Protocolo Obstétrico & Preeclampsia (MgSO4)',
       badge: 'ACOG / FIGO / E-MOTIVE 2026',
       isElite: false,
-      desc: 'Protocolo Obstétrico Oficial: Preeclampsia, Eclampsia, Síndrome HELLP, sulfato de magnesio, manejo de crisis hipertensiva en 15 min, hemorragia posparto E-MOTIVE y Atlas Visual HD.',
+      desc: t('cardEduDesc'),
+      ctaLabel: t('cardEduCta'),
       icon: HeartHandshake,
       color: 'from-rose-500 via-pink-600 to-indigo-600',
       image: '/images/preeclampsia_placenta_maternal_connection.svg',
@@ -206,10 +216,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'vademecum' as TabType,
-      title: '8. Vademécum Farmacológico',
-      badge: 'DICCIONARIO CLÍNICO',
+      title: `8. ${t('cardVadTitle')}`,
+      badge: t('cardVadBadge'),
       isElite: false,
-      desc: 'Farmacodinamia, mecanismos de acción, dosis por indicación, interacciones, perlas clínicas y antídotos anestesiológicos.',
+      desc: t('cardVadDesc'),
+      ctaLabel: t('cardVadCta'),
       icon: BookOpen,
       color: 'from-indigo-700 to-slate-800',
       image: 'https://images.unsplash.com/photo-1587854692152-cbe660dbde88?auto=format&fit=crop&w=800&q=80',
@@ -217,10 +228,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'educacion' as TabType,
-      title: '9. Educación Continua & Biblioteca',
-      badge: '🧬 PREECLAMPSIA 2026 & ATLAS HD',
+      title: `9. ${t('cardEduTitle')}`,
+      badge: `🧬 ${t('cardEduBadge')}`,
       isElite: false,
-      desc: 'Biblioteca médica interactiva oficial: Protocolo Obstétrico de Preeclampsia 2026, E-MOTIVE, VORTEX, infografías, atlas HD y PDF descargables.',
+      desc: t('cardEduDesc'),
+      ctaLabel: t('cardEduCta'),
       icon: GraduationCap,
       color: 'from-rose-600 via-indigo-600 to-cyan-600',
       image: 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=800&q=80',
@@ -228,10 +240,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'crisis' as any,
-      title: '10. Crisis Intraoperatorias & Protocolos',
-      badge: 'ÉLITE 👑 • CHECKLISTS EMERGENCIA',
+      title: `10. ${t('cardCrisisTitle')}`,
+      badge: `ÉLITE 👑 • ${t('cardCrisisBadge')}`,
       isElite: true,
-      desc: 'Algoritmos y listas de verificación cognitiva en tiempo real: Hipertermia maligna, paro cardíaco en quirófano, LAST, anafilaxia y laringoespasmo.',
+      desc: t('cardCrisisDesc'),
+      ctaLabel: t('cardCrisisCta'),
       icon: ShieldAlert,
       color: 'from-amber-400 via-rose-600 to-red-600',
       image: 'https://images.unsplash.com/photo-1516574187841-cb9cc2ca948b?auto=format&fit=crop&w=800&q=80',
@@ -239,10 +252,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'simulador' as any,
-      title: '11. Simulador de Casos Clínicos',
-      badge: 'ÉLITE 👑 • MONITOR VIRTUAL',
+      title: `11. ${t('cardSimTitle')}`,
+      badge: `ÉLITE 👑 • ${t('cardSimBadge')}`,
       isElite: true,
-      desc: 'Laboratorio de simulación médica educativa con monitor quirúrgico virtual en tiempo real, trazados ECG/SpO2/Capnografía y escenarios clínicos.',
+      desc: t('cardSimDesc'),
+      ctaLabel: t('cardSimCta'),
       icon: Monitor,
       color: 'from-amber-400 via-cyan-500 to-blue-600',
       image: 'https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=800&q=80',
@@ -250,10 +264,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     },
     {
       id: 'traductor' as any,
-      title: '12. Traduce y Resume con IA',
-      badge: 'ÉLITE 👑 • INTELIGENCIA ARTIFICIAL',
+      title: `12. ${t('cardTransTitle')}`,
+      badge: `ÉLITE 👑 • ${t('cardTransBadge')}`,
       isElite: true,
-      desc: 'Traducción técnica médica fiel, análisis crítico y resumen ejecutivo con IA para artículos científicos de PubMed, BJA, Anesthesiology y NEJM.',
+      desc: t('cardTransDesc'),
+      ctaLabel: t('cardTransCta'),
       icon: Brain,
       color: 'from-amber-400 via-purple-500 to-indigo-600',
       image: 'https://images.unsplash.com/photo-1507679799987-c73779587ccf?auto=format&fit=crop&w=800&q=80',
@@ -321,28 +336,28 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="bg-cyan-500/20 text-cyan-200 border border-cyan-400/30 text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-300" /> Sistema Anestésico Integrado
+                  <Sparkles className="w-3.5 h-3.5 text-cyan-300" /> {t('homeTagEvidence')}
                 </span>
                 <span className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs font-black px-3 py-1 rounded-full shadow-md flex items-center gap-1">
-                  <Crown className="w-3.5 h-3.5 fill-current text-slate-950" /> Versión Élite 2026
+                  <Crown className="w-3.5 h-3.5 fill-current text-slate-950" /> {t('homeTagElite')}
                 </span>
               </div>
               <h2 className="text-2xl md:text-3xl font-black text-white tracking-tight mt-1">
-                Anestesia<span className="text-cyan-300">Pro</span> &bull; Suite Clínica
+                Anestesia<span className="text-cyan-300">Pro</span> &bull; Suite
               </h2>
             </div>
           </div>
 
           <p className="text-xs md:text-sm text-blue-100/90 leading-relaxed font-medium">
-            Plataforma médica unificada para la evaluación preanestésica, predicción de vía aérea difícil, cálculo de dosis por peso, escalas clínicas, vademécum y simulaciones avanzadas.
+            {t('homeHeroSubtitle')}
           </p>
 
           <div className="pt-2 flex flex-wrap gap-2 text-[11px] text-blue-100">
             <span className="flex items-center gap-1.5 bg-emerald-950/70 text-emerald-300 px-3 py-1.5 rounded-xl border border-emerald-700/60 font-bold shadow-sm">
-              <Zap className="w-3.5 h-3.5 text-emerald-400 fill-current" /> 100% Funcional Offline (Quirófano)
+              <Zap className="w-3.5 h-3.5 text-emerald-400 fill-current" /> {t('homeTagOffline')}
             </span>
             <span className="flex items-center gap-1.5 bg-amber-950/70 text-amber-300 px-3 py-1.5 rounded-xl border border-amber-500/50 font-bold shadow-sm">
-              <Crown className="w-3.5 h-3.5 text-amber-400" /> Herramientas Élite Habilitadas
+              <Crown className="w-3.5 h-3.5 text-amber-400" /> {t('homeTagElite')}
             </span>
           </div>
         </div>
@@ -356,7 +371,7 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
               <Trophy className="w-3.5 h-3.5" />
             </span>
             <span className="text-xs font-black uppercase tracking-wider text-slate-200">
-              Ránking de la Comunidad Médica
+              {t('homeCommunityViewsTitle')}
             </span>
           </div>
           <span className="text-[10px] text-slate-400 bg-slate-950 px-2 py-0.5 rounded-md border border-slate-800 font-mono">
@@ -457,22 +472,19 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
         theme="amber"
       />
 
-      {/* REORGANIZED MAIN MENU GRID (STRICTLY 3 SUBMENUS PER ROW WITH GOLDEN FRAMES) */}
-      <div className="space-y-3.5">
-        <div className="flex items-center justify-between px-1">
-          <h3 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
-            <span>Menú Principal de Módulos Anestésicos</span>
-            <span className="text-[10px] font-extrabold text-amber-400 bg-amber-950/80 px-2 py-0.5 rounded-full border border-amber-500/40">
-              3 por Fila
-            </span>
+      {/* REORGANIZED MAIN MENU GRID (2 PER ROW ON MOBILE / 3 PER ROW ON TABLET & DESKTOP) */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-300">
+            Menú Principal de Módulos Anestésicos
           </h3>
-          <span className="text-[11px] text-slate-400 font-medium">
-            Toca una tarjeta para ingresar
+          <span className="text-[11px] sm:text-xs text-slate-400 font-medium whitespace-nowrap shrink-0">
+            Toca para abrir
           </span>
         </div>
 
-        {/* 3 COLUMNS GRID ON TABLET / DESKTOP */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
+        {/* 2 COLUMNS ON MOBILE PORTRAIT, 3 COLUMNS ON SM+ / TABLET / DESKTOP */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4 lg:gap-6">
           {cards.map((card) => {
             const Icon = card.icon;
             const isLockedForUser = card.isElite && !isEliteActive;
@@ -481,31 +493,38 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
               <div
                 key={card.id}
                 onClick={() => handleCardClick(card)}
-                className={`group cursor-pointer rounded-2xl overflow-hidden transition-all duration-300 shadow-lg hover:shadow-2xl flex flex-col justify-between relative ${
+                className={`group cursor-pointer rounded-xl sm:rounded-2xl overflow-hidden transition-all duration-200 shadow-lg hover:shadow-2xl flex flex-col justify-between relative min-w-0 ${
                   card.isElite
-                    ? 'border-2 border-amber-400/90 ring-2 ring-amber-400/30 shadow-amber-950/50 bg-gradient-to-br from-slate-900 via-[#1e1708] to-slate-950 hover:border-amber-300 hover:ring-amber-300/50 hover:scale-[1.02]'
-                    : 'bg-slate-900/90 hover:bg-slate-800/90 border border-slate-700/80 hover:border-cyan-400/80 hover:scale-[1.01]'
+                    ? 'border-2 border-amber-400/90 ring-1 sm:ring-2 ring-amber-400/30 shadow-amber-950/50 bg-gradient-to-br from-slate-900 via-[#1e1708] to-slate-950 hover:border-amber-300 hover:ring-amber-300/50 sm:hover:scale-[1.02]'
+                    : 'bg-slate-900/90 hover:bg-slate-800/90 border border-slate-700/80 hover:border-cyan-400/80 sm:hover:scale-[1.01]'
                 }`}
               >
                 {/* Image Header / Thumbnail */}
-                <div className="relative h-36 w-full overflow-hidden bg-slate-950">
-                  <img
-                    src={card.image}
-                    alt={card.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-80 group-hover:opacity-100"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
-                  
+                <div className={`relative h-24 sm:h-32 md:h-36 w-full overflow-hidden bg-gradient-to-br ${card.color}`}>
+                  {!failedImages[card.id] ? (
+                    <img
+                      src={card.image}
+                      alt={card.title}
+                      referrerPolicy="no-referrer"
+                      onError={() => setFailedImages((prev) => ({ ...prev, [card.id]: true }))}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-85 group-hover:opacity-100"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-slate-950/50">
+                      <Icon className="w-10 h-10 sm:w-14 sm:h-14 text-white/35" />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-transparent" />
+
                   {/* Badge & Lock Status over Image */}
-                  <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between z-10 gap-2">
-                    <div className="flex items-center gap-1.5 max-w-[85%]">
-                      <div className={`p-1.5 rounded-xl text-slate-950 shadow-md bg-gradient-to-br ${card.color} shrink-0`}>
-                        <Icon className="w-4 h-4 stroke-[2.5]" />
+                  <div className="absolute top-2 left-2 right-2 flex items-center justify-between z-10 gap-1.5">
+                    <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
+                      <div className={`p-1 sm:p-1.5 rounded-lg sm:rounded-xl text-slate-950 shadow-md bg-gradient-to-br ${card.color} shrink-0`}>
+                        <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
                       </div>
-                      <span className={`text-[9px] font-black px-2 py-0.5 rounded-full shadow-md backdrop-blur-md border truncate ${
+                      <span className={`text-[9.5px] sm:text-[10.5px] font-black px-1.5 sm:px-2 py-0.5 rounded-md shadow-md backdrop-blur-md border truncate min-w-0 ${
                         card.isElite
-                          ? 'bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 border-amber-300 font-black'
+                          ? 'bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 border-amber-300'
                           : 'bg-slate-900/90 text-slate-200 border-slate-700'
                       }`}>
                         {card.badge}
@@ -513,92 +532,108 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
                     </div>
 
                     {isLockedForUser && (
-                      <span className="p-1 rounded-full bg-slate-950/90 text-amber-400 border border-amber-500/60 shadow-md shrink-0 animate-pulse" title="Requiere Plan Élite">
-                        <Lock className="w-3.5 h-3.5" />
+                      <span className="p-1 sm:p-1.5 rounded-lg bg-slate-950/90 text-amber-400 border border-amber-500/60 shadow-md shrink-0" title="Requiere Licencia Élite">
+                        <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                       </span>
                     )}
                   </div>
                 </div>
 
                 {/* Card Content */}
-                <div className="p-4 flex-1 flex flex-col justify-between space-y-2.5">
-                  <div>
-                    <h4 className={`text-sm font-black transition-colors leading-snug flex items-center justify-between ${
+                <div className="p-2.5 sm:p-4 flex-1 flex flex-col justify-between space-y-2 sm:space-y-2.5 min-w-0">
+                  <div className="min-w-0">
+                    <h4 className={`text-[13px] sm:text-sm md:text-[15px] font-black transition-colors leading-snug flex items-start justify-between gap-1 break-words ${
                       card.isElite
                         ? 'text-white group-hover:text-amber-300'
                         : 'text-white group-hover:text-cyan-300'
                     }`}>
-                      <span>{card.title}</span>
+                      <span className="min-w-0">{card.title}</span>
                       {card.isElite && (
-                        <Crown className="w-4 h-4 text-amber-300 animate-bounce shrink-0 ml-1.5 fill-amber-300/40" title="Módulo Élite Exclusivo" />
+                        <span title="Módulo Élite Exclusivo" className="shrink-0 mt-0.5">
+                          <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 fill-amber-300/40" />
+                        </span>
                       )}
                     </h4>
-                    <p className="text-xs text-slate-300/90 mt-1 leading-relaxed font-normal line-clamp-3">
+                    <p className="text-[11px] sm:text-xs text-slate-300/90 mt-1 leading-snug sm:leading-relaxed font-normal line-clamp-2 sm:line-clamp-3">
                       {card.desc}
                     </p>
 
                     {card.customAction === 'preanestesia_elite' && (
-                      <div className="pt-2 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      <div className="pt-2 flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           onClick={() => setActiveTab('preanestesia')}
-                          className="px-2.5 py-1 rounded-lg bg-cyan-950/80 border border-cyan-400/50 hover:bg-cyan-900 text-[10px] font-black text-cyan-200 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                          className="w-full px-2 py-1.5 rounded-lg bg-cyan-950/80 border border-cyan-400/50 hover:bg-cyan-900 text-[10px] sm:text-[11px] font-bold text-cyan-200 hover:text-white transition-all cursor-pointer flex items-center gap-1 text-left leading-tight shadow-sm"
                         >
-                          <span>✍️ Abrir Preanestesia Básica (Firma & Sello PDF)</span>
+                          <span>✍️ Preanestesia Básica (PDF)</span>
                         </button>
                       </div>
                     )}
 
                     {card.customAction === 'calculadoras_avanzadas' && (
-                      <div className="pt-2 flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      <div className="pt-2 flex flex-wrap gap-1 sm:gap-1.5" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'pediatric' } }))}
-                          className="px-2 py-0.5 rounded-lg bg-emerald-950/70 border border-emerald-500/50 hover:bg-emerald-900 text-[10px] font-bold text-emerald-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                          className="px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg bg-emerald-950/70 border border-emerald-500/50 hover:bg-emerald-900 text-[9.5px] sm:text-[10px] font-bold text-emerald-300 hover:text-white transition-all cursor-pointer flex items-center gap-0.5 shadow-sm"
                         >
-                          <span>👶 Pediatría</span>
+                          <span>{isLockedForUser ? '🔒 ' : ''}👶 Pediatría</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'mabl' } }))}
-                          className="px-2 py-0.5 rounded-lg bg-rose-950/70 border border-rose-500/50 hover:bg-rose-900 text-[10px] font-bold text-rose-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                          className="px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg bg-rose-950/70 border border-rose-500/50 hover:bg-rose-900 text-[9.5px] sm:text-[10px] font-bold text-rose-300 hover:text-white transition-all cursor-pointer flex items-center gap-0.5 shadow-sm"
                         >
-                          <span>🩸 MABL Sangre</span>
+                          <span>{isLockedForUser ? '🔒 ' : ''}🩸 MABL</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'scales_hemo' } }))}
-                          className="px-2 py-0.5 rounded-lg bg-cyan-950/70 border border-cyan-500/50 hover:bg-cyan-900 text-[10px] font-bold text-cyan-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                          className="px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg bg-cyan-950/70 border border-cyan-500/50 hover:bg-cyan-900 text-[9.5px] sm:text-[10px] font-bold text-cyan-300 hover:text-white transition-all cursor-pointer flex items-center gap-0.5 shadow-sm"
                         >
-                          <span>🫁 Gasometría</span>
+                          <span>{isLockedForUser ? '🔒 ' : ''}🫁 Gasometría</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'tiva' } }))}
-                          className="px-2 py-0.5 rounded-lg bg-indigo-950/70 border border-indigo-500/50 hover:bg-indigo-900 text-[10px] font-bold text-indigo-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                          className="px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg bg-indigo-950/70 border border-indigo-500/50 hover:bg-indigo-900 text-[9.5px] sm:text-[10px] font-bold text-indigo-300 hover:text-white transition-all cursor-pointer flex items-center gap-0.5 shadow-sm"
                         >
-                          <span>💉 TIVA / TCI</span>
+                          <span>{isLockedForUser ? '🔒 ' : ''}💉 TIVA</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_calculadoras_avanzadas', { detail: { calc: 'infusions_direct' } }))}
-                          className="px-2 py-0.5 rounded-lg bg-amber-950/70 border border-amber-500/50 hover:bg-amber-900 text-[10px] font-bold text-amber-300 hover:text-white transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                          className="px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg bg-amber-950/70 border border-amber-500/50 hover:bg-amber-900 text-[9.5px] sm:text-[10px] font-bold text-amber-300 hover:text-white transition-all cursor-pointer flex items-center gap-0.5 shadow-sm"
                         >
-                          <span>⚡ Vasoactivos</span>
+                          <span>{isLockedForUser ? '🔒 ' : ''}⚡ Vasoactivos</span>
                         </button>
                       </div>
                     )}
                   </div>
 
-                  <div className="pt-2.5 flex items-center justify-between border-t border-slate-800/80">
-                    <span className="text-[10px] text-slate-400 font-bold truncate">
-                      {card.isElite ? '👑 Módulo Élite' : 'Módulo Anestésico'}
+                  <div className="pt-2 flex items-center justify-between gap-1.5 border-t border-slate-800/80 min-w-0">
+                    <span className={`text-[10px] font-bold truncate min-w-0 ${isLockedForUser ? 'text-amber-300' : 'text-slate-400'}`}>
+                      {card.isElite ? (
+                        isLockedForUser ? (
+                          <>
+                            <span className="sm:hidden">🔒 Élite</span>
+                            <span className="hidden sm:inline">🔒 {t('homeLockedEliteLabel')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="sm:hidden">👑 Élite</span>
+                            <span className="hidden sm:inline">👑 {t('homeUnlockedEliteLabel')}</span>
+                          </>
+                        )
+                      ) : (
+                        <span className="hidden sm:inline">AnestesiaPro</span>
+                      )}
                     </span>
-                    <span className={`flex items-center gap-1 text-[11px] font-bold transition-transform group-hover:translate-x-1 shrink-0 ${
+                    <span className={`flex items-center gap-0.5 sm:gap-1 text-[11px] sm:text-xs font-extrabold transition-transform group-hover:translate-x-0.5 min-w-0 ml-auto ${
                       card.isElite ? 'text-amber-400 font-black' : 'text-cyan-400 font-extrabold'
                     }`}>
-                      <span>{isLockedForUser ? 'Ver Élite' : 'Ingresar'}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <span className="truncate">{card.ctaLabel || t('homeOpenAction')}</span>
+                      <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                     </span>
                   </div>
                 </div>
@@ -616,10 +651,10 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
               </div>
               <div>
                 <h3 className="text-base font-extrabold text-white">
-                  ¿Tienes alguna duda, caso clínico o sugerencia?
+                  {t('homeDirectContactTitle')}
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Escribe directamente al Dr. Carlos Leal (Especialista en Anestesiología y Reanimación &bull; Maracay, Venezuela).
+                  {t('homeDirectContactDesc')}
                 </p>
               </div>
             </div>
@@ -629,7 +664,7 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
                 href="https://www.instagram.com/anestesiapro2026?igsh=MXNkOXAybjVycXppcw=="
                 target="_blank"
                 rel="noopener noreferrer"
-                className="bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:via-pink-500 hover:to-amber-400 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all shadow-md flex items-center gap-1.5"
+                className="min-h-[42px] bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:via-pink-500 hover:to-amber-400 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition-all shadow-md flex items-center gap-1.5"
               >
                 <Instagram className="w-4 h-4 text-white" />
                 <span>Instagram @anestesiapro2026</span>
@@ -638,11 +673,43 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
                 href="mailto:carloseduardoleal29@gmail.com?subject=Contacto%20AnestesiaPro"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-400/40 font-bold text-xs px-4 py-2.5 rounded-xl transition-all flex items-center gap-1.5"
+                className="min-h-[42px] bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-400/40 font-bold text-xs px-4 py-2.5 rounded-xl transition-all flex items-center gap-1.5"
               >
-                <span>Enviar Correo</span>
+                <span>{t('homeWriteAuthor')}</span>
               </a>
             </div>
+          </div>
+        </div>
+        {/* Aviso Médico Legal & Privacidad (Play Store Health Apps Compliance) */}
+        <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs sm:text-sm text-slate-300">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              <strong className="text-white">{t('homeDirectContactBadge')}:</strong> {t('homeColleaguePrompt')}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_privacy_modal', { detail: { section: 'privacidad' } }))}
+              className="min-h-[40px] flex-1 sm:flex-none px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 font-bold text-xs cursor-pointer transition-colors"
+            >
+              {t('homePrivacyLink')}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_privacy_modal', { detail: { section: 'legal' } }))}
+              className="min-h-[40px] flex-1 sm:flex-none px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 font-bold text-xs cursor-pointer transition-colors"
+            >
+              {t('homeLegalLink')}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_privacy_modal', { detail: { section: 'datos' } }))}
+              className="min-h-[40px] flex-1 sm:flex-none px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 border border-rose-500/30 font-bold text-xs cursor-pointer transition-colors"
+            >
+              {t('homeDeleteDataLink')}
+            </button>
           </div>
         </div>
       </div>

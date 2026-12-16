@@ -70,23 +70,27 @@ export const RegistrationGateOverlay: React.FC<RegistrationGateOverlayProps> = (
 
     try {
       const medicoId = email.toLowerCase().replace(/[^a-z0-9]/g, '_');
+      const nowIso = new Date().toISOString();
       const newMedico: MedicoRegistrado = {
         id: medicoId,
         fullName: fullName.trim(),
+        idNumber: 'PENDIENTE',
         email: email.trim().toLowerCase(),
         phone: phone.trim(),
         country: country.trim(),
+        specialty: 'Anestesiología',
         deviceInfo: navigator.userAgent,
-        createdAt: new Date().toISOString()
+        registeredAt: nowIso,
+        createdAt: nowIso
       };
 
-      const docRef = doc(db, 'medicos_registrados', medicoId);
+      const docRef = doc(db, 'registered_users', medicoId);
       await setDoc(docRef, newMedico, { merge: true });
 
       localStorage.setItem('anestesiapro_medico', JSON.stringify(newMedico));
       onVerified(newMedico);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'medicos_registrados');
+      handleFirestoreError(err, OperationType.WRITE, 'registered_users');
       setError('Error al registrar en Firestore. Verifique su conexión.');
     } finally {
       setLoading(false);

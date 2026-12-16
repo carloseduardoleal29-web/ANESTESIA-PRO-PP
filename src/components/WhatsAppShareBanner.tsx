@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Share2, MessageCircle, Copy, Check, Sparkles } from 'lucide-react';
 import { SHORT_APP_URL } from '../lib/statsService';
+import { useTranslation } from '../lib/i18nService';
 
 interface WhatsAppShareBannerProps {
   title: string;
@@ -19,6 +20,7 @@ export const WhatsAppShareBanner: React.FC<WhatsAppShareBannerProps> = ({
   shareText,
   theme = 'cyan'
 }) => {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
 
   const fullUrl = tabParam ? `${SHORT_APP_URL}?tab=${tabParam}` : SHORT_APP_URL;
@@ -66,7 +68,7 @@ export const WhatsAppShareBanner: React.FC<WhatsAppShareBannerProps> = ({
         </div>
         <div>
           <h4 className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5 text-white">
-            <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> Compartir este módulo con colegas
+            <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> {t('waShareHeading')}
           </h4>
           <p className="text-[11px] text-slate-300 line-clamp-1 mt-0.5">{description}</p>
         </div>
@@ -88,7 +90,7 @@ export const WhatsAppShareBanner: React.FC<WhatsAppShareBannerProps> = ({
           className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition-all cursor-pointer"
         >
           {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-          <span>{copied ? '¡Copiado!' : 'Copiar'}</span>
+          <span>{copied ? t('waCopied') : t('waCopy')}</span>
         </button>
       </div>
     </div>

@@ -15,6 +15,8 @@ import {
   where,
   orderBy, 
   limit,
+  startAfter,
+  getCountFromServer,
   serverTimestamp, 
   writeBatch, 
   getDocFromServer 
@@ -69,6 +71,8 @@ export {
   where,
   orderBy,
   limit,
+  startAfter,
+  getCountFromServer,
   serverTimestamp,
   writeBatch,
   getDocFromServer

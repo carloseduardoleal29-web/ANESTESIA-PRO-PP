@@ -18,6 +18,7 @@ import {
   Cpu
 } from 'lucide-react';
 import { SHORT_APP_URL, getCanonicalAppOrigin } from '../lib/statsService';
+import { useTranslation } from '../lib/i18nService';
 
 interface DeveloperModalProps {
   isOpen: boolean;
@@ -32,6 +33,7 @@ export const DeveloperModal: React.FC<DeveloperModalProps> = ({
   onOpenContact,
   onOpenShare
 }) => {
+  const { t } = useTranslation();
   const [copiedEmail, setCopiedEmail] = useState(false);
 
   if (!isOpen) return null;
@@ -73,10 +75,10 @@ export const DeveloperModal: React.FC<DeveloperModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2">
             <span className="bg-sky-500/20 text-sky-300 border border-sky-400/40 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1">
-              <Code2 className="w-3 h-3 text-sky-400" /> Desarrollador Oficial
+              <Code2 className="w-3 h-3 text-sky-400" /> {t('devBadge1')}
             </span>
             <span className="bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1">
-              <Stethoscope className="w-3 h-3 text-cyan-400" /> Médico Especialista
+              <Stethoscope className="w-3 h-3 text-cyan-400" /> {t('devBadge2')}
             </span>
           </div>
         </div>
@@ -94,7 +96,7 @@ export const DeveloperModal: React.FC<DeveloperModalProps> = ({
                   Dr. Carlos Leal
                 </h3>
                 <p className="text-xs text-sky-300 font-semibold">
-                  Especialista en Anestesiología y Reanimación
+                  {t('devRole')}
                 </p>
                 <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
                   <MapPin className="w-3 h-3 text-rose-400" /> Maracay, Venezuela
@@ -103,7 +105,7 @@ export const DeveloperModal: React.FC<DeveloperModalProps> = ({
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed pt-1">
-              Fundador y creador de <strong>AnestesiaPro</strong> y <strong>C.E. LEAL studio</strong>. Fusionando la experiencia anestesiológica directa en quirófano con desarrollo de software biomédico de alta fidelidad, diseñado para proporcionar rapidez y seguridad al paciente crítico.
+              {t('devBio')}
             </p>
           </div>
 
@@ -149,7 +151,7 @@ export const DeveloperModal: React.FC<DeveloperModalProps> = ({
           {/* Contact & Interaction Buttons */}
           <div className="space-y-2 pt-1">
             <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Canales Directos con el Desarrollador
+              {t('devChannelsTitle')}
             </h4>
 
             {/* Email button with copy option */}
@@ -185,7 +187,7 @@ export const DeveloperModal: React.FC<DeveloperModalProps> = ({
                   className="flex items-center justify-center gap-2 p-2.5 bg-sky-950/80 hover:bg-sky-900 text-sky-300 hover:text-white border border-sky-500/40 rounded-xl text-xs font-bold transition-all cursor-pointer"
                 >
                   <MessageSquare className="w-4 h-4 text-sky-400" />
-                  <span>Enviar Sugerencia</span>
+                  <span>{t('devSendSuggestion')}</span>
                 </button>
               )}
 
@@ -198,7 +200,7 @@ export const DeveloperModal: React.FC<DeveloperModalProps> = ({
                 className="flex items-center justify-center gap-2 p-2.5 bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 hover:text-white border border-emerald-500/40 rounded-xl text-xs font-bold transition-all cursor-pointer"
               >
                 <Heart className="w-4 h-4 text-rose-400" />
-                <span>Contactar por WhatsApp</span>
+                <span>{t('devContactWa')}</span>
               </a>
             </div>
           </div>

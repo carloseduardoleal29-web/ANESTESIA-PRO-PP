@@ -2,19 +2,25 @@
   "id": "/",
   "short_name": "AnestesiaPro",
   "name": "AnestesiaPro - Suite Clínica (Dr. Carlos Leal)",
-  "description": "Suite clínica integral para anestesiología y quirófano: preanestésica, calculadoras de dosis, escalas y protocolos 100% funcional offline.",
+  "description": "Suite clínica integral para anestesiología y quirófano: evaluación preanestésica, calculadoras de dosis, escalas y protocolos 100% funcional offline.",
   "icons": [
     {
-      "src": "/icon-192.png",
+      "src": "/pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/icon-512.png",
+      "src": "/pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "start_url": "/",
@@ -22,7 +28,9 @@
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
+  "lang": "es",
+  "dir": "ltr",
   "categories": ["medical", "health", "education"],
   "shortcuts": [
     {
@@ -78,7 +86,7 @@
       ]
     },
     {
-      "name": "Vademécum Farmacológico",
+      "name": "Vademécum Anestésico",
       "short_name": "Vademécum",
       "description": "Dosis, reversores específicos y toxicidad de anestésicos",
       "url": "/?tab=vademecum&source=pwa_shortcut",

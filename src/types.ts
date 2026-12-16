@@ -27,6 +27,7 @@ export interface EducationalResource {
   imagesData?: string[];
   isCarousel?: boolean;
   imageCaptions?: string[];
+  createdAt?: string;
   updatedAt?: string;
 }
 
@@ -147,7 +148,7 @@ export interface PreanesthesiaData {
   // 7. Firmas Digitales Manuscritas
   doctorSignatureDataUrl?: string | null;
   doctorSignedAt?: string | null;
-  doctorSignatureScale?: 'normal' | 'large' | 'extraLarge' | 'jumbo' | string;
+  doctorSignatureScale?: 'small' | 'normal' | 'large' | 'extraLarge' | 'jumbo' | string;
   doctorSignatureZoom?: number;
   doctorStampDataUrl?: string | null;
   doctorStampScale?: 'normal' | 'large' | 'extraLarge' | string;

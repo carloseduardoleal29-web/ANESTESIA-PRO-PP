@@ -68,6 +68,7 @@ export interface AppNotification {
   badge?: string;
   resourceId?: string;
   author?: string;
+  isPushBroadcast?: boolean;
 }
 
 export interface UserFeedback {
@@ -278,6 +279,33 @@ function mergeMonotonic(serverStats: any, localStats: AppStats): AppStats {
   return { visits: v, uniqueDevices: uDev, appInstalls: inst, totalDownloads: d, itemDownloads: mergedItemD, itemViews: mergedItemV, moduleVisits: mergedModuleVisits, devices, locations, downloadLocations };
 }
 
+function readCookieSimple(name: string): string {
+  if (typeof document === 'undefined') return '';
+  try {
+    const matches = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.$?*|{}()[\]\\/+^])/g, '\\$1') + '=([^;]*)'));
+    return matches ? decodeURIComponent(matches[1]) : '';
+  } catch {
+    return '';
+  }
+}
+
+function isCarlosRecordMatch(u: any): boolean {
+  if (!u || typeof u !== 'object') return false;
+  const email = String(u?.email || u?.doctorEmail || '').toLowerCase().trim();
+  const cedulaDigits = String(u?.idNumber || u?.doctorCedula || '').replace(/[^0-9]/g, '');
+  const role = String(u?.role || '').toLowerCase().trim();
+  const uId = String(u?.id || '').toLowerCase().trim();
+  return (
+    uId === 'usr_carlos_leal_admin' ||
+    role === 'admin' ||
+    u?.isAdmin === true ||
+    email === 'carloseduardoleal29@gmail.com' ||
+    email === 'carlos.leal@anestesiapro.com' ||
+    email.includes('carloseduardoleal') ||
+    cedulaDigits === '15489288'
+  );
+}
+
 // Determine if current session belongs to Dr. Carlos Leal (Super Admin)
 // When true, NO visits, downloads, resource views, or tests are counted in the public metrics
 export function isAdministratorUser(): boolean {
@@ -286,7 +314,7 @@ export function isAdministratorUser(): boolean {
     // 0. Global runtime flag
     if ((window as any).__ANESTESIAPRO_IS_ADMIN__ === true) return true;
 
-    // 1. Direct admin / PIN authorization flags in localStorage or sessionStorage
+    // 1. Direct admin / PIN authorization flags in localStorage, sessionStorage, or 10-year cookies
     if (
       localStorage.getItem('anestesiapro_is_author_admin') === 'true' ||
       localStorage.getItem('anestesiapro_author_admin') === 'true' ||
@@ -294,7 +322,9 @@ export function isAdministratorUser(): boolean {
       localStorage.getItem('anestesiapro_admin_mode') === 'true' ||
       localStorage.getItem('anestesiapro_admin_pin_verified') === 'true' ||
       sessionStorage.getItem('anestesiapro_author_session') === 'true' ||
-      sessionStorage.getItem('anestesiapro_pin_authorized') === 'true'
+      sessionStorage.getItem('anestesiapro_pin_authorized') === 'true' ||
+      readCookieSimple('anestesiapro_is_author_admin') === 'true' ||
+      readCookieSimple('anestesiapro_pin_authorized') === 'true'
     ) {
       return true;
     }
@@ -320,44 +350,82 @@ export function isAdministratorUser(): boolean {
       return true;
     }
 
-    // 3. Registered Profile Email / Name / Role Match
-    const rawUser = localStorage.getItem('anestesiapro_registered_user');
-    if (rawUser) {
-      const u = JSON.parse(rawUser);
-      const email = (u?.email || '').toLowerCase().trim();
-      const name = (u?.fullName || '').toLowerCase().trim();
-      const role = (u?.role || '').toLowerCase().trim();
-      if (
-        email === 'carloseduardoleal29@gmail.com' ||
-        email === 'carlos.leal@anestesiapro.com' ||
-        u?.id === 'usr_carlos_leal_admin'
-      ) {
+    // 3. Individual redundant storage & cookie identifiers
+    const storedEmail = (
+      localStorage.getItem('anestesiapro_reg_user_email') ||
+      localStorage.getItem('anestesiapro_registered_email') ||
+      readCookieSimple('anestesiapro_user_email')
+    ).toLowerCase().trim();
+    const storedCedulaDigits = (
+      localStorage.getItem('anestesiapro_reg_user_cedula') ||
+      readCookieSimple('anestesiapro_user_cedula')
+    ).replace(/[^0-9]/g, '');
+    const storedId = (
+      localStorage.getItem('anestesiapro_reg_user_id') ||
+      readCookieSimple('anestesiapro_user_id')
+    ).toLowerCase().trim();
+
+    if (
+      storedEmail === 'carloseduardoleal29@gmail.com' ||
+      storedEmail === 'carlos.leal@anestesiapro.com' ||
+      storedEmail.includes('carloseduardoleal') ||
+      storedCedulaDigits === '15489288' ||
+      storedId === 'usr_carlos_leal_admin'
+    ) {
+      try {
+        localStorage.setItem('anestesiapro_is_author_admin', 'true');
+        localStorage.setItem('anestesiapro_author_admin', 'true');
+        localStorage.setItem('anestesiapro_pin_authorized', 'true');
+        localStorage.setItem('anestesiapro_admin_mode', 'true');
+        sessionStorage.setItem('anestesiapro_author_session', 'true');
+        (window as any).__ANESTESIAPRO_IS_ADMIN__ = true;
+      } catch {}
+      return true;
+    }
+
+    // 4. Registered Profile / Cookie JSON / Doctor Storage Match
+    const candidateKeys = [
+      'anestesiapro_registered_user',
+      'anestesiapro_doctor_user',
+      'anestesiapro_medico',
+      'preanesthesia_doctor_profile'
+    ];
+    for (const key of candidateKeys) {
+      const raw = localStorage.getItem(key);
+      if (raw) {
         try {
-          localStorage.setItem('anestesiapro_is_author_admin', 'true');
-          localStorage.setItem('anestesiapro_author_admin', 'true');
-          localStorage.setItem('anestesiapro_pin_authorized', 'true');
-          localStorage.setItem('anestesiapro_admin_mode', 'true');
-          sessionStorage.setItem('anestesiapro_author_session', 'true');
-          (window as any).__ANESTESIAPRO_IS_ADMIN__ = true;
+          const parsed = JSON.parse(raw);
+          if (isCarlosRecordMatch(parsed)) {
+            try {
+              localStorage.setItem('anestesiapro_is_author_admin', 'true');
+              localStorage.setItem('anestesiapro_author_admin', 'true');
+              localStorage.setItem('anestesiapro_pin_authorized', 'true');
+              localStorage.setItem('anestesiapro_admin_mode', 'true');
+              sessionStorage.setItem('anestesiapro_author_session', 'true');
+              (window as any).__ANESTESIAPRO_IS_ADMIN__ = true;
+            } catch {}
+            return true;
+          }
         } catch {}
-        return true;
       }
     }
 
-    // 4. Preanesthesia doctor signature default or profile match
-    const preDoc = localStorage.getItem('preanesthesia_doctor_profile');
-    if (preDoc) {
-      const p = JSON.parse(preDoc);
-      const docEmail = (p?.email || p?.doctorEmail || '').toLowerCase().trim();
-      if (docEmail === 'carloseduardoleal29@gmail.com' || docEmail === 'carlos.leal@anestesiapro.com') {
-        try {
-          localStorage.setItem('anestesiapro_is_author_admin', 'true');
-          localStorage.setItem('anestesiapro_author_admin', 'true');
-          localStorage.setItem('anestesiapro_pin_authorized', 'true');
-          (window as any).__ANESTESIAPRO_IS_ADMIN__ = true;
-        } catch {}
-        return true;
-      }
+    const cookieUserJson = readCookieSimple('anestesiapro_registered_user');
+    if (cookieUserJson) {
+      try {
+        const parsedCookie = JSON.parse(cookieUserJson);
+        if (isCarlosRecordMatch(parsedCookie)) {
+          try {
+            localStorage.setItem('anestesiapro_is_author_admin', 'true');
+            localStorage.setItem('anestesiapro_author_admin', 'true');
+            localStorage.setItem('anestesiapro_pin_authorized', 'true');
+            localStorage.setItem('anestesiapro_admin_mode', 'true');
+            sessionStorage.setItem('anestesiapro_author_session', 'true');
+            (window as any).__ANESTESIAPRO_IS_ADMIN__ = true;
+          } catch {}
+          return true;
+        }
+      } catch {}
     }
   } catch {}
   return false;
@@ -1334,13 +1402,13 @@ export function recordSectionVisit(tab: string): void {
 
 export function getModuleVisits(currentStats?: AppStats): Record<string, { label: string; count: number; icon: string }> {
   const baseCounts: Record<string, { label: string; count: number; icon: string }> = {
-    educacion: { label: 'Educación Médica & Atlas Preeclampsia', count: 320, icon: '🎓' },
+    educacion: { label: 'Educación Continua & Atlas Preeclampsia', count: 320, icon: '🎓' },
     viaAerea: { label: 'Vía Aérea Difícil & Algoritmos VORTEX', count: 284, icon: '🫁' },
     preanestesia: { label: 'Evaluación Preanestésica Oficial', count: 245, icon: '📋' },
     indiceShock: { label: 'Índice de Shock & Reanimación', count: 212, icon: '🩸' },
-    calculadora: { label: 'Calculadora de Inducción por Peso', count: 185, icon: '🧮' },
+    calculadora: { label: 'Calculadora de Inducción Anestésica', count: 185, icon: '🧮' },
     escalas: { label: 'Escalas Clínicas (Aldrete / ASA)', count: 156, icon: '📊' },
-    vademecum: { label: 'Vademécum Farmacológico', count: 138, icon: '📖' },
+    vademecum: { label: 'Vademécum Anestésico', count: 138, icon: '📖' },
     calculadoras_avanzadas: { label: 'Élite: Calculadoras Especializadas', count: 165, icon: '👑' },
     simulador: { label: 'Élite: Simulador Hemodinámico & PK/PD', count: 142, icon: '📈' },
     crisis: { label: 'Élite: Crisis en Quirófano & Soporte Vital', count: 198, icon: '🚨' },

@@ -3,7 +3,7 @@ import {
   X, User, Mail, CreditCard, MapPin, Stethoscope, Phone, Building2, 
   CheckCircle, CheckCircle2, ShieldCheck, Sparkles, Award, Star, 
   MessageCircle, Edit3, ArrowRight, Smartphone, Lock, AlertCircle,
-  FileText, PenTool, Send, CheckSquare, RefreshCw, Cloud
+  FileText, PenTool, Send, CheckSquare, RefreshCw, Cloud, Shield
 } from 'lucide-react';
 import { 
   RegisteredUser, 
@@ -12,8 +12,12 @@ import {
   getStoredUserProfile, 
   registerUserProfile,
   saveStoredUserProfile,
-  isUserEliteActive
+  isUserEliteActive,
+  lookupUserProfileInCloud,
+  syncLocalProfileToCloudFirestore,
+  hasPendingCloudSync
 } from '../lib/userRegistrationService';
+import { resolveAppUrl } from '../lib/statsService';
 import { DigitalSignatureCanvas } from './preanesthesia/DigitalSignatureCanvas';
 import { DoctorStampModal } from './preanesthesia/DoctorStampModal';
 import { DigitalCredentialModal } from './DigitalCredentialModal';
@@ -23,6 +27,7 @@ import {
   requestPushPermissionAndSubscribe,
   triggerWelcomePushNotification
 } from '../lib/pushNotificationService';
+import { useTranslation } from '../lib/i18nService';
 
 interface UserRegistrationModalProps {
   isOpen: boolean;
@@ -39,6 +44,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
   initialEditMode = false,
   isLocked = false
 }) => {
+  const { t } = useTranslation();
   const [currentUser, setCurrentUser] = useState<RegisteredUser | null>(() => getStoredUserProfile());
   const [isEditing, setIsEditing] = useState<boolean>(initialEditMode || !getStoredUserProfile());
   const [cloudSyncLoading, setCloudSyncLoading] = useState<boolean>(false);
@@ -68,6 +74,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successToast, setSuccessToast] = useState<boolean>(false);
+  const [lastCloudSynced, setLastCloudSynced] = useState<boolean>(() => !hasPendingCloudSync());
 
   // States for profile synchronization/recovery across devices
   const [syncIdentifier, setSyncIdentifier] = useState<string>('');
@@ -141,11 +148,9 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
     setSyncSuccess(false);
 
     try {
-      const res = await fetch(`/api/users/status/${encodeURIComponent(syncIdentifier.trim())}`);
-      const data = await res.json();
+      const profile = await lookupUserProfileInCloud(syncIdentifier.trim());
 
-      if (res.ok && data.success && data.exists && data.user) {
-        const profile = data.user;
+      if (profile) {
         saveStoredUserProfile(profile);
 
         // Also sync to preanesthesia storage doctor defaults
@@ -186,6 +191,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
         setSyncSuccess(true);
         setIsEditing(false);
         setSuccessToast(true);
+        setLastCloudSynced(true);
         if (onSuccess) onSuccess(profile);
         setTimeout(() => {
           setSuccessToast(false);
@@ -193,7 +199,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
           setShowSyncForm(false);
         }, 3000);
       } else {
-        setSyncError('No se encontró ningún perfil registrado para ese correo o cédula. Verifica tus datos o completa el registro nuevo abajo.');
+        setSyncError('No se encontró ningún perfil registrado para ese correo, WhatsApp o cédula. Verifica tus datos o completa el registro nuevo abajo.');
       }
     } catch (err: any) {
       setSyncError(err.message || 'Error de red al intentar sincronizar. Verifica tu conexión de internet.');
@@ -207,24 +213,25 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
     setCloudSyncLoading(true);
     setCloudSyncMessage('');
     try {
-      const res = await fetch('/api/users/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(currentUser)
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setCloudSyncMessage('✓ ¡Tu cuenta se ha respaldado y sincronizado con éxito en la nube de AnestesiaPro! Ya puedes buscar tu cédula o correo en tu PC o cualquier otro equipo.');
-        if (data.user) {
-          setCurrentUser(data.user);
-          saveStoredUserProfile(data.user);
-          if (onSuccess) onSuccess(data.user);
+      const syncResult = await syncLocalProfileToCloudFirestore(currentUser);
+      if (syncResult.cloudSynced) {
+        setLastCloudSynced(true);
+        setCloudSyncMessage(
+          syncResult.firestoreSynced && syncResult.serverSynced
+            ? '✓ ¡Tu cuenta y firma digital se respaldaron en Google Cloud Firestore y en el servidor! Ya puedes recuperarlas en tu PC o cualquier teléfono.'
+            : '✓ ¡Tu cuenta se sincronizó con la nube de AnestesiaPro! Ya puedes buscar tu correo, WhatsApp o cédula en otro equipo.'
+        );
+        if (syncResult.user) {
+          setCurrentUser(syncResult.user);
+          saveStoredUserProfile(syncResult.user);
+          if (onSuccess) onSuccess(syncResult.user);
         }
       } else {
-        setCloudSyncMessage('Error de sincronización con el servidor: ' + (data.error || 'Intenta de nuevo.'));
+        setLastCloudSynced(false);
+        setCloudSyncMessage('Sin conexión activa en este momento. Tus datos quedan guardados localmente y se subirán automáticamente en cuanto detectemos internet.');
       }
     } catch (err) {
-      setCloudSyncMessage('No se pudo conectar al servidor de respaldo. Verifica tu internet e intenta de nuevo.');
+      setCloudSyncMessage('No se pudo conectar con la nube. Verifica tu internet e intenta de nuevo.');
     } finally {
       setCloudSyncLoading(false);
       setTimeout(() => setCloudSyncMessage(''), 10000);
@@ -235,14 +242,24 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
     e.preventDefault();
     setErrorMessage(null);
 
-    // Form validation
+    // Express validation: Name + at least Email OR WhatsApp/Phone
     if (!fullName.trim() || fullName.trim().length < 3) {
       setErrorMessage('Por favor ingresa tu Nombre y Apellido completo.');
       return;
     }
 
-    if (!email.trim() || !email.includes('@') || !email.includes('.')) {
-      setErrorMessage('Por favor ingresa un correo electrónico válido.');
+    const cleanEmail = email.trim();
+    const cleanPhoneDigits = phone.replace(/\D/g, '');
+    const hasValidEmail = Boolean(cleanEmail && cleanEmail.includes('@') && cleanEmail.includes('.'));
+    const hasValidPhone = cleanPhoneDigits.length >= 7;
+
+    if (cleanEmail && !hasValidEmail) {
+      setErrorMessage('El correo electrónico ingresado no parece válido. Corrígelo o déjalo en blanco e ingresa tu WhatsApp.');
+      return;
+    }
+
+    if (!hasValidEmail && !hasValidPhone) {
+      setErrorMessage('Ingresa al menos tu WhatsApp / Teléfono o tu Correo Electrónico para activar tu Carnet Digital.');
       return;
     }
 
@@ -256,7 +273,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
     try {
       const res = await registerUserProfile({
         fullName: fullName.trim(),
-        email: email.trim(),
+        email: cleanEmail,
         idNumber: idNumber.trim(),
         country,
         specialty,
@@ -294,6 +311,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
 
         setCurrentUser(res.user);
         setIsEditing(false);
+        setLastCloudSynced(res.cloudSynced !== false);
         setSuccessToast(true);
         if (onSuccess) onSuccess(res.user);
 
@@ -347,20 +365,20 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 flex items-center gap-1">
                 <Sparkles className="w-3 h-3 text-cyan-400" />
-                <span>PERFIL Y CREDENCIALES MÉDICAS ANESTESIAPRO</span>
+                <span>{t('regHeaderBadge')}</span>
               </span>
             </div>
             <h3 className="text-lg sm:text-xl font-black text-white tracking-tight flex items-center gap-2">
               <User className="w-5 h-5 text-cyan-400" />
-              <span>{isEditing ? (currentUser ? 'Actualizar Perfil Profesional' : 'Registro de Perfil Médico') : 'Mi Carnet & Credenciales Médicas'}</span>
+              <span>{isEditing ? (currentUser ? t('regTitleEdit') : t('regTitleNew')) : t('regTitleView')}</span>
             </h3>
           </div>
 
           {!isLocked && (
             <button
               onClick={onClose}
-              className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer border border-slate-700"
-              title="Cerrar ventana"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer border border-slate-700"
+              title={t('regCloseBtn')}
             >
               <X className="w-5 h-5" />
             </button>
@@ -373,8 +391,16 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
             <div className="p-3.5 rounded-2xl bg-emerald-950/90 border border-emerald-500/60 text-emerald-200 text-xs sm:text-sm flex items-center gap-2.5 animate-fadeIn shadow-lg">
               <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
               <div>
-                <strong className="block font-black text-white">¡Credenciales Guardadas Exitosamente!</strong>
-                <span className="text-emerald-300 text-[11px]">Tus datos y firma digital se grabaron en la Preanestesia Digitalizada con envío automático por WhatsApp y Correo.</span>
+                <strong className="block font-black text-white">
+                  {lastCloudSynced
+                    ? t('regToastCloudTitle')
+                    : t('regToastLocalTitle')}
+                </strong>
+                <span className="text-emerald-300 text-[11px]">
+                  {lastCloudSynced
+                    ? t('regToastCloudDesc')
+                    : t('regToastLocalDesc')}
+                </span>
               </div>
             </div>
           )}
@@ -515,14 +541,14 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                 <div className="bg-gradient-to-r from-indigo-950/40 via-slate-900 to-blue-950/40 border border-indigo-500/40 p-3.5 rounded-2xl space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-extrabold text-indigo-300 flex items-center gap-1.5 uppercase text-[10px]">
-                      <Cloud className="w-4 h-4 text-indigo-400 shrink-0" /> Respaldo & Sincronización Cloud
+                      <Cloud className="w-4 h-4 text-indigo-400 shrink-0" /> {t('regCloudBoxTitle')}
                     </span>
                     <span className="text-[9px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded border border-indigo-400/30 font-black">
-                      NUBE ACTIVA
+                      {t('regCloudBoxActive')}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed">
-                    Si te registraste en este teléfono pero tu cédula aún no aparece en tu computadora, presiona el botón de abajo para sincronizar y respaldar tu carnet y firma digital en la base de datos de AnestesiaPro.
+                    {t('floatMsg1Desc')}
                   </p>
                   
                   {cloudSyncMessage && (
@@ -535,10 +561,10 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                     type="button"
                     onClick={handleForceCloudSync}
                     disabled={cloudSyncLoading}
-                    className="w-full py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shadow-md shadow-indigo-950/50"
+                    className="w-full min-h-[44px] py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shadow-md shadow-indigo-950/50"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncLoading ? 'animate-spin' : ''}`} />
-                    <span>{cloudSyncLoading ? 'Respaldando cuenta...' : 'Sincronizar y Respaldar en la Nube'}</span>
+                    <span>{cloudSyncLoading ? t('regCloudSyncingBtn') : t('regCloudSyncNowBtn')}</span>
                   </button>
                 </div>
               </div>
@@ -549,11 +575,11 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowCredentialVisualModal(true)}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 cursor-pointer transition-all active:scale-95 border border-amber-300 ring-2 ring-amber-400/30"
+                  className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 cursor-pointer transition-all active:scale-95 border border-amber-300 ring-2 ring-amber-400/30"
                   title="Ver Carnet Digital Oficial con foto, QR de validación y matrículas"
                 >
                   <span className="text-lg">🪪</span>
-                  <span>Ver Mi Carnet Digital Oficial (Foto, QR y Matrículas)</span>
+                  <span>Ver Mi Carnet Digital Oficial (Foto, QR & Matrículas)</span>
                   <Sparkles className="w-4 h-4 text-slate-950" />
                 </button>
 
@@ -561,28 +587,28 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:from-emerald-300 hover:to-cyan-300 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/60 cursor-pointer transition-all active:scale-95 animate-pulse"
+                  className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:from-emerald-300 hover:to-cyan-300 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/60 cursor-pointer transition-all active:scale-95 animate-pulse"
                 >
                   <Sparkles className="w-4 h-4 text-slate-950 fill-slate-950" />
-                  <span>¡Entrar a las Calculadoras y Herramientas Clínicas!</span>
+                  <span>{t('regEnterApp')}</span>
                 </button>
 
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setIsEditing(true)}
-                    className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 border border-slate-700"
+                    className="flex-1 min-h-[42px] py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 border border-slate-700"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
-                    <span>Editar mis credenciales</span>
+                    <span>{t('regEditBtn')}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={onClose}
-                    className="py-2 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer border border-slate-700"
+                    className="min-h-[42px] py-2 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer border border-slate-700"
                   >
-                    Cerrar Carnet
+                    {t('regCloseBtn')}
                   </button>
                 </div>
 
@@ -600,10 +626,10 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
 🔗 https://tinyurl.com/AnestesiaProApp`)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full py-2 px-3 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md active:scale-95 border border-emerald-500/40"
+                  className="w-full min-h-[42px] py-2 px-3 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md active:scale-95 border border-emerald-500/40"
                 >
                   <MessageCircle className="w-3.5 h-3.5 text-emerald-200" />
-                  <span>Compartir AnestesiaPro con Colegas por WhatsApp</span>
+                  <span>{t('regShareWaBtn')}</span>
                 </a>
               </div>
             </div>
@@ -626,13 +652,18 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
               )}
 
               {/* Value proposition info */}
-              <div className="p-3.5 rounded-2xl bg-cyan-950/40 border border-cyan-500/30 text-xs text-slate-300 space-y-1.5">
-                <div className="flex items-center gap-2 text-cyan-300 font-black">
-                  <ShieldCheck className="w-4 h-4 text-cyan-400" />
-                  <span>Registro de Credenciales Médicas y Preanestesia Digital</span>
+              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-cyan-950/70 via-slate-900 to-amber-950/30 border border-cyan-500/40 text-xs text-slate-300 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-cyan-300 font-black">
+                    <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                    <span>{t('regExpressTitle')}</span>
+                  </div>
+                  <span className="text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 px-2 py-0.5 rounded-full">
+                    {t('regExpressTag')}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
-                  Coloca tus credenciales profesionales. Tus datos quedarán grabados en tu equipo para <strong>autorellenar de forma automática todas las evaluaciones preanestésicas digitalizadas</strong> e incluir tu firma/rúbrica digital oficial.
+                  {t('regExpressDesc')}
                 </p>
               </div>
 
@@ -641,7 +672,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <RefreshCw className={`w-4 h-4 text-purple-400 ${isSyncing ? 'animate-spin' : ''}`} />
-                    <span className="text-xs font-black text-slate-200 uppercase">¿Ya te registraste en otro equipo?</span>
+                    <span className="text-xs font-black text-slate-200 uppercase">{t('regAlreadyTitle')}</span>
                   </div>
                   <button
                     type="button"
@@ -649,16 +680,16 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                       setShowSyncForm(!showSyncForm);
                       setSyncError(null);
                     }}
-                    className="text-xs text-purple-400 hover:text-purple-300 font-extrabold flex items-center gap-1 transition-all cursor-pointer bg-purple-500/10 hover:bg-purple-500/20 px-3 py-1 rounded-lg border border-purple-500/30"
+                    className="min-h-[36px] text-xs text-purple-400 hover:text-purple-300 font-extrabold flex items-center gap-1 transition-all cursor-pointer bg-purple-500/10 hover:bg-purple-500/20 px-3 py-1 rounded-lg border border-purple-500/30"
                   >
-                    {showSyncForm ? 'Ocultar' : 'Sincronizar Perfil 🔄'}
+                    {showSyncForm ? t('regSyncBtnHide') : t('regSyncBtnShow')}
                   </button>
                 </div>
 
                 {showSyncForm ? (
                   <div className="space-y-3 pt-1 border-t border-slate-900 animate-fadeIn">
                     <p className="text-[11px] text-slate-400 leading-relaxed">
-                      Ingresa el correo electrónico o número de cédula que utilizaste al registrarte en tu teléfono u otro dispositivo. Traeremos tu firma digitalizada y datos al instante sin que tengas que volver a llenar el formulario.
+                      {t('floatMsg1Desc')}
                     </p>
                     
                     <div className="flex gap-2">
@@ -666,16 +697,16 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                         type="text"
                         value={syncIdentifier}
                         onChange={(e) => setSyncIdentifier(e.target.value)}
-                        placeholder="Tu correo o Cédula (Ej: tucorreo@ejemplo.com)"
-                        className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-600"
+                        placeholder="WhatsApp / Email / ID"
+                        className="flex-1 min-h-[42px] bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-600"
                       />
                       <button
                         type="button"
                         onClick={handleSyncProfile}
                         disabled={isSyncing}
-                        className="bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-black text-xs px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95 shrink-0"
+                        className="min-h-[42px] bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-black text-xs px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95 shrink-0"
                       >
-                        {isSyncing ? 'Sincronizando...' : 'Sincronizar'}
+                        {isSyncing ? t('regSyncing') : t('regSyncSubmit')}
                       </button>
                     </div>
 
@@ -698,12 +729,13 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                 )}
               </div>
 
-              {/* Form Fields: Datos Personales Básicos */}
+              {/* Form Fields: Datos Rápidos para Carnet Digital */}
               <div className="space-y-3">
-                <div className="border-b border-slate-800 pb-2">
+                <div className="border-b border-slate-800 pb-2 flex items-center justify-between">
                   <span className="text-[11px] font-black uppercase text-cyan-400 tracking-wider flex items-center gap-1.5">
-                    <User className="w-3.5 h-3.5 text-cyan-400" /> Datos Personales del Especialista
+                    <User className="w-3.5 h-3.5 text-cyan-400" /> Activación Rápida de Carnet
                   </span>
+                  <span className="text-[10px] text-amber-300 font-bold">Nombre + WhatsApp o Correo</span>
                 </div>
 
                 {/* Full Name */}
@@ -717,49 +749,51 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Ej. Dr. Carlos Pérez / Dra. María González"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors font-bold"
+                    placeholder="Ej. Dra. María Chacón / Dr. Carlos Pérez"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors font-bold"
                   />
                 </div>
 
-                {/* Email */}
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>Correo Electrónico (para informes y avisos): *</span>
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="tucorreo@ejemplo.com"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors font-mono"
-                  />
-                </div>
-
-                {/* Cédula / DNI & Country Grid */}
+                {/* WhatsApp / Phone & Email Grid (Either one suffices) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Cédula */}
+                  {/* Phone / WhatsApp */}
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                      <CreditCard className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Cédula / DNI <span className="text-[10px] font-normal text-slate-400">(opcional)</span>:</span>
+                      <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{t('regPhoneLabel')}</span>
                     </label>
                     <input
-                      type="text"
-                      value={idNumber}
-                      onChange={(e) => setIdNumber(e.target.value)}
-                      placeholder="Ej. V-18.452.910 (para reportes PDF)"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white font-mono focus:outline-none focus:border-amber-500 transition-colors"
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="Ej. 0414 1234567"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-emerald-500 transition-colors font-mono"
                     />
                   </div>
 
+                  {/* Email */}
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>{t('regEmailLabel')}</span>
+                    </label>
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="doctor@hospital.com"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500 transition-colors font-mono"
+                    />
+                  </div>
+                </div>
+
+                {/* Country & Specialty Grid (Pre-filled defaults) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Country */}
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-rose-400" />
-                      <span>País de Ejercicio: *</span>
+                      <span>{t('regCountryLabel')}</span>
                     </label>
                     <select
                       value={country}
@@ -773,25 +807,25 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                       ))}
                     </select>
                   </div>
-                </div>
 
-                {/* Specialty */}
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                    <Stethoscope className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Especialidad Principal: *</span>
-                  </label>
-                  <select
-                    value={specialty}
-                    onChange={(e) => setSpecialty(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white font-bold focus:outline-none focus:border-emerald-500"
-                  >
-                    {SPECIALTY_OPTIONS.map((spec) => (
-                      <option key={spec} value={spec}>
-                        {spec}
-                      </option>
-                    ))}
-                  </select>
+                  {/* Specialty */}
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                      <Stethoscope className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{t('regSpecialtyLabel')}</span>
+                    </label>
+                    <select
+                      value={specialty}
+                      onChange={(e) => setSpecialty(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white font-bold focus:outline-none focus:border-emerald-500"
+                    >
+                      {SPECIALTY_OPTIONS.map((spec) => (
+                        <option key={spec} value={spec}>
+                          {spec}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 {/* BOTÓN DESPLEGABLE DE CREDENCIALES ADICIONALES (OPCIONAL) */}
@@ -803,10 +837,10 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                   >
                     <span className="flex items-center gap-1.5 text-cyan-300">
                       <Award className="w-4 h-4 text-amber-400" />
-                      <span>{showAdvancedCredentials ? 'Ocultar Credenciales Opcionales' : '➕ Agregar Firma Digital, Matrícula y Hospital (Opcional)'}</span>
+                      <span>{showAdvancedCredentials ? t('regOptHide') : t('regOptShow')}</span>
                     </span>
                     <span className="text-[10px] text-cyan-400 font-bold">
-                      {showAdvancedCredentials ? '▲ Ocultar' : '▼ Completar luego'}
+                      {showAdvancedCredentials ? '▲' : '▼'}
                     </span>
                   </button>
                 </div>
@@ -818,6 +852,38 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                       <span className="text-[11px] font-black uppercase text-amber-400 tracking-wider flex items-center gap-1.5">
                         <Award className="w-3.5 h-3.5 text-amber-400" /> Credenciales Médicas Profesionales
                       </span>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {/* Cédula */}
+                        <div className="space-y-1">
+                          <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                            <CreditCard className="w-3.5 h-3.5 text-amber-400" />
+                            <span>{t('regCedulaLabel')}</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={idNumber}
+                            onChange={(e) => setIdNumber(e.target.value)}
+                            placeholder="Ej. V-18.452.910"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white font-mono focus:outline-none focus:border-amber-500 transition-colors"
+                          />
+                        </div>
+
+                        {/* Workplace */}
+                        <div className="space-y-1">
+                          <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                            <Building2 className="w-3.5 h-3.5 text-sky-400" />
+                            <span>{t('regHospitalLabel')}</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={workplace}
+                            onChange={(e) => setWorkplace(e.target.value)}
+                            placeholder="Hospital / Surgical Center"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-sky-500 transition-colors"
+                          />
+                        </div>
+                      </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {/* Registro Médico / Cédula Profesional */}
@@ -864,39 +930,6 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                           placeholder="Ej. Anestesia Cardiovascular, TIVA, Neuroanestesia, Algología"
                           className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-emerald-500 transition-colors"
                         />
-                      </div>
-
-                      {/* Phone & Workplace Grid */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {/* Phone */}
-                        <div className="space-y-1">
-                          <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                            <Phone className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>Teléfono / WhatsApp de Contacto:</span>
-                          </label>
-                          <input
-                            type="tel"
-                            value={phone}
-                            onChange={(e) => setPhone(e.target.value)}
-                            placeholder="+58 412 1234567"
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-emerald-500 transition-colors font-mono"
-                          />
-                        </div>
-
-                        {/* Workplace */}
-                        <div className="space-y-1">
-                          <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                            <Building2 className="w-3.5 h-3.5 text-sky-400" />
-                            <span>Hospital / Clínica de Ejercicio:</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={workplace}
-                            onChange={(e) => setWorkplace(e.target.value)}
-                            placeholder="Ej. Hospital Universitario / Centro Quirúrgico"
-                            className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-sky-500 transition-colors"
-                          />
-                        </div>
                       </div>
                     </div>
 
@@ -1038,21 +1071,35 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-cyan-950/50 cursor-pointer transition-all active:scale-95 disabled:opacity-50"
+                  className="flex-1 min-h-[46px] py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-cyan-950/50 cursor-pointer transition-all active:scale-95 disabled:opacity-50"
                 >
                   <CheckCircle className="w-4 h-4" />
-                  <span>{isSubmitting ? 'Guardando Registro...' : (currentUser ? 'Guardar Cambios' : '🚀 Completar Registro y Entrar a AnestesiaPro')}</span>
+                  <span>{isSubmitting ? t('regSubmitting') : (currentUser ? t('regSubmitSave') : t('regSubmitCreate'))}</span>
                 </button>
 
                 {currentUser && (
                   <button
                     type="button"
                     onClick={() => setIsEditing(false)}
-                    className="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer border border-slate-700"
+                    className="min-h-[46px] py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer border border-slate-700"
                   >
-                    Cancelar
+                    {t('regCancel')}
                   </button>
                 )}
+              </div>
+
+              <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span className="flex items-center gap-1">
+                  <Shield className="w-3 h-3 text-emerald-400 shrink-0" />
+                  <span>{t('regCloudPolicyNotice')}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_privacy_modal', { detail: { section: 'privacidad' } }))}
+                  className="text-cyan-400 hover:text-cyan-300 font-bold underline underline-offset-2 cursor-pointer"
+                >
+                  {t('regPrivacyLink')}
+                </button>
               </div>
             </form>
           )}

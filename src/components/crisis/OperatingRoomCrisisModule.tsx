@@ -9,8 +9,10 @@ import {
 import { CRISIS_PROTOCOLS_BANK, CrisisProtocol } from './crisisProtocolsData';
 import { isUserEliteActive } from '../../lib/userRegistrationService';
 import { EliteAccessGate } from '../EliteAccessGate';
+import { useTranslation } from '../../lib/i18nService';
 
 export const OperatingRoomCrisisModule: React.FC = () => {
+  const { t } = useTranslation();
   const [unlockedState, setUnlockedState] = useState(false);
   // Selected Crisis
   const [selectedProtocolId, setSelectedProtocolId] = useState<string>('last_toxicity');
@@ -350,7 +352,7 @@ Dr. Carlos Leal / AnestesiaPro Elite
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base sm:text-lg font-black text-white">
-                  Manual de Crisis & Algoritmos Cognitivos Intraoperatorios
+                  {t('crisisModuleTitle')}
                 </h3>
                 <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-black tracking-wider uppercase">
                   11 PROTOCOLOS ÉLITE
@@ -366,7 +368,7 @@ Dr. Carlos Leal / AnestesiaPro Elite
           <div className="flex flex-wrap items-center gap-3 bg-slate-950 p-2.5 rounded-2xl border border-slate-800">
             {/* Peso Paciente */}
             <div className="flex items-center gap-2 pr-3 border-r border-slate-800">
-              <span className="text-[11px] font-bold text-slate-400">Peso:</span>
+              <span className="text-[11px] font-bold text-slate-400">{t('crisisWeightLabel')}</span>
               <input
                 type="number"
                 min={3}
@@ -915,7 +917,7 @@ Dr. Carlos Leal / AnestesiaPro Elite
                 className="w-full sm:w-auto bg-gradient-to-r from-rose-600 via-amber-600 to-rose-600 hover:from-rose-500 hover:to-amber-500 text-white font-black text-xs px-4 py-2.5 rounded-xl shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 {copiedReport ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
-                <span>{copiedReport ? '¡Reporte de Crisis Copiado!' : 'Copiar Registro del Evento'}</span>
+                <span>{copiedReport ? t('crisisCopiedReportBtn') : t('crisisCopyReportBtn')}</span>
               </button>
             </div>
           </div>

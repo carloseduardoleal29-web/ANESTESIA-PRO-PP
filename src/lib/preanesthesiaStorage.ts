@@ -7,6 +7,7 @@ const STORAGE_PROFILES_KEY = 'anestesiapro_letterhead_profiles_v1';
 const STORAGE_DRAFT_KEY = 'anestesiapro_preanesthesia_active_draft_v1';
 const STORAGE_CONFIGURED_FLAG = 'anestesiapro_letterhead_configured_flag_v1';
 const STORAGE_DOCTOR_DEFAULTS_KEY = 'anestesiapro_doctor_default_credentials_v1';
+const STORAGE_DOCTOR_TEXT_CREDS_KEY = 'anestesiapro_doctor_text_creds_v1';
 
 export interface DoctorCredentials {
   doctorName: string;
@@ -28,6 +29,42 @@ export const DEFAULT_DOCTOR_CREDENTIALS: DoctorCredentials = {
   doctorStampDataUrl: null
 };
 
+function readCookieValue(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCookieValue(name: string, value: string, days = 3650): void {
+  if (typeof document === 'undefined') return;
+  try {
+    const expires = new Date(Date.now() + days * 864e5).toUTCString();
+    document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`;
+  } catch {}
+}
+
+export function getSavedDoctorTextCredentials(): Partial<DoctorCredentials> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw =
+      localStorage.getItem(STORAGE_DOCTOR_TEXT_CREDS_KEY) ||
+      sessionStorage.getItem(STORAGE_DOCTOR_TEXT_CREDS_KEY) ||
+      readCookieValue(STORAGE_DOCTOR_TEXT_CREDS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        try { localStorage.setItem(STORAGE_DOCTOR_TEXT_CREDS_KEY, raw); } catch {}
+        return parsed;
+      }
+    }
+  } catch {}
+  return {};
+}
+
 export function getSavedDoctorCredentials(): DoctorCredentials {
   if (typeof window === 'undefined') return DEFAULT_DOCTOR_CREDENTIALS;
   try {
@@ -39,43 +76,35 @@ export function getSavedDoctorCredentials(): DoctorCredentials {
       } catch {}
     }
 
-    // 1. Prioritize credentials from registered medical profile, falling back to local signature/stamp if saved locally
+    const textCreds = getSavedDoctorTextCredentials();
+    const mergedText: Partial<DoctorCredentials> = {
+      ...localDefaults,
+      ...textCreds
+    };
+
     const profile = getStoredUserProfile();
-    if (profile && profile.fullName) {
-      const license = profile.medicalLicenseNumber || profile.idNumber || 'MP-REGISTRADO';
-      const specialtyStr = profile.subspecialty
-        ? `${profile.specialty} — ${profile.subspecialty}`
-        : profile.specialty;
+    const profileLicense = profile?.medicalLicenseNumber || profile?.collegeRegistration
+      ? `${profile.medicalLicenseNumber || ''} ${profile.collegeRegistration ? 'Col. ' + profile.collegeRegistration : ''}`.trim()
+      : '';
 
-      const fullLicense = profile.collegeRegistration
-        ? `${license} | Col. ${profile.collegeRegistration}`
-        : license;
-
-      return {
-        doctorName: profile.fullName,
-        doctorCedula: profile.idNumber || localDefaults.doctorCedula || '',
-        doctorLicense: fullLicense,
-        doctorPhone: profile.phone || localDefaults.doctorPhone || '',
-        doctorSpecialty: specialtyStr,
-        doctorSignatureDataUrl:
-          profile.digitalSignatureUrl !== undefined && profile.digitalSignatureUrl !== null
-            ? profile.digitalSignatureUrl
-            : (localDefaults.doctorSignatureDataUrl ?? null),
-        doctorStampDataUrl:
-          profile.digitalStampUrl !== undefined && profile.digitalStampUrl !== null
-            ? profile.digitalStampUrl
-            : (localDefaults.doctorStampDataUrl ?? null)
-      };
-    }
-
-    if (raw) {
-      return { ...DEFAULT_DOCTOR_CREDENTIALS, ...localDefaults };
-    }
+    return {
+      doctorName: mergedText.doctorName !== undefined ? mergedText.doctorName : (profile?.fullName || DEFAULT_DOCTOR_CREDENTIALS.doctorName),
+      doctorCedula: mergedText.doctorCedula !== undefined ? mergedText.doctorCedula : (profile?.idNumber || DEFAULT_DOCTOR_CREDENTIALS.doctorCedula),
+      doctorLicense: mergedText.doctorLicense !== undefined ? mergedText.doctorLicense : (profileLicense || DEFAULT_DOCTOR_CREDENTIALS.doctorLicense),
+      doctorPhone: mergedText.doctorPhone !== undefined ? mergedText.doctorPhone : (profile?.phone || DEFAULT_DOCTOR_CREDENTIALS.doctorPhone),
+      doctorSpecialty: mergedText.doctorSpecialty || (profile?.specialty ? (profile.subspecialty ? `${profile.specialty} — ${profile.subspecialty}` : profile.specialty) : DEFAULT_DOCTOR_CREDENTIALS.doctorSpecialty),
+      doctorSignatureDataUrl: localDefaults.doctorSignatureDataUrl !== undefined && localDefaults.doctorSignatureDataUrl !== null
+        ? localDefaults.doctorSignatureDataUrl
+        : (profile?.digitalSignatureUrl ?? null),
+      doctorStampDataUrl: localDefaults.doctorStampDataUrl !== undefined && localDefaults.doctorStampDataUrl !== null
+        ? localDefaults.doctorStampDataUrl
+        : (profile?.digitalStampUrl ?? null)
+    };
   } catch (e) {}
   return DEFAULT_DOCTOR_CREDENTIALS;
 }
 
-export function saveDoctorCredentials(creds: DoctorCredentials): void {
+export function saveDoctorCredentials(creds: Partial<DoctorCredentials>): void {
   if (typeof window === 'undefined') return;
   try {
     let existing: Partial<DoctorCredentials> = {};
@@ -85,11 +114,28 @@ export function saveDoctorCredentials(creds: DoctorCredentials): void {
         existing = JSON.parse(raw) || {};
       } catch {}
     }
+    const existingText = getSavedDoctorTextCredentials();
+
+    const textPayload: Partial<DoctorCredentials> = {
+      doctorName: 'doctorName' in creds ? (creds.doctorName ?? '') : (existingText.doctorName ?? existing.doctorName ?? DEFAULT_DOCTOR_CREDENTIALS.doctorName),
+      doctorCedula: 'doctorCedula' in creds ? (creds.doctorCedula ?? '') : (existingText.doctorCedula ?? existing.doctorCedula ?? DEFAULT_DOCTOR_CREDENTIALS.doctorCedula),
+      doctorLicense: 'doctorLicense' in creds ? (creds.doctorLicense ?? '') : (existingText.doctorLicense ?? existing.doctorLicense ?? DEFAULT_DOCTOR_CREDENTIALS.doctorLicense),
+      doctorPhone: 'doctorPhone' in creds ? (creds.doctorPhone ?? '') : (existingText.doctorPhone ?? existing.doctorPhone ?? DEFAULT_DOCTOR_CREDENTIALS.doctorPhone),
+      doctorSpecialty: 'doctorSpecialty' in creds ? creds.doctorSpecialty : (existingText.doctorSpecialty ?? existing.doctorSpecialty ?? DEFAULT_DOCTOR_CREDENTIALS.doctorSpecialty)
+    };
+
+    // Always persist lightweight text credentials first across localStorage + sessionStorage + cookie
+    const textJson = JSON.stringify(textPayload);
+    try { localStorage.setItem(STORAGE_DOCTOR_TEXT_CREDS_KEY, textJson); } catch {}
+    try { sessionStorage.setItem(STORAGE_DOCTOR_TEXT_CREDS_KEY, textJson); } catch {}
+    writeCookieValue(STORAGE_DOCTOR_TEXT_CREDS_KEY, textJson);
 
     const merged: DoctorCredentials = {
-      ...DEFAULT_DOCTOR_CREDENTIALS,
-      ...existing,
-      ...creds,
+      doctorName: textPayload.doctorName || '',
+      doctorCedula: textPayload.doctorCedula || '',
+      doctorLicense: textPayload.doctorLicense || '',
+      doctorPhone: textPayload.doctorPhone || '',
+      doctorSpecialty: textPayload.doctorSpecialty,
       doctorSignatureDataUrl:
         'doctorSignatureDataUrl' in creds
           ? (creds.doctorSignatureDataUrl ?? null)
@@ -100,11 +146,23 @@ export function saveDoctorCredentials(creds: DoctorCredentials): void {
           : (existing.doctorStampDataUrl ?? null)
     };
 
-    localStorage.setItem(STORAGE_DOCTOR_DEFAULTS_KEY, JSON.stringify(merged));
+    try {
+      localStorage.setItem(STORAGE_DOCTOR_DEFAULTS_KEY, JSON.stringify(merged));
+    } catch (quotaErr) {
+      // Fallback: save without overwriting if quota tight, keeping text creds safe
+      console.warn('[Preanesthesia] Storage quota notice saving full credentials:', quotaErr);
+      try {
+        localStorage.setItem(STORAGE_DOCTOR_DEFAULTS_KEY, JSON.stringify({
+          ...textPayload,
+          doctorSignatureDataUrl: merged.doctorSignatureDataUrl,
+          doctorStampDataUrl: null
+        }));
+      } catch {}
+    }
 
-    // Keep registered user profile in sync when signature or stamp is updated
+    // Keep registered user profile in sync when signature, stamp, or text credentials change
     const profile = getStoredUserProfile();
-    if (profile && ('doctorSignatureDataUrl' in creds || 'doctorStampDataUrl' in creds)) {
+    if (profile) {
       const nextSig =
         'doctorSignatureDataUrl' in creds
           ? (creds.doctorSignatureDataUrl || undefined)
@@ -114,12 +172,30 @@ export function saveDoctorCredentials(creds: DoctorCredentials): void {
           ? (creds.doctorStampDataUrl || undefined)
           : profile.digitalStampUrl;
 
-      if (nextSig !== profile.digitalSignatureUrl || nextStamp !== profile.digitalStampUrl) {
-        saveStoredUserProfile({
-          ...profile,
-          digitalSignatureUrl: nextSig,
-          digitalStampUrl: nextStamp
-        });
+      const updatedProfile = {
+        ...profile,
+        fullName: textPayload.doctorName ? textPayload.doctorName : profile.fullName,
+        idNumber: textPayload.doctorCedula ? textPayload.doctorCedula : profile.idNumber,
+        medicalLicenseNumber: 'doctorLicense' in creds ? (textPayload.doctorLicense || '') : profile.medicalLicenseNumber,
+        phone: textPayload.doctorPhone ? textPayload.doctorPhone : profile.phone,
+        digitalSignatureUrl: nextSig,
+        digitalStampUrl: nextStamp
+      };
+
+      const changed =
+        updatedProfile.fullName !== profile.fullName ||
+        updatedProfile.idNumber !== profile.idNumber ||
+        updatedProfile.medicalLicenseNumber !== profile.medicalLicenseNumber ||
+        updatedProfile.phone !== profile.phone ||
+        updatedProfile.digitalSignatureUrl !== profile.digitalSignatureUrl ||
+        updatedProfile.digitalStampUrl !== profile.digitalStampUrl;
+
+      if (changed) {
+        try {
+          const pJson = JSON.stringify(updatedProfile);
+          localStorage.setItem('anestesiapro_registered_user', pJson);
+          sessionStorage.setItem('anestesiapro_registered_user', pJson);
+        } catch {}
       }
     }
   } catch (e) {}

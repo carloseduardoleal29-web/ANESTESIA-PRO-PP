@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, MessageSquare, MapPin, Mail, Instagram, SendHorizontal, Send, CheckCircle2 } from 'lucide-react';
 import { submitUserFeedback } from '../lib/statsService';
+import { useTranslation } from '../lib/i18nService';
 
 interface ContactModalProps {
   isOpen: boolean;
@@ -9,6 +10,7 @@ interface ContactModalProps {
 }
 
 export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose, onFeedbackSubmitted }) => {
+  const { t } = useTranslation();
   const [feedbackName, setFeedbackName] = useState('');
   const [feedbackEmail, setFeedbackEmail] = useState('');
   const [feedbackLocation, setFeedbackLocation] = useState('');
@@ -55,10 +57,10 @@ export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose, onF
           </div>
           <div>
             <h3 className="text-lg font-black text-white">
-              Contacto Directo y Sugerencias
+              {t('contactTitle')}
             </h3>
             <p className="text-xs text-cyan-300 font-medium">
-              Dr. Carlos Eduardo Leal &bull; Anestesiología y Reanimación
+              Dr. Carlos Eduardo Leal &bull; {t('devRole')}
             </p>
           </div>
         </div>
@@ -68,7 +70,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose, onF
           <div className="bg-slate-950 p-3.5 rounded-2xl border border-slate-800 space-y-1.5">
             <div className="flex items-center gap-2 text-cyan-400 font-extrabold">
               <MapPin className="w-4 h-4 shrink-0" />
-              <span>Ubicación</span>
+              <span>{t('contactLocationLabel')}</span>
             </div>
             <p className="text-slate-200 font-bold">Maracay, Estado Aragua</p>
             <p className="text-[11px] text-slate-400">República Bolivariana de Venezuela</p>
@@ -77,7 +79,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose, onF
           <div className="bg-slate-950 p-3.5 rounded-2xl border border-slate-800 space-y-1.5">
             <div className="flex items-center gap-2 text-amber-400 font-extrabold">
               <Mail className="w-4 h-4 shrink-0" />
-              <span>Correo Electrónico</span>
+              <span>{t('contactEmailLabel')}</span>
             </div>
             <p className="text-slate-200 font-mono text-[11px] truncate">carloseduardoleal29@gmail.com</p>
             <a
@@ -86,7 +88,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose, onF
               rel="noopener noreferrer"
               className="text-[10px] text-cyan-400 hover:underline font-bold inline-block"
             >
-              Enviar correo directamente &rarr;
+              {t('contactSendEmailDirect')}
             </a>
           </div>
         </div>
@@ -110,14 +112,14 @@ export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose, onF
             className="w-full bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-400/40 font-extrabold text-xs py-3 rounded-2xl flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
           >
             <Mail className="w-4 h-4 text-cyan-400" />
-            <span>Enviar Correo Oficial</span>
+            <span>{t('contactSendOfficialEmail')}</span>
           </a>
         </div>
 
         {/* SUGGESTIONS FORM */}
         <form onSubmit={handleSendFeedback} className="space-y-3 bg-slate-950 p-4 rounded-2xl border border-slate-800">
           <h4 className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-1.5">
-            <SendHorizontal className="w-4 h-4 text-cyan-400" /> Dejar una Sugerencia o Comentario:
+            <SendHorizontal className="w-4 h-4 text-cyan-400" /> {t('contactFormHeading')}
           </h4>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -160,16 +162,16 @@ export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose, onF
             className="w-full bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-black text-xs py-2.5 rounded-xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>{feedbackSending ? 'Enviando...' : 'Enviar Sugerencia al Dr. Carlos Leal'}</span>
+            <span>{feedbackSending ? t('contactSending') : t('contactSubmitBtn')}</span>
           </button>
 
           {feedbackSent && (
             <div className="bg-emerald-950/80 border border-emerald-500/40 rounded-xl p-2.5 text-center space-y-1">
               <p className="text-xs font-bold text-emerald-300 flex items-center justify-center gap-1">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" /> ¡Sugerencia registrada con éxito!
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" /> {t('contactSentTitle')}
               </p>
               <p className="text-[11px] text-emerald-200">
-                Muchas gracias por tu valioso aporte. El Dr. Carlos Leal revisará tu mensaje.
+                {t('contactSentDesc')}
               </p>
             </div>
           )}
@@ -180,7 +182,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({ isOpen, onClose, onF
             onClick={onClose}
             className="bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs px-5 py-2.5 rounded-xl transition-all cursor-pointer"
           >
-            Cerrar
+            {t('contactClose')}
           </button>
         </div>
       </div>

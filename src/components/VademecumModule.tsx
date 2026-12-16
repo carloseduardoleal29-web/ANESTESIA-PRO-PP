@@ -18,6 +18,7 @@ import {
   Stethoscope
 } from 'lucide-react';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
+import { useTranslation, translateVademecumCategory } from '../lib/i18nService';
 
 interface AutocompleteItem {
   id: string;
@@ -32,6 +33,7 @@ interface AutocompleteItem {
 }
 
 export const VademecumModule: React.FC = () => {
+  const { lang, t } = useTranslation();
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
   const [expandedId, setExpandedId] = useState<string | null>('propofol');
@@ -139,7 +141,7 @@ export const VademecumModule: React.FC = () => {
           type: 'drug',
           title: drug.nombre,
           subtitle: drug.clasificacion,
-          badge: 'Fármaco',
+          badge: t('vadDrugLabel'),
           badgeColor: 'bg-cyan-950/80 text-cyan-300 border-cyan-700/60',
           targetDrugId: drug.id,
           targetSearchTerm: drug.nombre
@@ -150,16 +152,17 @@ export const VademecumModule: React.FC = () => {
     // 2. Matching Therapeutic Groups
     categories.forEach((cat) => {
       if (cat === 'Todas') return;
-      if (cat.toLowerCase().includes(term)) {
+      const catDisplay = translateVademecumCategory(cat, lang);
+      if (cat.toLowerCase().includes(term) || catDisplay.toLowerCase().includes(term)) {
         const count = VADEMECUM_DRUGS.filter(
           (d) => d.categoria === cat || d.categoriaSecundaria === cat
         ).length;
         items.push({
           id: `group-${cat}`,
           type: 'group',
-          title: cat,
-          subtitle: `Grupo terapéutico (${count} fármacos)`,
-          badge: 'Grupo Terapéutico',
+          title: catDisplay,
+          subtitle: `${t('vadCategoryLabel')} (${count})`,
+          badge: t('vadCategoryLabel'),
           badgeColor: 'bg-indigo-950/90 text-indigo-300 border-indigo-700/60',
           targetCategory: cat,
           targetSearchTerm: ''
@@ -174,8 +177,8 @@ export const VademecumModule: React.FC = () => {
           id: `ind-${indication}`,
           type: 'indication',
           title: indication,
-          subtitle: `Indicación específica • Presente en: ${drugs.slice(0, 3).join(', ')}${drugs.length > 3 ? '...' : ''}`,
-          badge: 'Indicación Clínica',
+          subtitle: `${t('vadIndicationLabel')}: ${drugs.slice(0, 3).join(', ')}${drugs.length > 3 ? '...' : ''}`,
+          badge: t('vadIndicationLabel'),
           badgeColor: 'bg-emerald-950/90 text-emerald-300 border-emerald-700/60',
           targetSearchTerm: indication
         });
@@ -183,7 +186,7 @@ export const VademecumModule: React.FC = () => {
     });
 
     return items.slice(0, 10);
-  }, [searchTerm, categories, allClinicalIndications]);
+  }, [searchTerm, categories, allClinicalIndications, lang, t]);
 
   // Click outside to dismiss autocomplete
   useEffect(() => {
@@ -285,9 +288,9 @@ export const VademecumModule: React.FC = () => {
             <BookOpen className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-xl font-black text-white">Vademécum Farmacológico de Anestesiología</h2>
+            <h2 className="text-xl font-black text-white">{t('vadTitle')}</h2>
             <p className="text-xs text-slate-400">
-              Diccionario clínico de alta precisión con farmacodinamia, dosis por indicación, reversores y alertas de toxicidad
+              {t('vadSubtitle')}
             </p>
           </div>
         </div>
@@ -295,9 +298,9 @@ export const VademecumModule: React.FC = () => {
 
       {/* BANNER PARA COMPARTIR POR WHATSAPP Y REDES */}
       <WhatsAppShareBanner
-        title="Vademécum Farmacológico de Anestesiología"
+        title="Vademécum Anestésico"
         description="Guía farmacológica completa de bolsillo: dosis clínicas, farmacodinamia, reversores específicos (Sugammadex, Neostigmina, Naloxona), anestésicos locales con dosis tóxicas y perlas para quirófano."
-        shareText={`📚 *Vademécum Farmacológico de Anestesiología* — AnestesiaPro
+        shareText={`📚 *Vademécum Anestésico* — AnestesiaPro
 👨‍⚕️ Guía rápida de fármacos perioperatorios (Dr. Carlos Leal).
 
 ⚡ *Información clínica al instante:*
@@ -316,7 +319,7 @@ export const VademecumModule: React.FC = () => {
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-black text-slate-300 tracking-wider uppercase flex items-center gap-1.5">
             <Zap className="w-3.5 h-3.5 text-amber-400" />
-            Accesos Rápidos en Entorno Crítico (Quirófano / UCI / Urgencias):
+            {t('vadShortcutsLabel')}
           </span>
           {(searchTerm || selectedCategory !== 'Todas') && (
             <button
@@ -363,7 +366,7 @@ export const VademecumModule: React.FC = () => {
             <input
               ref={inputRef}
               type="text"
-              placeholder="Buscar por fármaco, grupo terapéutico o indicación (ej: Sugammadex, ISR, LAST, TIVA)..."
+              placeholder={t('vadSearchPlaceholder')}
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
@@ -444,7 +447,7 @@ export const VademecumModule: React.FC = () => {
             >
               {categories.map((cat) => (
                 <option key={cat} value={cat}>
-                  {cat} ({getDrugCountForCategory(cat)})
+                  {translateVademecumCategory(cat, lang)} ({getDrugCountForCategory(cat)})
                 </option>
               ))}
             </select>
@@ -454,7 +457,7 @@ export const VademecumModule: React.FC = () => {
         {/* Quick Category Chips - Wrapping layout to guarantee all families are visible */}
         <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
           <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase block">
-            Familias Farmacológicas ({rawCategories.length}):
+            {t('vadCategoryLabel')} ({rawCategories.length}):
           </span>
           <div className="flex flex-wrap gap-1.5 text-[11px]">
             {categories.map((cat) => {
@@ -470,7 +473,7 @@ export const VademecumModule: React.FC = () => {
                       : 'bg-slate-800/90 text-slate-300 hover:text-white hover:bg-slate-700/90 border border-slate-700/60'
                   }`}
                 >
-                  <span>{cat}</span>
+                  <span>{translateVademecumCategory(cat, lang)}</span>
                   <span
                     className={`px-1.5 py-0.2 rounded-md text-[10px] font-black ${
                       isSelected
@@ -515,10 +518,7 @@ export const VademecumModule: React.FC = () => {
         {filteredDrugs.length === 0 ? (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-slate-400 text-xs space-y-3">
             <p className="text-sm font-bold text-slate-300">
-              No se encontraron fármacos que coincidan con "{searchTerm}".
-            </p>
-            <p className="text-slate-500">
-              Prueba buscando por nombre genérico (ej. Rocuronio), grupo terapéutico (ej. Opioides) o indicación clínica (ej. Inducción, ISR, Reversión).
+              {t('vadNoResults')} ({searchTerm})
             </p>
             <button
               onClick={() => {
@@ -527,7 +527,7 @@ export const VademecumModule: React.FC = () => {
               }}
               className="px-4 py-2 rounded-xl bg-cyan-900/60 hover:bg-cyan-800/80 text-cyan-200 text-xs font-black border border-cyan-600/50 cursor-pointer transition-all"
             >
-              Restablecer Diccionario
+              {translateVademecumCategory('Todas', lang)} ({VADEMECUM_DRUGS.length})
             </button>
           </div>
         ) : (
@@ -589,14 +589,14 @@ export const VademecumModule: React.FC = () => {
                 {isExpanded && (
                   <div className="p-4 border-t border-slate-800 bg-slate-950/60 space-y-4 text-xs leading-relaxed animate-in fade-in duration-200">
                     {/* Clasificación */}
-                    <div>
-                      <strong className="text-cyan-300 block mb-0.5 font-bold">🧬 Clasificación Farmacológica:</strong>
-                      <p className="text-slate-300">{drug.clasificacion}</p>
-                    </div>
+                      <div>
+                        <strong className="text-cyan-300 block mb-0.5 font-bold">🧬 {t('vadCategoryLabel')}:</strong>
+                        <p className="text-slate-300">{drug.clasificacion}</p>
+                      </div>
 
                     {/* Mecanismo */}
                     <div>
-                      <strong className="text-cyan-300 block mb-0.5 font-bold">🎯 Mecanismo de Acción Detallado:</strong>
+                      <strong className="text-cyan-300 block mb-0.5 font-bold">🎯 {t('vadMechanismLabel')}</strong>
                       <p className="text-slate-300 leading-relaxed">{drug.mecanismo}</p>
                     </div>
 
@@ -604,25 +604,25 @@ export const VademecumModule: React.FC = () => {
                     {drug.farmacocinetica && (
                       <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800 space-y-1.5 text-slate-200">
                         <strong className="text-cyan-400 block font-black text-[11px] mb-1">
-                          ⏱️ Perfil Farmacocinético:
+                          ⏱️ {t('vadPkLabel')}
                         </strong>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                           <div>
-                            <span className="text-slate-400 font-semibold">Inicio de Acción:</span>{' '}
+                            <span className="text-slate-400 font-semibold">Onset:</span>{' '}
                             <span className="text-white font-medium">{drug.farmacocinetica.inicio}</span>
                           </div>
                           {drug.farmacocinetica.pico && (
                             <div>
-                              <span className="text-slate-400 font-semibold">Efecto Pico:</span>{' '}
+                              <span className="text-slate-400 font-semibold">Peak:</span>{' '}
                               <span className="text-white font-medium">{drug.farmacocinetica.pico}</span>
                             </div>
                           )}
                           <div>
-                            <span className="text-slate-400 font-semibold">Duración de Efecto:</span>{' '}
+                            <span className="text-slate-400 font-semibold">Duration:</span>{' '}
                             <span className="text-white font-medium">{drug.farmacocinetica.duracion}</span>
                           </div>
                           <div>
-                            <span className="text-slate-400 font-semibold">Metabolismo / Aclaramiento:</span>{' '}
+                            <span className="text-slate-400 font-semibold">Metabolism:</span>{' '}
                             <span className="text-white font-medium">{drug.farmacocinetica.metabolismo}</span>
                           </div>
                         </div>
@@ -633,7 +633,7 @@ export const VademecumModule: React.FC = () => {
                     {drug.esquemasDosis && drug.esquemasDosis.length > 0 && (
                       <div className="space-y-2">
                         <strong className="text-indigo-300 block font-black text-xs">
-                          💉 Esquemas de Dosificación por Indicación Clínica:
+                          💉 {t('vadDosingLabel')}
                         </strong>
                         <div className="grid grid-cols-1 gap-2">
                           {drug.esquemasDosis.map((esquema, idx) => (
@@ -646,12 +646,12 @@ export const VademecumModule: React.FC = () => {
                                   • {esquema.indicacion}
                                 </span>
                                 {esquema.via && (
-                                  <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-indigo-900/90 text-indigo-300 border border-indigo-700/60">
-                                    Vía {esquema.via}
+                                  <span className="notranslate text-[10px] font-black px-2 py-0.5 rounded-md bg-indigo-900/90 text-indigo-300 border border-indigo-700/60">
+                                    {esquema.via}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-sm font-black text-cyan-300 font-mono">
+                              <div className="notranslate text-sm font-black text-cyan-300 font-mono">
                                 {esquema.dosis}
                               </div>
                               {esquema.notas && (
@@ -669,7 +669,7 @@ export const VademecumModule: React.FC = () => {
                     {drug.efectosOrganicos && (
                       <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80 space-y-1.5 text-[11px]">
                         <strong className="text-cyan-400 block font-black mb-1">
-                          🫀 Efectos sobre Sistemas Orgánicos:
+                          🫀 {t('vadOrganEffectsLabel')}
                         </strong>
                         {drug.efectosOrganicos.cardiovascular && (
                           <p className="text-slate-300">
@@ -678,17 +678,17 @@ export const VademecumModule: React.FC = () => {
                         )}
                         {drug.efectosOrganicos.respiratorio && (
                           <p className="text-slate-300">
-                            <strong className="text-blue-300">Respiratorio:</strong> {drug.efectosOrganicos.respiratorio}
+                            <strong className="text-blue-300">Respiratorio / Airway:</strong> {drug.efectosOrganicos.respiratorio}
                           </p>
                         )}
                         {drug.efectosOrganicos.snc && (
                           <p className="text-slate-300">
-                            <strong className="text-purple-300">SNC / Neuro:</strong> {drug.efectosOrganicos.snc}
+                            <strong className="text-purple-300">SNC / CNS:</strong> {drug.efectosOrganicos.snc}
                           </p>
                         )}
                         {drug.efectosOrganicos.otros && (
                           <p className="text-slate-300">
-                            <strong className="text-emerald-300">Otros Órganos:</strong> {drug.efectosOrganicos.otros}
+                            <strong className="text-emerald-300">Systemic:</strong> {drug.efectosOrganicos.otros}
                           </p>
                         )}
                       </div>
@@ -697,7 +697,7 @@ export const VademecumModule: React.FC = () => {
                     {/* Perla Clínica */}
                     <div className="bg-indigo-950/50 border-l-4 border-indigo-500 p-3 rounded-r-xl text-indigo-100">
                       <strong className="text-cyan-300 flex items-center gap-1.5 mb-1 font-extrabold">
-                        <Sparkles className="w-4 h-4 text-cyan-400" /> Perla Clínica Fundamental
+                        <Sparkles className="w-4 h-4 text-cyan-400" /> {t('vadPearlLabel')}
                       </strong>
                       <p className="text-slate-200">{drug.perlaClinica}</p>
                     </div>
@@ -706,7 +706,7 @@ export const VademecumModule: React.FC = () => {
                     {drug.precaucion && (
                       <div className="bg-rose-950/40 border-l-4 border-rose-500 p-3 rounded-r-xl text-rose-200">
                         <strong className="text-rose-300 flex items-center gap-1.5 mb-1 font-extrabold">
-                          <ShieldAlert className="w-4 h-4 text-rose-400" /> Precaución Especial & Toxicidad
+                          <ShieldAlert className="w-4 h-4 text-rose-400" /> {t('vadCautionLabel')}
                         </strong>
                         <p>{drug.precaucion}</p>
                       </div>
@@ -715,7 +715,7 @@ export const VademecumModule: React.FC = () => {
                     {/* Bibliografía */}
                     {drug.bibliografia && (
                       <div className="text-[10px] text-slate-500 italic pt-1 border-t border-slate-800/60">
-                        📚 Referencias Académicas: {drug.bibliografia}
+                        📚 {t('vadRefsLabel')} {drug.bibliografia}
                       </div>
                     )}
                   </div>

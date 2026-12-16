@@ -34,13 +34,16 @@ import { ElitePreanesthesiaModule } from './components/preanesthesia/ElitePreane
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { AdminBillingEditorModal } from './components/AdminBillingEditorModal';
 import { ModuleShortcutModal } from './components/ModuleShortcutModal';
+import { PrivacyAndLegalModal } from './components/PrivacyAndLegalModal';
 import { AppThemeMode, getActiveTheme, THEME_OPTIONS } from './lib/themeService';
 import { requestPushPermissionAndSubscribe } from './lib/pushNotificationService';
-import { isUserEliteActive } from './lib/userRegistrationService';
+import { isUserEliteActive, isUserRegistered, autoRestoreRegistrationAsync, flushPendingProfileSync, refreshUserEliteStatusFromCloud } from './lib/userRegistrationService';
 import { EliteAccessGate } from './components/EliteAccessGate';
 import { ModuleErrorBoundary } from './components/ErrorBoundary';
+import { useTranslation } from './lib/i18nService';
 
 export default function App() {
+  const { t } = useTranslation();
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateRegistration, setUpdateRegistration] = useState<ServiceWorkerRegistration | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -53,6 +56,16 @@ export default function App() {
   const [showThemeModal, setShowThemeModal] = useState(false);
   const [showAdminBillingModal, setShowAdminBillingModal] = useState(false);
   const [showModuleShortcutModal, setShowModuleShortcutModal] = useState(false);
+  const [showPrivacyModal, setShowPrivacyModal] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = new URLSearchParams(window.location.search);
+    return (
+      window.location.pathname === '/privacidad' ||
+      p.get('tab') === 'privacidad' ||
+      p.get('privacidad') === '1'
+    );
+  });
+  const [privacyModalSection, setPrivacyModalSection] = useState<'privacidad' | 'legal' | 'datos'>('privacidad');
   const [initialShortcutKey, setInitialShortcutKey] = useState<string>('preanesthesia');
   const [activeShortcutNotice, setActiveShortcutNotice] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
@@ -157,6 +170,16 @@ export default function App() {
       setShowModuleShortcutModal(true);
     };
 
+    const handleOpenPrivacyModal = (e: any) => {
+      const sec = e?.detail?.section;
+      if (sec === 'privacidad' || sec === 'legal' || sec === 'datos') {
+        setPrivacyModalSection(sec);
+      } else {
+        setPrivacyModalSection('privacidad');
+      }
+      setShowPrivacyModal(true);
+    };
+
     window.addEventListener('anestesiapro_open_user_registration', handleOpenRegistration);
     window.addEventListener('anestesiapro_open_registration_modal', handleOpenRegistration);
     window.addEventListener('anestesiapro_open_plan_elite_modal', handleOpenPlanElite);
@@ -169,6 +192,7 @@ export default function App() {
     window.addEventListener('anestesiapro_open_admin_billing_modal', handleOpenAdminBilling);
     window.addEventListener('anestesiapro_theme_updated', handleThemeUpdated);
     window.addEventListener('anestesiapro_open_module_shortcuts', handleOpenShortcutModal);
+    window.addEventListener('anestesiapro_open_privacy_modal', handleOpenPrivacyModal);
 
     return () => {
       window.removeEventListener('anestesiapro_open_user_registration', handleOpenRegistration);
@@ -183,6 +207,7 @@ export default function App() {
       window.removeEventListener('anestesiapro_open_admin_billing_modal', handleOpenAdminBilling);
       window.removeEventListener('anestesiapro_theme_updated', handleThemeUpdated);
       window.removeEventListener('anestesiapro_open_module_shortcuts', handleOpenShortcutModal);
+      window.removeEventListener('anestesiapro_open_privacy_modal', handleOpenPrivacyModal);
     };
   }, []);
 
@@ -235,14 +260,14 @@ export default function App() {
 
     // 3. Update Apple Web App Title
     const titleMap: Record<string, string> = {
-      calc: 'Calculadoras',
-      calculadoras: 'Calculadoras',
+      calc: 'Calculadora de Inducción Anestésica',
+      calculadoras: 'Calculadora de Inducción Anestésica',
       airway: 'Vía Aérea',
       viaaerea: 'Vía Aérea',
       preanesthesia: 'Preanestesia',
       preanestesia: 'Preanestesia',
       preeclampsia: 'Preeclampsia',
-      vademecum: 'Vademécum',
+      vademecum: 'Vademécum Anestésico',
       shock: 'Shock 1:1:1',
       indiceshock: 'Shock 1:1:1'
     };
@@ -299,19 +324,23 @@ export default function App() {
     }
   });
 
-  // Sync global visit on initial app startup
+  // Sync global visit & auto-restore/sync any locally saved doctor registration on initial startup
   useEffect(() => {
     syncGlobalVisit().catch(() => {});
+    autoRestoreRegistrationAsync().catch(() => {});
   }, []);
 
-  // Track visits to active main sections
+  // Track visits to active main sections & nudge unregistered users as they explore
   useEffect(() => {
     if (activeTab) {
       recordSectionVisit(activeTab);
+      if (activeTab !== 'inicio' && !isUserRegistered()) {
+        window.dispatchEvent(new CustomEvent('anestesiapro_user_navigation_invite', { detail: { tab: activeTab } }));
+      }
     }
   }, [activeTab]);
 
-  // Track visits to Élite submodules
+  // Track visits to Élite submodules & nudge unregistered users
   useEffect(() => {
     if (eliteLabTab) {
       const eliteKeyMap: Record<string, string> = {
@@ -322,6 +351,9 @@ export default function App() {
         preanestesia: 'preanestesia_elite'
       };
       recordSectionVisit(eliteKeyMap[eliteLabTab] || eliteLabTab);
+      if (!isUserRegistered()) {
+        window.dispatchEvent(new CustomEvent('anestesiapro_user_navigation_invite', { detail: { eliteLabTab } }));
+      }
     }
   }, [eliteLabTab]);
 
@@ -343,7 +375,13 @@ export default function App() {
 
     const interval = setInterval(() => runGlobalSync(false), 60000);
 
-    const onFocusOrOnline = () => runGlobalSync(false);
+    const onFocusOrOnline = () => {
+      runGlobalSync(false);
+      flushPendingProfileSync().catch(() => {});
+      if (isUserRegistered() && !isUserEliteActive()) {
+        refreshUserEliteStatusFromCloud(false).catch(() => {});
+      }
+    };
     const onNewPublish = () => runGlobalSync(true);
 
     window.addEventListener('focus', onFocusOrOnline);
@@ -409,21 +447,21 @@ export default function App() {
               <Sparkles className="w-4 h-4" />
             </span>
             <span>
-              <strong>¡Nueva versión clínica disponible!</strong> Se han actualizado infografías, atlas anatómico y protocolos offline.
+              <strong>{t('updateBannerTitle')}</strong> {t('updateBannerDesc')}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={handleApplyUpdate}
               disabled={isUpdating}
-              className="bg-slate-950 hover:bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg shadow-md transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-h-[40px] bg-slate-950 hover:bg-slate-900 text-white font-bold px-3.5 py-1.5 rounded-lg shadow-md transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isUpdating ? 'animate-spin' : ''}`} />
-              <span>{isUpdating ? 'Actualizando...' : 'Actualizar ahora'}</span>
+              <span>{isUpdating ? t('updateBannerUpdating') : t('updateBannerAction')}</span>
             </button>
             <button
               onClick={() => setUpdateAvailable(false)}
-              className="p-1 hover:bg-black/10 rounded-md text-slate-900 transition-colors"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center hover:bg-black/10 rounded-md text-slate-900 transition-colors cursor-pointer"
               title="Cerrar aviso"
             >
               <X className="w-4 h-4" />
@@ -501,6 +539,10 @@ export default function App() {
         onOpenDeveloperModal={() => setShowDeveloperModal(true)}
         onOpenContactModal={() => setShowContactModal(true)}
         onOpenShareModal={() => setShowShareModal(true)}
+        onOpenPrivacyModal={(sec = 'privacidad') => {
+          setPrivacyModalSection(sec);
+          setShowPrivacyModal(true);
+        }}
       />
 
       {/* Developer Showcase Profile Modal */}
@@ -579,6 +621,15 @@ export default function App() {
         />
       )}
 
+      {/* Privacy Policy, Medical Disclaimer & Data Deletion Modal */}
+      {showPrivacyModal && (
+        <PrivacyAndLegalModal
+          isOpen={showPrivacyModal}
+          initialSection={privacyModalSection}
+          onClose={() => setShowPrivacyModal(false)}
+        />
+      )}
+
       {/* Standalone Fullscreen Modal View for Élite Modules (NO extra administrative ribbons/headers) */}
       {eliteLabTab && (
         <div className="fixed inset-0 z-50 bg-slate-950 overflow-y-auto">
@@ -591,16 +642,16 @@ export default function App() {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-black uppercase tracking-wider bg-amber-400 text-slate-950 px-2 py-0.2 rounded font-mono">
-                    MÓDULO ÉLITE
+                    {t('eliteModuleBadge')}
                   </span>
                 </div>
                 <h3 className="font-extrabold text-xs sm:text-sm text-white">
                   {
-                    eliteLabTab === 'simulador' ? 'Simulador de Casos Clínicos & Monitor Virtual' :
-                    eliteLabTab === 'traductor' ? 'Traduce y Resume con IA • Análisis & Traducción Fiel' :
-                    eliteLabTab === 'crisis' ? 'Crisis Intraoperatorias & Checklists de Rescate' :
-                    eliteLabTab === 'calculadoras' ? 'Calculadoras Médicas Avanzadas (TIVA / TCI & Vasoactivos)' :
-                    eliteLabTab === 'preanestesia' ? 'Preanestesia & Membretes Hospitalarios en PDF' : 'Módulo Élite'
+                    eliteLabTab === 'simulador' ? t('eliteTitleSimulador') :
+                    eliteLabTab === 'traductor' ? t('eliteTitleTraductor') :
+                    eliteLabTab === 'crisis' ? t('eliteTitleCrisis') :
+                    eliteLabTab === 'calculadoras' ? t('eliteTitleCalculadoras') :
+                    eliteLabTab === 'preanestesia' ? t('eliteTitlePreanestesia') : t('eliteModuleBadge')
                   }
                 </h3>
               </div>
@@ -608,9 +659,9 @@ export default function App() {
             
             <button
               onClick={() => setEliteLabTab(null)}
-              className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-black rounded-xl border border-slate-700 cursor-pointer transition-all hover:text-white shrink-0 active:scale-95"
+              className="min-h-[40px] px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-black rounded-xl border border-slate-700 cursor-pointer transition-all hover:text-white shrink-0 active:scale-95"
             >
-              ✕ Volver al Menú
+              {t('eliteBackToMenu')}
             </button>
           </div>
 
@@ -621,22 +672,22 @@ export default function App() {
                 onClose={() => setEliteLabTab(null)} 
                 onUnlocked={() => setEliteAccessVersion(v => v + 1)}
                 moduleTitle={
-                  eliteLabTab === 'simulador' ? 'Simulador de Casos Clínicos' :
-                  eliteLabTab === 'traductor' ? 'Traductor y Resumen IA' :
-                  eliteLabTab === 'crisis' ? 'Crisis Intraoperatorias' :
-                  eliteLabTab === 'calculadoras' ? 'Calculadoras Médicas Avanzadas' :
-                  'Preanestesia Élite & Membretes'
+                  eliteLabTab === 'simulador' ? t('cardSimTitle') :
+                  eliteLabTab === 'traductor' ? t('cardTransTitle') :
+                  eliteLabTab === 'crisis' ? t('cardCrisisTitle') :
+                  eliteLabTab === 'calculadoras' ? t('cardEliteCalcTitle') :
+                  t('cardElitePreTitle')
                 }
               />
             ) : (
               <ModuleErrorBoundary
                 key={`${eliteLabTab}-${eliteAccessVersion}`}
                 moduleName={
-                  eliteLabTab === 'simulador' ? 'Simulador de Casos Clínicos' :
-                  eliteLabTab === 'traductor' ? 'Traductor y Resumen IA' :
-                  eliteLabTab === 'crisis' ? 'Crisis Intraoperatorias' :
-                  eliteLabTab === 'calculadoras' ? 'Calculadoras Médicas Avanzadas' :
-                  'Preanestesia Élite & Membretes'
+                  eliteLabTab === 'simulador' ? t('cardSimTitle') :
+                  eliteLabTab === 'traductor' ? t('cardTransTitle') :
+                  eliteLabTab === 'crisis' ? t('cardCrisisTitle') :
+                  eliteLabTab === 'calculadoras' ? t('cardEliteCalcTitle') :
+                  t('cardElitePreTitle')
                 }
               >
                 {eliteLabTab === 'simulador' && <EliteLabModule initialTab="simulador" />}
@@ -659,10 +710,10 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-black text-cyan-200 truncate">
-                📲 Acceso Directo: {activeShortcutNotice === 'preanesthesia' ? 'Preanestesia' : activeShortcutNotice}
+                {t('shortcutBannerPrefix')} {activeShortcutNotice === 'preanesthesia' ? t('navPreanestesia') : activeShortcutNotice}
               </p>
               <p className="text-[11px] text-slate-300 leading-tight">
-                Para guardarlo en tu pantalla: toca <strong>⋮</strong> o <strong>⎋</strong> y selecciona <em>"Agregar a pantalla principal"</em>.
+                {t('shortcutBannerDesc')}
               </p>
             </div>
           </div>
@@ -672,13 +723,13 @@ export default function App() {
                 setInitialShortcutKey(activeShortcutNotice);
                 setShowModuleShortcutModal(true);
               }}
-              className="px-2.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black rounded-lg transition-all cursor-pointer shadow"
+              className="min-h-[40px] px-3 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black rounded-lg transition-all cursor-pointer shadow"
             >
-              Guía
+              {t('shortcutBannerGuide')}
             </button>
             <button
               onClick={() => setActiveShortcutNotice(null)}
-              className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-all cursor-pointer"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-all cursor-pointer"
               title="Cerrar aviso"
             >
               <X className="w-4 h-4" />

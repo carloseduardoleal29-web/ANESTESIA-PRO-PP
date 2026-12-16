@@ -1,9 +1,28 @@
-import React, { useState } from 'react';
-import { 
-  Lock, Crown, Sparkles, ShieldCheck, KeyRound, ArrowRight, MessageCircle, 
-  CheckCircle2, Calculator, ShieldAlert, Monitor, Brain, FileText, Stethoscope, AlertTriangle
+import React, { useState, useEffect } from 'react';
+import {
+  Lock,
+  Crown,
+  ShieldCheck,
+  KeyRound,
+  ArrowRight,
+  CheckCircle2,
+  Calculator,
+  ShieldAlert,
+  Monitor,
+  Brain,
+  AlertTriangle,
+  Mail,
+  RefreshCw,
+  UserCheck,
+  MessageCircle
 } from 'lucide-react';
-import { activateUserEliteWithCode, getStoredUserProfile } from '../lib/userRegistrationService';
+import {
+  activateUserEliteWithCode,
+  getStoredUserProfile,
+  refreshUserEliteStatusFromCloud,
+  RegisteredUser
+} from '../lib/userRegistrationService';
+import { useTranslation } from '../lib/i18nService';
 
 interface EliteAccessGateProps {
   onClose?: () => void;
@@ -14,12 +33,44 @@ interface EliteAccessGateProps {
 export const EliteAccessGate: React.FC<EliteAccessGateProps> = ({
   onClose,
   onUnlocked,
-  moduleTitle = 'Módulo Élite PRO'
+  moduleTitle = 'Elite PRO'
 }) => {
+  const { t } = useTranslation();
+  const [userProfile, setUserProfile] = useState<RegisteredUser | null>(() => getStoredUserProfile());
   const [inputCode, setInputCode] = useState<string>('');
   const [codeError, setCodeError] = useState<string | null>(null);
   const [codeSuccess, setCodeSuccess] = useState<string | null>(null);
-  const [userProfile] = useState(() => getStoredUserProfile());
+  const [checkingCloud, setCheckingCloud] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onProfileUpdated = () => {
+      setUserProfile(getStoredUserProfile());
+    };
+    window.addEventListener('anestesiapro_user_profile_updated', onProfileUpdated);
+    return () => window.removeEventListener('anestesiapro_user_profile_updated', onProfileUpdated);
+  }, []);
+
+  const isRegistered = Boolean(userProfile && userProfile.fullName && userProfile.fullName.trim().length >= 3);
+
+  const handleVerifyCloudLicense = async () => {
+    setCheckingCloud(true);
+    setCodeError(null);
+    setCodeSuccess(null);
+    try {
+      const res = await refreshUserEliteStatusFromCloud(true);
+      if (res.user) setUserProfile(res.user);
+      if (res.isElite) {
+        setCodeSuccess(res.message);
+        setTimeout(() => {
+          if (onUnlocked) onUnlocked();
+        }, 700);
+      } else {
+        setCodeError(res.message);
+      }
+    } finally {
+      setCheckingCloud(false);
+    }
+  };
 
   const handleApplyCode = (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,7 +83,7 @@ export const EliteAccessGate: React.FC<EliteAccessGateProps> = ({
       setTimeout(() => {
         if (onUnlocked) onUnlocked();
         else window.location.reload();
-      }, 1200);
+      }, 900);
     } else {
       setCodeError(result.message);
     }
@@ -42,27 +93,35 @@ export const EliteAccessGate: React.FC<EliteAccessGateProps> = ({
     window.dispatchEvent(new CustomEvent('anestesiapro_open_plan_elite_modal'));
   };
 
-  const handleWhatsAppContact = () => {
-    const doctorName = userProfile?.fullName || 'Colega Anestesiólogo';
-    const msg = encodeURIComponent(
-      `Hola Dr. Carlos Leal 👋. Soy el ${doctorName}. Deseo solicitar el desbloqueo/activación de mi Plan Élite PRO en AnestesiaPro para acceder a los módulos de Calculadoras Avanzadas, Crisis, Simulador y Tradución IA.`
-    );
-    window.open(`https://wa.me/584147226803?text=${msg}`, '_blank');
+  const handleOpenRegistration = () => {
+    window.dispatchEvent(new CustomEvent('anestesiapro_open_user_registration'));
   };
 
+  const whatsappRequestHref = `https://wa.me/584243291438?text=${encodeURIComponent(
+    isRegistered
+      ? `Hola Dr. Carlos Leal, deseo activar el Plan Élite (Mensual, Trimestral o Anual) para acceder a "${moduleTitle}" en AnestesiaPro.\n\n👤 *Mis datos:*\n• Nombre: ${userProfile?.fullName}\n• Cédula / ID: ${userProfile?.idNumber || 'Pendiente'}\n• Correo: ${userProfile?.email || 'Pendiente'}`
+      : `Hola Dr. Carlos Leal, deseo información sobre los planes del Plan Élite (Mensual, Trimestral o Anual) para acceder a "${moduleTitle}" en AnestesiaPro.`
+  )}`;
+
+  const supportMailHref = isRegistered
+    ? `mailto:carloseduardoleal29@gmail.com?subject=${encodeURIComponent(
+        `Solicitud de Licencia Institucional AnestesiaPro - ${userProfile?.fullName}`
+      )}&body=${encodeURIComponent(
+        `Estimado Dr. Carlos Leal,\n\nSolicito información sobre los planes Élite (Mensual, Trimestral o Anual) para mi cuenta registrada:\n• Nombre: ${userProfile?.fullName}\n• Cédula / ID: ${userProfile?.idNumber || 'N/A'}\n• Correo: ${userProfile?.email || 'N/A'}\n\nSaludos.`
+      )}`
+    : 'mailto:carloseduardoleal29@gmail.com?subject=Planes%20Elite%20AnestesiaPro';
+
   return (
-    <div className="min-h-[75vh] w-full flex items-center justify-center p-3 sm:p-6 bg-slate-950 text-white rounded-3xl border border-amber-500/40 shadow-2xl relative overflow-hidden my-4 animate-fade-in">
-      {/* Background glow ambient effects */}
+    <div className="min-h-[70vh] w-full flex items-center justify-center p-3 sm:p-6 bg-slate-950 text-white rounded-3xl border border-amber-500/40 shadow-2xl relative overflow-hidden my-3 animate-fade-in">
       <div className="absolute top-0 right-0 -mt-10 -mr-10 w-72 h-72 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-0 left-0 -mb-10 -ml-10 w-72 h-72 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="max-w-3xl w-full space-y-6 relative z-10 text-center">
-        
+      <div className="max-w-3xl w-full space-y-5 relative z-10 text-center">
         {/* Header Icon Badge */}
         <div className="inline-flex items-center justify-center p-4 bg-gradient-to-br from-amber-500/20 via-slate-900 to-amber-950/60 rounded-3xl border-2 border-amber-400 shadow-xl ring-4 ring-amber-400/20 mx-auto">
           <div className="relative">
-            <Crown className="w-12 h-12 text-amber-400 animate-pulse" />
-            <Lock className="w-6 h-6 text-rose-400 absolute -bottom-1 -right-1 bg-slate-950 rounded-full p-0.5 border border-rose-500" />
+            <Crown className="w-11 h-11 text-amber-400" />
+            <Lock className="w-5 h-5 text-rose-400 absolute -bottom-1 -right-1 bg-slate-950 rounded-full p-0.5 border border-rose-500" />
           </div>
         </div>
 
@@ -70,141 +129,180 @@ export const EliteAccessGate: React.FC<EliteAccessGateProps> = ({
         <div className="space-y-2">
           <div className="inline-flex items-center gap-1.5 bg-amber-400/20 text-amber-300 border border-amber-400/40 text-xs font-black px-3.5 py-1 rounded-full uppercase tracking-wider">
             <ShieldCheck className="w-4 h-4 text-amber-400" />
-            <span>ACCESO EXCLUSIVO ÉLITE PRO</span>
+            <span>{t('eliteGateBadge')}</span>
           </div>
-          <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-            {moduleTitle} Bloqueado
+          <h2 className="text-xl sm:text-3xl font-black text-white tracking-tight">
+            {moduleTitle}
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto leading-relaxed font-medium">
-            Este módulo clínico de alta precisión requiere la <strong className="text-amber-300">Activación del Plan Élite PRO</strong> otorgada por el <strong className="text-white">Dr. Carlos Leal (Autor)</strong>.
+            {t('eliteGateDesc')}
           </p>
         </div>
 
-        {/* What's Included in Plan Élite Grid */}
+        {/* What's Included Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-inner">
           <div className="flex items-start gap-2.5">
             <Calculator className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
             <div>
-              <h4 className="text-xs font-extrabold text-amber-300">Calculadoras Médicas Avanzadas</h4>
-              <p className="text-[11px] text-slate-400">TIVA / TCI, infusiones vasoactivas en µg/kg/min, MABL/sangre, pediatría y conversor.</p>
+              <h4 className="text-xs sm:text-sm font-extrabold text-amber-300">{t('cardEliteCalcTitle')}</h4>
+              <p className="text-xs text-slate-300">{t('cardEliteCalcDesc')}</p>
             </div>
           </div>
 
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
             <div>
-              <h4 className="text-xs font-extrabold text-rose-300">Crisis Intraoperatorias & Checklists</h4>
-              <p className="text-[11px] text-slate-400">Algoritmos interactivos de paro en quirófano, HM, LAST, anafilaxia y laringoespasmo.</p>
+              <h4 className="text-xs sm:text-sm font-extrabold text-rose-300">{t('cardCrisisTitle')}</h4>
+              <p className="text-xs text-slate-300">{t('cardCrisisDesc')}</p>
             </div>
           </div>
 
           <div className="flex items-start gap-2.5">
             <Monitor className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
             <div>
-              <h4 className="text-xs font-extrabold text-cyan-300">Simulador con Monitor Quirúrgico</h4>
-              <p className="text-[11px] text-slate-400">Casos clínicos complejos con trazados ECG, SpO2 y Capnografía en tiempo real.</p>
+              <h4 className="text-xs sm:text-sm font-extrabold text-cyan-300">{t('cardSimTitle')}</h4>
+              <p className="text-xs text-slate-300">{t('cardSimDesc')}</p>
             </div>
           </div>
 
           <div className="flex items-start gap-2.5">
             <Brain className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
             <div>
-              <h4 className="text-xs font-extrabold text-purple-300">Traductor & Resumen IA</h4>
-              <p className="text-[11px] text-slate-400">Análisis crítico e IA fiel para artículos de PubMed, NEJM y BJA.</p>
+              <h4 className="text-xs sm:text-sm font-extrabold text-purple-300">{t('cardTransTitle')}</h4>
+              <p className="text-xs text-slate-300">{t('cardTransDesc')}</p>
             </div>
           </div>
         </div>
 
-        {/* Input Activation Code Form */}
-        <form onSubmit={handleApplyCode} className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3">
-          <label htmlFor="activation-code-input" className="block text-xs font-black text-amber-300 flex items-center justify-center gap-1.5">
-            <KeyRound className="w-4 h-4 text-amber-400" />
-            <span>¿Tienes una Licencia o Código de Activación?</span>
-          </label>
-          <div className="flex flex-col sm:flex-row gap-2 max-w-md mx-auto">
-            <input
-              id="activation-code-input"
-              type="text"
-              value={inputCode}
-              onChange={(e) => setInputCode(e.target.value)}
-              placeholder="Ingresa tu Código o PIN (ej: 2534)"
-              className="flex-1 bg-slate-950 border border-slate-700 text-white placeholder-slate-500 px-4 py-2.5 rounded-xl text-xs font-mono font-bold focus:border-amber-400 focus:outline-none uppercase tracking-wider text-center sm:text-left"
-            />
-            <button
-              type="submit"
-              className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs px-5 py-2.5 rounded-xl shadow-lg transition-all active:scale-95 cursor-pointer shrink-0 flex items-center justify-center gap-1.5"
-            >
-              <span>Desbloquear</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Quick One-Tap Author Unlock for Dr. Carlos Leal */}
-          <div className="pt-2 border-t border-slate-800">
-            <button
-              type="button"
-              onClick={() => {
-                const res = activateUserEliteWithCode('2534');
-                setCodeSuccess(res.message);
-                setTimeout(() => {
-                  if (onUnlocked) onUnlocked();
-                }, 400);
-              }}
-              className="w-full max-w-md mx-auto bg-gradient-to-r from-amber-500/20 to-amber-600/20 hover:from-amber-500/30 hover:to-amber-600/30 text-amber-300 border border-amber-400/50 hover:border-amber-400 font-extrabold text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2"
-            >
-              <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>¿Eres el Dr. Carlos Leal? Desbloquear con PIN Autor (2534)</span>
-            </button>
-          </div>
-
-          {codeError && (
-            <p className="text-xs font-bold text-rose-400 flex items-center justify-center gap-1">
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>{codeError}</span>
-            </p>
+        {/* Cloud License Verification & Registration Step */}
+        <div className="bg-slate-900 border-2 border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3 text-left">
+          {!isRegistered ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <UserCheck className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs sm:text-sm font-black text-cyan-300">
+                    Paso 1: Registra tu Carnet Médico Gratuito
+                  </p>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Crea tu perfil con nombre, cédula y correo para poder vincular y activar tu licencia institucional.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenRegistration}
+                className="min-h-[44px] bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow transition-all cursor-pointer shrink-0 flex items-center justify-center gap-1.5"
+              >
+                <span>Registrarme Gratis</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300 block">
+                  Cuenta Vinculada
+                </span>
+                <p className="text-sm font-black text-white">{userProfile?.fullName}</p>
+                <p className="text-[11px] font-mono text-slate-300">
+                  {userProfile?.idNumber || 'Sin cédula'} &bull; {userProfile?.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleVerifyCloudLicense}
+                disabled={checkingCloud}
+                className="min-h-[44px] bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-slate-950 font-black text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-lg transition-all active:scale-95 cursor-pointer disabled:opacity-60 shrink-0 flex items-center justify-center gap-2"
+              >
+                <RefreshCw className={`w-4 h-4 ${checkingCloud ? 'animate-spin' : ''}`} />
+                <span>{checkingCloud ? 'Verificando...' : 'Verificar mi Licencia'}</span>
+              </button>
+            </div>
           )}
 
-          {codeSuccess && (
-            <p className="text-xs font-bold text-emerald-400 flex items-center justify-center gap-1">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{codeSuccess}</span>
-            </p>
-          )}
-        </form>
+          {/* Author PIN / Institutional Code */}
+          <form onSubmit={handleApplyCode} className="pt-3 border-t border-slate-800 space-y-2.5">
+            <label htmlFor="activation-code-input" className="block text-xs font-bold text-slate-300 flex items-center gap-1.5">
+              <KeyRound className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{t('eliteGateCodeLabel')}</span>
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="activation-code-input"
+                type="text"
+                value={inputCode}
+                onChange={(e) => setInputCode(e.target.value)}
+                placeholder={t('eliteGateCodePlaceholder')}
+                className="flex-1 min-h-[42px] bg-slate-950 border border-slate-700 text-white placeholder-slate-500 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-mono font-bold focus:border-amber-400 focus:outline-none uppercase tracking-wider"
+              />
+              <button
+                type="submit"
+                className="min-h-[42px] bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-black text-xs sm:text-sm px-5 py-2 rounded-xl transition-all active:scale-95 cursor-pointer shrink-0 flex items-center justify-center gap-1.5"
+              >
+                <span>{t('eliteGateActivate')}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {codeError && (
+              <p className="text-xs sm:text-sm font-bold text-rose-400 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{codeError}</span>
+              </p>
+            )}
+
+            {codeSuccess && (
+              <p className="text-xs sm:text-sm font-bold text-emerald-400 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{codeSuccess}</span>
+              </p>
+            )}
+          </form>
+        </div>
 
         {/* Action Buttons */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={handleWhatsAppContact}
-            className="w-full sm:w-auto bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs px-5 py-3 rounded-2xl shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
-          >
-            <MessageCircle className="w-4 h-4 fill-current" />
-            <span>Solicitar Desbloqueo Directo al Dr. Carlos Leal</span>
-          </button>
-
+        <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-2.5 pt-1">
           <button
             type="button"
             onClick={handleOpenPlanEliteModal}
-            className="w-full sm:w-auto bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-black text-xs px-5 py-3 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
+            className="min-h-[44px] w-full sm:w-auto bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-black text-xs sm:text-sm px-5 py-3 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
           >
             <Crown className="w-4 h-4 text-amber-400" />
-            <span>Ver Planes y Tarifas de Suscripción</span>
+            <span>Ver Planes (Mensual / Trimestral / Anual)</span>
           </button>
+
+          <a
+            href={whatsappRequestHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[44px] w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm px-5 py-3 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>Solicitar por WhatsApp</span>
+          </a>
+
+          <a
+            href={supportMailHref}
+            className="min-h-[44px] w-full sm:w-auto bg-cyan-950 hover:bg-cyan-900 text-cyan-200 border border-cyan-500/40 font-bold text-xs sm:text-sm px-5 py-3 rounded-2xl flex items-center justify-center gap-2 transition-all"
+          >
+            <Mail className="w-4 h-4" />
+            <span>{t('eliteGateSupport')}</span>
+          </a>
 
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-slate-400 font-bold text-xs px-4 py-3 rounded-2xl border border-slate-800 cursor-pointer"
+              className="min-h-[44px] w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold text-xs sm:text-sm px-5 py-3 rounded-2xl border border-slate-700 cursor-pointer"
             >
-              Cerrar
+              {t('eliteGateBack')}
             </button>
           )}
         </div>
 
-        <p className="text-[11px] text-slate-500 italic">
-          AnestesiaPro • Dr. Carlos Leal (Autor) • Control de Licencias y Plan Élite 2026
+        <p className="text-xs text-slate-500 italic">
+          AnestesiaPro &bull; Dr. Carlos Leal &bull; Suite Clínica 2026
         </p>
       </div>
     </div>

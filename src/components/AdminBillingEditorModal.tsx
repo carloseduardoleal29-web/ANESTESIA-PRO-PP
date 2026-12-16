@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { CreditCard, Save, X, Check, DollarSign, RefreshCw, Sparkles, Building2, Phone, Mail, User, KeyRound } from 'lucide-react';
+import { CreditCard, Save, X, Check, Copy } from 'lucide-react';
 import { CustomBillingConfig, getBillingConfig, saveBillingConfig } from '../lib/billingService';
 
 interface Props {
@@ -10,11 +10,13 @@ interface Props {
 export const AdminBillingEditorModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [config, setConfig] = useState<CustomBillingConfig>(() => getBillingConfig());
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [copiedMsg, setCopiedMsg] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setConfig(getBillingConfig());
       setSavedSuccess(false);
+      setCopiedMsg(false);
     }
   }, [isOpen]);
 
@@ -27,6 +29,18 @@ export const AdminBillingEditorModal: React.FC<Props> = ({ isOpen, onClose }) =>
       setSavedSuccess(false);
       onClose();
     }, 1200);
+  };
+
+  const handleCopyBillingForWhatsApp = () => {
+    saveBillingConfig(config);
+    const banksList = (config.pagoMovilBanks || []).map((b) => `${b.name} (${b.code})`).join(' / ');
+    const text = `👑 *Planes Élite — AnestesiaPro (Dr. Carlos Leal)*\n\n📅 *Membresías disponibles:*\n• Trimestral (3 Meses): $${config.price3mUSD} USD\n• Semestral (6 Meses): $${config.price6mUSD} USD\n• Anual (1 Año): $${config.price1yUSD} USD\n_(Tasa ref.: ${config.defaultExchangeRate} Bs/USD)_\n\n💳 *Datos para transferencia:*\n🇻🇪 *Pago Móvil (${banksList}):*\n• Cédula: ${config.pagoMovilCedula}\n• Teléfono: ${config.pagoMovilPhone}\n\n⚡ *Binance Pay (USDT):*\n• Correo: ${config.binanceEmail}\n• Pay ID: ${config.binancePayId}\n\n💜 *Zinli:*\n• Correo: ${config.zinliEmail}\n\n📲 Al realizar el pago, envíame tu comprobante junto a tu *Nombre y Cédula registrada en la app* para activarte el Plan Élite de inmediato.`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        setCopiedMsg(true);
+        setTimeout(() => setCopiedMsg(false), 3000);
+      }).catch(() => {});
+    }
   };
 
   return (
@@ -61,7 +75,7 @@ export const AdminBillingEditorModal: React.FC<Props> = ({ isOpen, onClose }) =>
         {savedSuccess && (
           <div className="bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 rounded-xl p-3 text-xs font-black flex items-center gap-2 animate-fadeIn">
             <Check className="w-4 h-4 text-emerald-400 stroke-[3]" />
-            <span>¡Datos de cobro actualizados con éxito! El modal de Plan Élite reflejará estos cambios inmediatamente.</span>
+            <span>¡Datos guardados! Usa «Copiar Plantilla para WhatsApp» para enviarlos por privado cuando un colega solicite su plan.</span>
           </div>
         )}
 
@@ -185,7 +199,7 @@ export const AdminBillingEditorModal: React.FC<Props> = ({ isOpen, onClose }) =>
         </div>
 
         {/* FOOTER */}
-        <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-3">
+        <div className="pt-2 border-t border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={onClose}
@@ -194,14 +208,25 @@ export const AdminBillingEditorModal: React.FC<Props> = ({ isOpen, onClose }) =>
             Cancelar
           </button>
 
-          <button
-            type="button"
-            onClick={handleSave}
-            className="px-6 py-2.5 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 hover:from-amber-300 hover:to-yellow-200 text-slate-950 font-black text-xs sm:text-sm rounded-xl shadow-lg shadow-amber-950/80 flex items-center gap-2 cursor-pointer transition-all active:scale-95"
-          >
-            <Save className="w-4 h-4 text-slate-950" />
-            <span>Guardar Mis Datos de Cobro</span>
-          </button>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyBillingForWhatsApp}
+              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+            >
+              {copiedMsg ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{copiedMsg ? '¡Copiado para WhatsApp!' : 'Copiar Plantilla para WhatsApp'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSave}
+              className="px-5 py-2.5 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 hover:from-amber-300 hover:to-yellow-200 text-slate-950 font-black text-xs sm:text-sm rounded-xl shadow-lg shadow-amber-950/80 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
+            >
+              <Save className="w-4 h-4 text-slate-950" />
+              <span>Guardar Datos</span>
+            </button>
+          </div>
         </div>
 
       </div>

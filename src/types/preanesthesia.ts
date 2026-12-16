@@ -140,7 +140,7 @@ export interface PatientPreanesthesiaRecord {
 
   // Digital Signatures & Doctor Professional Stamp
   doctorSignatureDataUrl: string | null;
-  doctorSignatureScale?: 'normal' | 'large' | 'extraLarge' | 'jumbo';
+  doctorSignatureScale?: 'small' | 'normal' | 'large' | 'extraLarge' | 'jumbo';
   doctorSignatureZoom?: number;
   doctorSignedAt: string | null;
   doctorStampDataUrl?: string | null; // Sello Profesional / Sello Húmedo Digitalizado

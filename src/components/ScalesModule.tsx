@@ -7,8 +7,10 @@ import { BromageDiagram, EvaScaleDiagram, PogoScaleDiagram } from './MedicalDiag
 import { playNotificationChime } from '../lib/statsService';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
 import { CAPRINI_FACTORS, CapriniItem, evaluateCapriniScore, CapriniAssessmentResult } from '../data/preanesthesiaCatalog';
+import { useTranslation } from '../lib/i18nService';
 
 export const ScalesModule: React.FC = () => {
+  const { t } = useTranslation();
   // All scales closed/recogidas by default per clinical UX requirement
   const [openSubmenu, setOpenSubmenu] = useState<Record<string, boolean>>({
     asaMenu: false,
@@ -237,9 +239,9 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
             <BarChart2 className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-xl font-black text-white">Escalas Usadas en Anestesiología</h2>
+            <h2 className="text-xl font-black text-white">{t('scalesTitle')}</h2>
             <p className="text-xs text-slate-400">
-              Evaluación estandarizada de estado físico (ASA), riesgo de Caprini (TEV), dolor, sedación, bloqueo motor y criterios URPA
+              {t('scalesSubtitle')}
             </p>
           </div>
         </div>
@@ -267,7 +269,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
       <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-slate-900/90 border border-slate-800 rounded-2xl text-xs shadow-sm">
         <div className="flex items-center gap-2 text-slate-300 font-medium">
           <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
-          <span>9 escalas clínicas organizadas en acordeón. Toca cualquier escala o la flecha para desplegarla.</span>
+          <span>{t('scalesSubtitle')}</span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button
@@ -277,10 +279,9 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
                 ? 'bg-slate-800 text-slate-500'
                 : 'bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/40'
             }`}
-            title="Desplegar todas las escalas simultáneamente"
           >
             <ChevronDown className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Desplegar Todas</span>
+            <span>{t('scalesExpandAll')}</span>
           </button>
           <button
             onClick={collapseAll}
@@ -289,10 +290,9 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
                 ? 'bg-slate-800 text-slate-500'
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
             }`}
-            title="Recoger y cerrar todas las escalas"
           >
             <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
-            <span>Recoger Todas</span>
+            <span>{t('scalesCollapseAll')}</span>
           </button>
         </div>
       </div>
@@ -305,7 +305,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              🫁 Clasificación del Estado Físico ASA (ASA I - VI)
+              🫁 {t('scalesAsaTitle')}
             </span>
             <span className="bg-slate-800 text-cyan-300 text-[10px] font-bold px-2 py-0.5 rounded-md border border-slate-700">
               Estratificación Perioperatoria
@@ -364,7 +364,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              🩸 Índice de Shock (Shock Index: IS & MSI)
+              🩸 {t('scalesShockTitle')}
             </span>
             <span className="bg-rose-950 text-rose-300 border border-rose-500/40 text-[10px] font-black px-2 py-0.5 rounded-md uppercase">
               Hemorragia & Hipoperfusión
@@ -393,7 +393,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950 p-3.5 rounded-2xl border border-slate-800">
               <div>
                 <label className="block text-[11px] font-bold text-slate-400 mb-1">
-                  Frecuencia Cardíaca (FC)
+                  {t('shockHrLabel')}
                 </label>
                 <div className="flex items-center gap-1.5 bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700">
                   <input
@@ -404,13 +404,13 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
                     onChange={(e) => setFcShock(e.target.value === '' ? '' : Number(e.target.value))}
                     className="w-full bg-transparent font-black text-cyan-400 focus:outline-none"
                   />
-                  <span className="text-[10px] text-slate-500 font-bold">bpm</span>
+                  <span className="notranslate text-[10px] text-slate-500 font-bold">bpm</span>
                 </div>
               </div>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-400 mb-1">
-                  PA Sistólica (PAS)
+                  {t('shockSbpLabel')}
                 </label>
                 <div className="flex items-center gap-1.5 bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700">
                   <input
@@ -421,13 +421,13 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
                     onChange={(e) => setPasShock(e.target.value === '' ? '' : Number(e.target.value))}
                     className="w-full bg-transparent font-black text-emerald-400 focus:outline-none"
                   />
-                  <span className="text-[10px] text-slate-500 font-bold">mmHg</span>
+                  <span className="notranslate text-[10px] text-slate-500 font-bold">mmHg</span>
                 </div>
               </div>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-400 mb-1">
-                  PA Diastólica (PAD)
+                  {t('shockDbpLabel')}
                 </label>
                 <div className="flex items-center gap-1.5 bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700">
                   <input
@@ -438,7 +438,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
                     onChange={(e) => setPadShock(e.target.value === '' ? '' : Number(e.target.value))}
                     className="w-full bg-transparent font-black text-amber-400 focus:outline-none"
                   />
-                  <span className="text-[10px] text-slate-500 font-bold">mmHg</span>
+                  <span className="notranslate text-[10px] text-slate-500 font-bold">mmHg</span>
                 </div>
               </div>
             </div>
@@ -643,7 +643,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              🛡️ Escala de Caprini (Riesgo Tromboembólico Venoso - TEV)
+              🛡️ {t('scalesCapriniTitle')}
             </span>
             <span className="bg-purple-950 text-purple-300 border border-purple-500/40 text-[10px] font-black px-2 py-0.5 rounded-md uppercase">
               Tromboprofilaxis Perioperatoria
@@ -1047,7 +1047,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              📊 Escala Visual Análoga del Dolor (EVA / VAS)
+              📊 {t('scalesEvaTitle')}
             </span>
             <span className="bg-amber-950/60 text-amber-300 border border-amber-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
               Dolor Agudo (0-10)
@@ -1079,7 +1079,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              🎯 Escala POGO (Percentage of Glottic Opening)
+              🎯 {t('scalesPogoTitle')}
             </span>
             <span className="bg-cyan-950/60 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
               Apertura Glótica (0-100%)
@@ -1111,7 +1111,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              😴 Escala de Sedación de Ramsay
+              😴 {t('scalesRamsayTitle')}
             </span>
             <span className="bg-indigo-950/60 text-indigo-300 border border-indigo-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
               Sedoanalgesia (Nivel 1-6)
@@ -1168,7 +1168,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              🦵 Escala de Bloqueo Motor (Bromage)
+              🦵 {t('scalesBromageTitle')}
             </span>
             <span className="bg-emerald-950/60 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
               Bloqueo Espinal / Epidural
@@ -1200,7 +1200,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              🏥 Criterios de Aldrete Modificado (Alta de URPA)
+              🏥 {t('scalesAldreteTitle')}
             </span>
             <span className={`text-[10px] font-black px-2 py-0.5 rounded-md border ${
               totalAldrete >= 9
@@ -1334,7 +1334,7 @@ Evaluado en AnestesiaPro (Dr. Carlos Leal).`;
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-extrabold text-white group-hover:text-cyan-300 transition-colors">
-              🧠 Escala de Agitación-Sedación Richmond (RASS)
+              🧠 {t('scalesRassTitle')}
             </span>
             <span className="bg-purple-950/60 text-purple-300 border border-purple-500/40 text-[10px] font-bold px-2 py-0.5 rounded-md">
               Graduación (-5 a +4)

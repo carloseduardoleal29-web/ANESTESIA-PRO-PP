@@ -4,7 +4,7 @@ import { collection, doc, getDoc, getDocs, setDoc, query, where, orderBy, limit 
 
 const LOCAL_STORAGE_KEY = 'anestesiapro_doctor_user';
 const BACKUP_USERS_URL = '/registered_users.json';
-const USERS_COLLECTION = 'usuarios_anestesiapro';
+const USERS_COLLECTION = 'registered_users';
 const NOTIFICATIONS_COLLECTION = 'notificaciones_anestesiapro';
 const EVENTS_COLLECTION = 'eventos_anestesiapro';
 
@@ -33,7 +33,7 @@ export async function verifyCloudUserByEmail(email: string): Promise<DoctorUser 
   const cleanEmail = (email || '').trim().toLowerCase();
   if (!cleanEmail) return null;
 
-  // 1. Intentar buscar en Firestore Cloud
+  // 1. Intentar buscar en Firestore Cloud (colección canónica acotada)
   try {
     const q = query(collection(db, USERS_COLLECTION), where('email', '==', cleanEmail), limit(1));
     const snapshot = await getDocs(q);
@@ -50,7 +50,7 @@ export async function verifyCloudUserByEmail(email: string): Promise<DoctorUser 
     console.warn('Firestore query by email encountered an issue, falling back to local dataset:', e);
   }
 
-  // 2. Respaldo estático local
+  // 2. Respaldo estático local (solo perfil fundador/autor)
   try {
     const res = await fetch(BACKUP_USERS_URL);
     if (res.ok) {
@@ -58,8 +58,6 @@ export async function verifyCloudUserByEmail(email: string): Promise<DoctorUser 
       const found = users.find(u => (u.email || '').toLowerCase() === cleanEmail);
       if (found) {
         saveLocalActiveDoctor(found);
-        // Sincronizar en segundo plano a Firestore
-        syncDoctorToFirestore(found).catch(() => {});
         return found;
       }
     }
@@ -86,13 +84,8 @@ export async function syncDoctorToFirestore(user: DoctorUser): Promise<void> {
 }
 
 export async function autoRescueFromLocalStorage(): Promise<DoctorUser | null> {
-  // 1. Probar conexión inicial con Firestore
-  testConnection().catch(() => {});
-
   const local = getLocalActiveDoctor();
   if (local && local.email) {
-    // Sincronizar actualización con Firestore en background
-    syncDoctorToFirestore(local).catch(() => {});
     return local;
   }
 
@@ -144,7 +137,8 @@ export async function registerDoctorInCloud(user: DoctorUser): Promise<DoctorUse
 
 export async function getAllDoctors(): Promise<DoctorUser[]> {
   try {
-    const snapshot = await getDocs(collection(db, USERS_COLLECTION));
+    const q = query(collection(db, USERS_COLLECTION), limit(100));
+    const snapshot = await getDocs(q);
     if (!snapshot.empty) {
       const cloudUsers: DoctorUser[] = [];
       snapshot.forEach(docSnap => {
@@ -153,20 +147,7 @@ export async function getAllDoctors(): Promise<DoctorUser[]> {
       return cloudUsers;
     }
   } catch (e) {
-    console.warn('Could not fetch all doctors from Firestore, reading static fallback:', e);
-  }
-
-  // Respaldo
-  try {
-    const res = await fetch(BACKUP_USERS_URL);
-    if (res.ok) {
-      const backupUsers: DoctorUser[] = await res.json();
-      // Opcionalmente sembrar en Firestore en background
-      backupUsers.forEach(u => syncDoctorToFirestore(u).catch(() => {}));
-      return backupUsers;
-    }
-  } catch (err) {
-    console.error('Backup load failed:', err);
+    console.warn('Could not fetch all doctors from Firestore:', e);
   }
 
   return [];
@@ -174,11 +155,11 @@ export async function getAllDoctors(): Promise<DoctorUser[]> {
 
 export async function getNotifications(): Promise<any[]> {
   try {
-    const snapshot = await getDocs(collection(db, NOTIFICATIONS_COLLECTION));
+    const q = query(collection(db, NOTIFICATIONS_COLLECTION), limit(50));
+    const snapshot = await getDocs(q);
     if (!snapshot.empty) {
       const list: any[] = [];
       snapshot.forEach(d => list.push({ ...d.data(), id: d.id }));
-      // Ordenar por fecha o ID descendente
       return list.reverse();
     }
   } catch (e) {
@@ -198,7 +179,8 @@ export async function getNotifications(): Promise<any[]> {
 
 export async function getAdminEvents(): Promise<any[]> {
   try {
-    const snapshot = await getDocs(collection(db, EVENTS_COLLECTION));
+    const q = query(collection(db, EVENTS_COLLECTION), limit(80));
+    const snapshot = await getDocs(q);
     if (!snapshot.empty) {
       const list: any[] = [];
       snapshot.forEach(d => list.push({ ...d.data(), id: d.id }));

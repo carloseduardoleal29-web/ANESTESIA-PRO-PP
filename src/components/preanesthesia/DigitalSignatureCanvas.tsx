@@ -8,8 +8,8 @@ interface DigitalSignatureCanvasProps {
   initialSignatureDataUrl: string | null;
   onSaveSignature: (dataUrl: string | null) => void;
   accentColor?: string;
-  selectedScale?: 'normal' | 'large' | 'extraLarge' | 'jumbo';
-  onScaleChange?: (scale: 'normal' | 'large' | 'extraLarge' | 'jumbo') => void;
+  selectedScale?: 'small' | 'normal' | 'large' | 'extraLarge' | 'jumbo';
+  onScaleChange?: (scale: 'small' | 'normal' | 'large' | 'extraLarge' | 'jumbo') => void;
   selectedZoom?: number;
   onZoomChange?: (zoom: number) => void;
 }
@@ -17,43 +17,93 @@ interface DigitalSignatureCanvasProps {
 const SIGNATURE_STYLES = [
   {
     id: 'style1',
-    name: 'Estilo Caligráfico Cursivo',
-    font: 'italic 46px "Dancing Script", cursive',
+    name: 'Caligráfica Clásica',
+    font: 'italic 700 46px "Dancing Script", cursive',
     fontFamily: '"Dancing Script", cursive',
     fontSize: 46,
-    isItalic: true
-  },
-  {
-    id: 'style2',
-    name: 'Estilo Firma Rápida y Firme',
-    font: '700 50px "Caveat", cursive',
-    fontFamily: '"Caveat", cursive',
-    fontSize: 50,
+    isItalic: true,
     isBold: true
   },
   {
-    id: 'style3',
-    name: 'Estilo Caligrafía Tradicional',
-    font: '54px "Great Vibes", cursive',
+    id: 'style2',
+    name: 'Ejecutiva Distinguida',
+    font: '52px "Great Vibes", cursive',
     fontFamily: '"Great Vibes", cursive',
-    fontSize: 54,
-    isItalic: false
+    fontSize: 52,
+    isItalic: false,
+    isBold: false
+  },
+  {
+    id: 'style3',
+    name: 'Trazo Rápido Médico',
+    font: '700 50px "Caveat", cursive',
+    fontFamily: '"Caveat", cursive',
+    fontSize: 50,
+    isItalic: false,
+    isBold: true
   },
   {
     id: 'style4',
-    name: 'Estilo Distintivo de Autor',
-    font: '44px "Sacramento", cursive',
-    fontFamily: '"Sacramento", cursive',
-    fontSize: 44,
-    isItalic: false
+    name: 'Pincel Fino Elegante',
+    font: '48px "Alex Brush", cursive',
+    fontFamily: '"Alex Brush", cursive',
+    fontSize: 48,
+    isItalic: false,
+    isBold: false
   },
   {
     id: 'style5',
-    name: 'Estilo Quirófano Oficial',
+    name: 'Cursiva Fluida',
+    font: '50px "Allura", cursive',
+    fontFamily: '"Allura", cursive',
+    fontSize: 50,
+    isItalic: false,
+    isBold: false
+  },
+  {
+    id: 'style6',
+    name: 'Línea Fina Continua',
+    font: '48px "Sacramento", cursive',
+    fontFamily: '"Sacramento", cursive',
+    fontSize: 48,
+    isItalic: false,
+    isBold: false
+  },
+  {
+    id: 'style7',
+    name: 'Rúbrica Parisina',
+    font: '46px "Parisienne", cursive',
+    fontFamily: '"Parisienne", cursive',
+    fontSize: 46,
+    isItalic: false,
+    isBold: false
+  },
+  {
+    id: 'style8',
+    name: 'Quirófano Oficial',
     font: 'italic 46px "Playball", cursive',
     fontFamily: '"Playball", cursive',
     fontSize: 46,
-    isItalic: true
+    isItalic: true,
+    isBold: false
+  },
+  {
+    id: 'style9',
+    name: 'Rúbrica Dinámica',
+    font: '44px "Satisfy", cursive',
+    fontFamily: '"Satisfy", cursive',
+    fontSize: 44,
+    isItalic: false,
+    isBold: false
+  },
+  {
+    id: 'style10',
+    name: 'Pluma Tradicional',
+    font: '50px "Pinyon Script", cursive',
+    fontFamily: '"Pinyon Script", cursive',
+    fontSize: 50,
+    isItalic: false,
+    isBold: false
   }
 ];
 
@@ -76,18 +126,18 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   // Signature scale and zoom state
-  const [internalScale, setInternalScale] = useState<'normal' | 'large' | 'extraLarge' | 'jumbo'>(() => {
+  const [internalScale, setInternalScale] = useState<'small' | 'normal' | 'large' | 'extraLarge' | 'jumbo'>(() => {
     if (selectedScale) return selectedScale;
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('anestesiapro_doctor_signature_scale') as any;
       if (saved) return saved;
     }
-    return 'extraLarge';
+    return 'normal';
   });
 
   const currentScale = selectedScale || internalScale;
 
-  const handleScaleSelect = (scale: 'normal' | 'large' | 'extraLarge' | 'jumbo') => {
+  const handleScaleSelect = (scale: 'small' | 'normal' | 'large' | 'extraLarge' | 'jumbo') => {
     setInternalScale(scale);
     if (onScaleChange) onScaleChange(scale);
     try {
@@ -99,9 +149,9 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
     if (selectedZoom) return selectedZoom;
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('anestesiapro_doctor_signature_zoom');
-      if (saved) return Number(saved) || 115;
+      if (saved) return Number(saved) || 85;
     }
-    return 115;
+    return 85;
   });
 
   const currentZoom = selectedZoom || internalZoom;
@@ -118,7 +168,8 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
   const [signatureMode, setSignatureMode] = useState<'draw' | 'type'>('draw');
   const [typedNameInput, setTypedNameInput] = useState('');
   const [selectedStyleId, setSelectedStyleId] = useState('style1');
-  const [strokeThickness, setStrokeThickness] = useState<number>(7.5); // Grande y Legible por defecto
+  const [inkColor, setInkColor] = useState<string>('#0f172a');
+  const [strokeThickness, setStrokeThickness] = useState<number>(7.0);
 
   // Helper to crop whitespace around drawn strokes with balanced padding
   const cropCanvasWhitespace = (sourceCanvas: HTMLCanvasElement): HTMLCanvasElement => {
@@ -163,13 +214,19 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
       const cropW = Math.max(1, maxX - minX);
       const cropH = Math.max(1, maxY - minY);
 
+      // Resize if overly wide so PNG stays crisp and ultra-lightweight (< 35 KB)
+      const maxOutW = 420;
+      const ratio = cropW > maxOutW ? maxOutW / cropW : 1;
+      const outW = Math.max(1, Math.round(cropW * ratio));
+      const outH = Math.max(1, Math.round(cropH * ratio));
+
       const cropped = document.createElement('canvas');
-      cropped.width = cropW;
-      cropped.height = cropH;
+      cropped.width = outW;
+      cropped.height = outH;
       const cCtx = cropped.getContext('2d');
       if (!cCtx) return sourceCanvas;
 
-      cCtx.drawImage(sourceCanvas, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+      cCtx.drawImage(sourceCanvas, minX, minY, cropW, cropH, 0, 0, outW, outH);
       return cropped;
     } catch {
       return sourceCanvas;
@@ -236,7 +293,7 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
     ctx.lineWidth = strokeThickness;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#020617'; // Rich dark clinical ink
+    ctx.strokeStyle = inkColor;
     ctx.lineTo(coords.x, coords.y);
     ctx.stroke();
   };
@@ -259,48 +316,49 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
     setHasDrawn(false);
   };
 
-  // Helper to generate text-based signature onto canvas
-  const drawTextSignatureOnCanvas = useCallback((canvas: HTMLCanvasElement, text: string, styleId: string) => {
+  // Helper to generate text-based signature onto transparent canvas
+  const drawTextSignatureOnCanvas = useCallback((canvas: HTMLCanvasElement, text: string, styleId: string, color: string) => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Clear canvas
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Get selected style configuration
     const style = SIGNATURE_STYLES.find(s => s.id === styleId) || SIGNATURE_STYLES[0];
-
-    // White background to clear it cleanly
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    // Set font style
     const fontModifier = `${style.isItalic ? 'italic ' : ''}${style.isBold ? 'bold ' : ''}`;
-    ctx.font = `${fontModifier}${style.fontSize}px ${style.fontFamily}`;
-    ctx.fillStyle = '#0f172a'; // High contrast ink
+    let activeFontSize = style.fontSize;
+    ctx.font = `${fontModifier}${activeFontSize}px ${style.fontFamily}`;
+
+    // Scale font down cleanly if doctor name is long so it never clips
+    const maxTextWidth = canvas.width - 44;
+    while (ctx.measureText(text).width > maxTextWidth && activeFontSize > 24) {
+      activeFontSize -= 2;
+      ctx.font = `${fontModifier}${activeFontSize}px ${style.fontFamily}`;
+    }
+
+    ctx.fillStyle = color;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Draw name text
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2 - 10);
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2 - 12);
 
-    // Draw realistic handcrafted flourish line underneath the name
+    // Draw realistic calligraphic underline flourish scaled to measured text width
+    const textW = Math.min(maxTextWidth, Math.max(110, ctx.measureText(text).width * 0.78));
     ctx.beginPath();
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.2;
     ctx.lineCap = 'round';
-    
-    const startY = canvas.height / 2 + 22;
-    ctx.moveTo(canvas.width / 2 - 110, startY);
+
+    const startY = canvas.height / 2 + Math.max(16, activeFontSize * 0.44);
+    ctx.moveTo(canvas.width / 2 - textW / 2, startY);
     ctx.bezierCurveTo(
-      canvas.width / 2 - 40, startY - 4,
-      canvas.width / 2 + 40, startY + 8,
-      canvas.width / 2 + 110, startY
+      canvas.width / 2 - textW * 0.18, startY - 4,
+      canvas.width / 2 + textW * 0.18, startY + 7,
+      canvas.width / 2 + textW / 2, startY - 1
     );
     ctx.stroke();
   }, []);
 
-  const handleConfirmSignature = () => {
+  const handleConfirmSignature = async () => {
     if (signatureMode === 'draw') {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -310,20 +368,25 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
         setIsModalOpen(false);
         return;
       }
-      // Auto-crop to remove excess whitespace so the signature renders large and crisp in the PDF!
       const trimmedCanvas = cropCanvasWhitespace(canvas);
       const dataUrl = trimmedCanvas.toDataURL('image/png');
       setSignaturePreview(dataUrl);
       onSaveSignature(dataUrl);
     } else {
-      // Text auto-generate mode
       const tempCanvas = document.createElement('canvas');
-      tempCanvas.width = 460;
+      tempCanvas.width = 520;
       tempCanvas.height = 190;
-      
+
       const textToDraw = typedNameInput.trim() || 'Dr. Carlos Leal';
-      drawTextSignatureOnCanvas(tempCanvas, textToDraw, selectedStyleId);
-      
+      const style = SIGNATURE_STYLES.find(s => s.id === selectedStyleId) || SIGNATURE_STYLES[0];
+      try {
+        if (document.fonts && document.fonts.load) {
+          await document.fonts.load(`${style.isItalic ? 'italic ' : ''}${style.isBold ? 'bold ' : ''}48px ${style.fontFamily}`, textToDraw);
+        }
+      } catch {}
+
+      drawTextSignatureOnCanvas(tempCanvas, textToDraw, selectedStyleId, inkColor);
+
       const trimmedCanvas = cropCanvasWhitespace(tempCanvas);
       const dataUrl = trimmedCanvas.toDataURL('image/png');
       setSignaturePreview(dataUrl);
@@ -360,16 +423,17 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
       </div>
 
       {/* Signature Preview Box */}
-      <div className="relative bg-slate-950 rounded-xl border border-slate-800 p-2.5 min-h-[115px] flex items-center justify-center overflow-hidden">
+      <div className="relative bg-slate-950 rounded-xl border border-slate-800 p-2 min-h-[82px] flex items-center justify-center overflow-hidden">
         {signaturePreview ? (
           <div className="w-full flex flex-col items-center gap-1.5">
-            <div className="bg-white rounded-lg p-2.5 max-h-28 w-full flex items-center justify-center shadow-inner overflow-hidden">
+            <div className="bg-white rounded-lg p-2 h-20 w-full flex items-center justify-center shadow-inner overflow-hidden">
               <img
                 src={signaturePreview}
                 alt={title}
-                className="max-h-24 max-w-full object-contain transition-transform"
+                className="object-contain transition-all duration-150"
                 style={{
-                  transform: `scale(${currentScale === 'jumbo' ? 1.25 : currentScale === 'extraLarge' ? 1.15 : currentScale === 'normal' ? 0.9 : 1.05})`
+                  maxHeight: `${Math.max(20, Math.min(68, Math.round(20 + (currentZoom - 40) * 0.48)))}px`,
+                  maxWidth: `${Math.max(28, Math.min(92, Math.round(28 + (currentZoom - 40) * 0.58)))}%`
                 }}
               />
             </div>
@@ -378,7 +442,7 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
                 <span className="font-bold text-slate-300">{signerName}</span>
               )}
               <span className="font-mono text-cyan-400 bg-cyan-950/60 border border-cyan-500/30 px-2 py-0.5 rounded-full ml-auto">
-                Escala PDF: {currentScale === 'jumbo' ? 'Gigante (86mm)' : currentScale === 'extraLarge' ? 'Extra Grande (80mm)' : currentScale === 'normal' ? 'Estándar (62mm)' : 'Grande (74mm)'} ({currentZoom}%)
+                Escala PDF: {currentScale === 'small' ? 'Pequeña (24mm)' : currentScale === 'normal' ? 'Normal (34mm)' : currentScale === 'large' ? 'Grande (46mm)' : currentScale === 'extraLarge' ? 'Extra (56mm)' : 'Gigante (66mm)'} ({currentZoom}%)
               </span>
             </div>
           </div>
@@ -405,10 +469,10 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
         </div>
         <div className="grid grid-cols-4 gap-1">
           {[
-            { id: 'normal', label: 'Estándar', mm: '62mm', zoom: 90 },
-            { id: 'large', label: 'Grande', mm: '74mm', zoom: 105 },
-            { id: 'extraLarge', label: '⭐ Extra', mm: '80mm', zoom: 120 },
-            { id: 'jumbo', label: '👑 Gigante', mm: '86mm', zoom: 140 }
+            { id: 'small', label: 'Pequeña', mm: '24mm', zoom: 55 },
+            { id: 'normal', label: 'Normal', mm: '34mm', zoom: 80 },
+            { id: 'large', label: 'Grande', mm: '46mm', zoom: 100 },
+            { id: 'extraLarge', label: 'Extra', mm: '56mm', zoom: 120 }
           ].map(opt => (
             <button
               key={opt.id}
@@ -428,6 +492,19 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
               <div className="text-[8px] opacity-80">{opt.mm}</div>
             </button>
           ))}
+        </div>
+        <div className="flex items-center gap-2 pt-0.5">
+          <span className="text-[9px] uppercase font-bold text-slate-500">Ajustar:</span>
+          <input
+            type="range"
+            min="40"
+            max="140"
+            step="5"
+            value={currentZoom}
+            onChange={(e) => handleZoomSelect(Number(e.target.value))}
+            className="flex-1 accent-cyan-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+          />
+          <span className="text-[10px] font-mono font-bold text-slate-400 w-9 text-right">{currentZoom}%</span>
         </div>
       </div>
 
@@ -500,16 +577,16 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
                   Tamaño de la Firma en el PDF:
                 </span>
                 <span className="font-mono text-cyan-300 font-extrabold text-[11px] bg-cyan-950/60 px-2 py-0.5 rounded-full border border-cyan-500/30">
-                  {currentZoom}% • {currentScale === 'jumbo' ? '86 mm' : currentScale === 'extraLarge' ? '80 mm' : currentScale === 'normal' ? '62 mm' : '74 mm'}
+                  {currentZoom}% • {currentScale === 'small' ? '24 mm' : currentScale === 'normal' ? '34 mm' : currentScale === 'large' ? '46 mm' : '56 mm'}
                 </span>
               </div>
 
               <div className="grid grid-cols-4 gap-1.5">
                 {[
-                  { id: 'normal', label: 'Estándar', mm: '62 mm', zoom: 90 },
-                  { id: 'large', label: 'Grande', mm: '74 mm', zoom: 105 },
-                  { id: 'extraLarge', label: '⭐ Extra Grande', mm: '80 mm', zoom: 120 },
-                  { id: 'jumbo', label: '👑 Gigante', mm: '86 mm', zoom: 140 }
+                  { id: 'small', label: 'Pequeña', mm: '24 mm', zoom: 55 },
+                  { id: 'normal', label: 'Normal', mm: '34 mm', zoom: 80 },
+                  { id: 'large', label: 'Grande', mm: '46 mm', zoom: 100 },
+                  { id: 'extraLarge', label: 'Extra', mm: '56 mm', zoom: 120 }
                 ].map(opt => (
                   <button
                     key={opt.id}
@@ -532,17 +609,43 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
 
               {/* Slider de afinación fina del tamaño */}
               <div className="flex items-center gap-2 pt-1">
-                <span className="text-[9px] uppercase font-bold text-slate-500">Zoom fino:</span>
+                <span className="text-[9px] uppercase font-bold text-slate-500">Reducir / Ampliar:</span>
                 <input
                   type="range"
-                  min="80"
-                  max="150"
+                  min="40"
+                  max="140"
                   step="5"
                   value={currentZoom}
                   onChange={(e) => handleZoomSelect(Number(e.target.value))}
                   className="flex-1 accent-cyan-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
                 />
                 <span className="text-[10px] font-mono font-bold text-slate-400 w-10 text-right">{currentZoom}%</span>
+              </div>
+
+              {/* Color de tinta */}
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
+                <span className="text-[10px] uppercase font-bold text-slate-400">Color de tinta:</span>
+                <div className="flex items-center gap-1.5">
+                  {[
+                    { hex: '#0f172a', label: 'Negro' },
+                    { hex: '#1e3a8a', label: 'Azul Médico' },
+                    { hex: '#0c4a6e', label: 'Azul Pluma' }
+                  ].map(c => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      onClick={() => setInkColor(c.hex)}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border flex items-center gap-1 cursor-pointer ${
+                        inkColor === c.hex
+                          ? 'bg-slate-800 text-white border-cyan-400'
+                          : 'bg-slate-950 text-slate-400 border-slate-800'
+                      }`}
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full inline-block border border-white/20" style={{ backgroundColor: c.hex }} />
+                      <span>{c.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -666,8 +769,8 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
 
                 {/* Styles List */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-300">Selecciona el diseño caligráfico:</label>
-                  <div className="grid grid-cols-1 gap-2 max-h-[220px] overflow-y-auto pr-1">
+                  <label className="text-xs font-bold text-slate-300">Selecciona entre 10 diseños caligráficos:</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[270px] overflow-y-auto pr-1">
                     {SIGNATURE_STYLES.map((style) => {
                       const isSelected = selectedStyleId === style.id;
                       const textToPreview = typedNameInput.trim() || 'Dr. Carlos Leal';
@@ -677,7 +780,7 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
                           key={style.id}
                           type="button"
                           onClick={() => setSelectedStyleId(style.id)}
-                          className={`p-3 rounded-xl border text-left transition-all relative flex flex-col justify-center ${
+                          className={`p-2.5 rounded-xl border text-left transition-all relative flex flex-col justify-center cursor-pointer ${
                             isSelected
                               ? 'bg-gradient-to-r from-cyan-950/40 to-blue-950/40 border-cyan-500 shadow-md shadow-cyan-950/50 ring-1 ring-cyan-500/30'
                               : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
@@ -688,22 +791,21 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
                             {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
                           </div>
                           
-                          {/* Beautiful Caligraphy Signature preview */}
-                          <div className="bg-white rounded-lg p-3 my-1 text-center shadow-inner relative overflow-hidden flex items-center justify-center h-16 w-full">
+                          {/* Beautiful Calligraphy Signature preview */}
+                          <div className="bg-white rounded-lg px-2 py-2 my-1 text-center shadow-inner relative overflow-hidden flex items-center justify-center h-14 w-full">
                             <span 
                               style={{ 
                                 fontFamily: style.fontFamily, 
-                                fontSize: `${style.fontSize - 2}px`,
+                                fontSize: `${Math.round(style.fontSize * 0.68)}px`,
                                 fontStyle: style.isItalic ? 'italic' : 'normal',
                                 fontWeight: style.isBold ? 'bold' : 'normal',
-                                color: '#0f172a'
+                                color: inkColor
                               }}
-                              className="select-none block relative z-10"
+                              className="select-none block relative z-10 whitespace-nowrap"
                             >
                               {textToPreview}
                             </span>
-                            {/* Signature Flourish Underlying stroke */}
-                            <div className="absolute inset-x-0 bottom-2.5 h-[2px] bg-slate-300 w-2/3 mx-auto max-w-[200px]" style={{ transform: 'rotate(-1deg)' }}></div>
+                            <div className="absolute inset-x-0 bottom-2 h-[1.5px] bg-slate-300 w-2/3 mx-auto max-w-[160px]" style={{ transform: 'rotate(-1deg)' }}></div>
                           </div>
                         </button>
                       );

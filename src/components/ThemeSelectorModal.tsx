@@ -1,6 +1,7 @@
 import React from 'react';
 import { Palette, Check, X, Sparkles, Sun, Moon, Crown } from 'lucide-react';
 import { AppThemeMode, THEME_OPTIONS, saveActiveTheme, getActiveTheme } from '../lib/themeService';
+import { useTranslation } from '../lib/i18nService';
 
 interface ThemeSelectorModalProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
   activeTheme,
   onSelectTheme
 }) => {
+  const { t } = useTranslation();
   if (!isOpen) return null;
 
   return (
@@ -27,8 +29,8 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
               <Palette className="w-5 h-5 text-cyan-300" />
             </div>
             <div>
-              <h3 className="text-base font-black text-white">Tema Visual de la Aplicación</h3>
-              <p className="text-xs text-slate-400">Elige la apariencia que prefieras para tu entorno clínico</p>
+              <h3 className="text-base font-black text-white">{t('themeModalTitle')}</h3>
+              <p className="text-xs text-slate-400">{t('themeModalSubtitle')}</p>
             </div>
           </div>
 
@@ -93,7 +95,7 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorModalProps> = ({
             onClick={onClose}
             className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-extrabold text-xs rounded-xl shadow-md cursor-pointer transition-all active:scale-95"
           >
-            Guardar Tema
+            {t('themeSaveBtn')}
           </button>
         </div>
 
