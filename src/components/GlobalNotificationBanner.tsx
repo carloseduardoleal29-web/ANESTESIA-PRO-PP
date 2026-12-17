@@ -4,6 +4,7 @@ import { AppNotification } from '../lib/statsService';
 import { getDeletedResourceIds } from '../lib/educationStorage';
 import { requestPushPermissionAndSubscribe } from '../lib/pushNotificationService';
 import { useTranslation } from '../lib/i18nService';
+import { resolveAssetUrl } from '../lib/logoData';
 
 interface GlobalNotificationBannerProps {
   onOpenResource: (resourceId: string) => void;
@@ -197,7 +198,7 @@ export const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> =
           >
             <div className="relative shrink-0 mt-0.5 sm:mt-0">
               <img
-                src="/pwa-192x192.png"
+                src={resolveAssetUrl('pwa-192x192.png')}
                 alt="AnestesiaPro Logo"
                 className="w-10 h-10 rounded-xl border border-amber-500/50 object-cover shadow-lg bg-slate-900 group-hover:scale-105 transition-transform shrink-0"
               />

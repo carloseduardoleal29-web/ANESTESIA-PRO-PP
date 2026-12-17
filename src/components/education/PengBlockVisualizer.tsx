@@ -14,6 +14,7 @@ import {
   Zap,
   Info
 } from 'lucide-react';
+import { resolveAssetUrl } from '../../lib/logoData';
 
 interface PengBlockVisualizerProps {
   onDownload?: () => void;
@@ -186,7 +187,7 @@ export const PengBlockVisualizer: React.FC<PengBlockVisualizerProps> = ({ onDown
 
         <div className="overflow-auto bg-slate-950 rounded-2xl border border-sky-500/30 p-2 flex justify-center items-center min-h-[350px] max-h-[75vh] md:max-h-[85vh]">
           <img
-            src="/peng_bloqueo_infografia.svg"
+            src={resolveAssetUrl('peng_bloqueo_infografia.svg')}
             alt="Bloqueo PENG - Infografía Ecográfica"
             style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'top center' }}
             className="rounded-xl max-w-full h-auto object-contain max-h-[70vh] md:max-h-[80vh] shadow-2xl transition-transform duration-200"

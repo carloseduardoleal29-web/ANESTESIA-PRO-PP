@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import jsPDF from 'jspdf';
 import { EducationalResource } from '../types';
 import { recordGlobalDownload, recordResourceView, getGlobalStats, publishNewNotification, getNotifications, sendBrowserPushNotification, getResourceMetrics, isAdministratorUser, AppStats, AppNotification, resolveAppUrl } from '../lib/statsService';
+import { resolveAssetUrl } from '../lib/logoData';
 import { broadcastPushNotification, requestPushPermissionAndSubscribe, triggerTestPushNotification, getNotificationPermission } from '../lib/pushNotificationService';
 import { sendBroadcastNotification } from '../lib/userService';
 import { isUserRegistered } from '../lib/userRegistrationService';
@@ -7891,7 +7892,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-3">
                           <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-cyan-400 p-0.5 shadow-lg shadow-cyan-500/40 flex items-center justify-center shrink-0">
-                            <img src="/icon-192.png" alt="AnestesiaPro" className="w-full h-full object-cover rounded-2xl" />
+                            <img src={resolveAssetUrl('icon-192.png')} alt="AnestesiaPro" className="w-full h-full object-cover rounded-2xl" />
                           </div>
                           <div>
                             <div className="flex items-center gap-2">
@@ -8670,7 +8671,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
                       <div className="flex items-center gap-3 bg-gradient-to-r from-slate-900 via-rose-950/70 to-slate-900 rounded-xl p-2.5 border border-rose-500/30">
                         <img 
-                          src="/images/preeclampsia_placenta_maternal_connection.svg" 
+                          src={resolveAssetUrl('images/preeclampsia_placenta_maternal_connection.svg')} 
                           alt="Atlas Preeclampsia: Placenta & Cascada Patogénica" 
                           className="w-20 h-20 sm:w-24 sm:h-24 rounded-lg object-cover border border-rose-400/40 shadow shrink-0 group-hover/preeclampsia:scale-105 transition-transform"
                         />

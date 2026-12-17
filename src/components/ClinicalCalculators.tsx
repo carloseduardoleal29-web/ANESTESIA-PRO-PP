@@ -8,6 +8,7 @@ import { VademecumModal } from './VademecumModal';
 import { PediatricCalculator } from './PediatricCalculator';
 import { DigitalCredential } from './DigitalCredential';
 import { NotificationsModal } from './NotificationsModal';
+import { LOGO_SHIELD_BASE64 } from '../lib/logoData';
 import {
   Home,
   FileText,
@@ -343,7 +344,7 @@ export function ClinicalCalculators({ user, onOpenAdmin }: Props) {
                 {/* Logo Image */}
                 <div className="w-16 h-16 rounded-2xl border-2 border-cyan-400/60 p-0.5 bg-slate-950 shadow-xl overflow-hidden shrink-0">
                   <img
-                    src="/app_logo.jpg"
+                    src={LOGO_SHIELD_BASE64}
                     alt="AnestesiaPro Logo"
                     className="w-full h-full object-cover rounded-xl"
                     onError={(e) => {

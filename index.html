@@ -16,6 +16,61 @@
       })();
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- Subpath Asset Auto-Resolver: Automatically routes all images to correct subpaths on GitHub Pages -->
+    <script>
+      (function() {
+        function fixImageSrc(img) {
+          if (!img) return;
+          var src = img.getAttribute('src');
+          if (!src || src.startsWith('data:') || src.startsWith('blob:') || src.startsWith('http://') || src.startsWith('https://')) return;
+          var pathname = window.location.pathname || '/';
+          var basePath = pathname.endsWith('/') ? pathname : pathname.substring(0, pathname.lastIndexOf('/') + 1);
+          if (basePath === '/') return;
+          if (src.startsWith('/') && !src.startsWith(basePath)) {
+            img.src = basePath + src.slice(1);
+          } else if (src.startsWith('./')) {
+            img.src = basePath + src.slice(2);
+          }
+        }
+
+        // Intercept any image load error and repair the URL with the active base path
+        window.addEventListener('error', function(e) {
+          var el = e.target;
+          if (el && el.tagName === 'IMG' && !el.dataset.retried) {
+            el.dataset.retried = '1';
+            fixImageSrc(el);
+          }
+        }, true);
+
+        // Proactively fix all image elements as they are created in the DOM
+        try {
+          var observer = new MutationObserver(function(mutations) {
+            for (var i = 0; i < mutations.length; i++) {
+              var m = mutations[i];
+              if (m.type === 'childList') {
+                for (var j = 0; j < m.addedNodes.length; j++) {
+                  var node = m.addedNodes[j];
+                  if (node.nodeType === 1) {
+                    if (node.tagName === 'IMG') fixImageSrc(node);
+                    var imgs = node.querySelectorAll ? node.querySelectorAll('img') : [];
+                    for (var k = 0; k < imgs.length; k++) fixImageSrc(imgs[k]);
+                  }
+                }
+              } else if (m.type === 'attributes' && m.attributeName === 'src' && m.target.tagName === 'IMG') {
+                fixImageSrc(m.target);
+              }
+            }
+          });
+          if (document.documentElement) {
+            observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+          } else {
+            document.addEventListener('DOMContentLoaded', function() {
+              observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+            });
+          }
+        } catch (e) {}
+      })();
+    </script>
     <!-- Auto-Framing & Mobile Viewport Engine: Guarantees 100% pixel-perfect framing without requiring desktop-mode toggle -->
     <script>
       (function() {

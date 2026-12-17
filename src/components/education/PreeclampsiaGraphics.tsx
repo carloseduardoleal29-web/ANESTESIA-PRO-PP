@@ -13,6 +13,7 @@ import {
   HelpCircle,
   Sparkles
 } from 'lucide-react';
+import { resolveAssetUrl } from '../../lib/logoData';
 
 /**
  * Visual SVG Diagram 1: Cascada Fisiopatológica de la Preeclampsia
@@ -154,10 +155,10 @@ export const GraphicPreeclampsiaPathophysiology: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
         <div className="bg-slate-900/90 border border-slate-800 hover:border-emerald-500/50 transition-all rounded-xl p-3 flex gap-3 items-center">
           <img 
-            src="/images/gemini_trofoblasto_arterias_espirales.jpg" 
+            src={resolveAssetUrl('images/gemini_trofoblasto_arterias_espirales.jpg')} 
             alt="Isquemia Placentaria & Remodelado Vascular" 
             className="w-24 h-20 object-cover rounded-lg border border-slate-700 shrink-0"
-            onError={(e) => { e.currentTarget.src = '/images/atlas_trofoblasto_arterias_espirales.svg'; }}
+            onError={(e) => { e.currentTarget.src = resolveAssetUrl('images/atlas_trofoblasto_arterias_espirales.svg'); }}
           />
           <div className="min-w-0">
             <span className="text-[10px] font-mono font-bold text-emerald-400 uppercase tracking-wider block">Ilustración Ultra-HD</span>
@@ -168,10 +169,10 @@ export const GraphicPreeclampsiaPathophysiology: React.FC = () => {
 
         <div className="bg-slate-900/90 border border-slate-800 hover:border-teal-500/50 transition-all rounded-xl p-3 flex gap-3 items-center">
           <img 
-            src="/images/gemini_desbalance_sflt1_glicocalix.jpg" 
+            src={resolveAssetUrl('images/gemini_desbalance_sflt1_glicocalix.jpg')} 
             alt="Desbalance sFlt-1 y Lisis del Glicocálix" 
             className="w-24 h-20 object-cover rounded-lg border border-slate-700 shrink-0"
-            onError={(e) => { e.currentTarget.src = '/images/atlas_desbalance_angiogenico.svg'; }}
+            onError={(e) => { e.currentTarget.src = resolveAssetUrl('images/atlas_desbalance_angiogenico.svg'); }}
           />
           <div className="min-w-0">
             <span className="text-[10px] font-mono font-bold text-teal-400 uppercase tracking-wider block">Microscopía Molecular HD</span>
@@ -349,10 +350,10 @@ export const GraphicBrainAstrocytesBBB: React.FC = () => {
             {/* Neuroimagen & Ilustración de Ruptura de BHE */}
             <div className="bg-slate-900/95 border border-purple-900/50 hover:border-purple-500/60 transition-all rounded-xl p-3 flex flex-col sm:flex-row gap-3 items-center">
               <img 
-                src="/images/gemini_pres_edema_cerebral.jpg" 
+                src={resolveAssetUrl('images/gemini_pres_edema_cerebral.jpg')} 
                 alt="Síndrome PRES y Edema Vasogénico Parieto-Occipital" 
                 className="w-full sm:w-32 h-24 object-cover rounded-lg border border-purple-800/60 shrink-0"
-                onError={(e) => { e.currentTarget.src = '/images/mri_pres_brain_flair.svg'; }}
+                onError={(e) => { e.currentTarget.src = resolveAssetUrl('images/mri_pres_brain_flair.svg'); }}
               />
               <div className="min-w-0 text-left w-full">
                 <div className="flex items-center gap-2">
@@ -424,7 +425,7 @@ export const GraphicBrainAstrocytesBBB: React.FC = () => {
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex flex-col md:flex-row items-center gap-4">
         <div className="w-full md:w-56 h-36 rounded-xl overflow-hidden border-2 border-cyan-500/50 bg-slate-950 flex-shrink-0 relative group shadow-lg">
           <img 
-            src="/images/blood_brain_barrier_nih.svg" 
+            src={resolveAssetUrl('images/blood_brain_barrier_nih.svg')} 
             alt="Barrera Hematoencefálica y Astrocitos NIH BioArt"
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
           />
@@ -602,7 +603,7 @@ export const GraphicRenalPodocytes: React.FC = () => {
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex flex-col md:flex-row items-center gap-4">
         <div className="w-full md:w-56 h-36 rounded-xl overflow-hidden border-2 border-sky-500/50 bg-slate-950 flex-shrink-0 relative group shadow-lg">
           <img 
-            src="/images/kidney_glomerulus_podocytes.svg" 
+            src={resolveAssetUrl('images/kidney_glomerulus_podocytes.svg')} 
             alt="Glomérulo Renal, Podocitos y Capilares Fenestrados Anatomía"
             className="w-full h-full object-contain p-1 group-hover:scale-105 transition-transform duration-300"
           />

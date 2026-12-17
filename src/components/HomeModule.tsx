@@ -8,7 +8,7 @@ import {
   Pill, Layers, Trophy, Download, Eye, User, Star, Award, Crown, 
   ShieldAlert, Monitor, Lock, Unlock, Check, DollarSign
 } from 'lucide-react';
-import { LOGO_SHIELD_BASE64, LOGO_FALLBACK_SVG } from '../lib/logoData';
+import { LOGO_SHIELD_BASE64, LOGO_FALLBACK_SVG, resolveAssetUrl } from '../lib/logoData';
 import { getCanonicalAppOrigin, getGlobalStats, getModuleVisits } from '../lib/statsService';
 import { getStoredUserProfile, isUserEliteActive, RegisteredUser } from '../lib/userRegistrationService';
 import { HomeNotificationBanner } from './HomeNotificationBanner';
@@ -111,7 +111,7 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
       badgeColor: 'bg-rose-500/20 text-rose-300 border-rose-400/40',
       gradient: 'from-slate-900 via-rose-950 to-indigo-950 border-rose-500/50 hover:border-rose-400',
       iconColor: 'bg-gradient-to-br from-rose-500 to-pink-600 text-white',
-      image: '/images/preeclampsia_placenta_maternal_connection.svg',
+      image: resolveAssetUrl('images/preeclampsia_placenta_maternal_connection.svg'),
       desc: 'Compendio de alta complejidad obstétrica y anestésica: Fisiopatología celular en dos fases (sFlt-1/PlGF), neuroprotección NMDA con Sulfato de Magnesio (Zuspan/Pritchard), manejo escalonado de crisis hipertensiva en 15 min (Labetalol, Hidralazina, Nifedipino oral), restricción hídrica estricta (60-80 mL/h), umbrales de plaquetas para punción neuroaxial (≥70-80k) y Atlas Visual Interactivo con 8 Láminas Ultra-HD. Incluye Guía Oficial descargable en PDF de 5 páginas.',
       cta: 'Ver Protocolo, Atlas HD & PDF'
     }
@@ -211,7 +211,7 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
       ctaLabel: t('cardEduCta'),
       icon: HeartHandshake,
       color: 'from-rose-500 via-pink-600 to-indigo-600',
-      image: '/images/preeclampsia_placenta_maternal_connection.svg',
+      image: resolveAssetUrl('images/preeclampsia_placenta_maternal_connection.svg'),
       customAction: 'preeclampsia'
     },
     {

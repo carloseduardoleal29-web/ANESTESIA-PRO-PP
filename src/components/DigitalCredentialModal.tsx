@@ -16,6 +16,7 @@ import {
   Stethoscope
 } from 'lucide-react';
 import { useTranslation } from '../lib/i18nService';
+import { resolveAssetUrl } from '../lib/logoData';
 
 interface Props {
   user: DoctorUser;
@@ -25,7 +26,7 @@ interface Props {
 export function DigitalCredentialModal({ user, onClose }: Props) {
   const { t } = useTranslation();
   const isCarlosLeal = user.id === 'usr_carlos_leal_admin' || user.email?.toLowerCase().includes('carloseduardoleal');
-  const avatarUrl = isCarlosLeal ? '/uploads/1790526098365_43438.jpg' : '/icon-192.png';
+  const avatarUrl = isCarlosLeal ? resolveAssetUrl('uploads/1790526098365_43438.jpg') : resolveAssetUrl('icon-192.png');
 
   const handleShare = async () => {
     if (navigator.share) {
@@ -82,7 +83,7 @@ export function DigitalCredentialModal({ user, onClose }: Props) {
                 src={avatarUrl}
                 alt={user.fullName}
                 onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = '/icon-192.png';
+                  (e.currentTarget as HTMLImageElement).src = resolveAssetUrl('icon-192.png');
                 }}
                 className="w-20 h-20 rounded-2xl object-cover border-2 border-cyan-400 shadow-md bg-slate-800"
               />

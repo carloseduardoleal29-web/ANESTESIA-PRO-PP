@@ -12,6 +12,7 @@ import {
   Activity,
   ChevronRight
 } from 'lucide-react';
+import { resolveAssetUrl } from '../../lib/logoData';
 
 interface FonaCricoVisualizerProps {
   onDownload?: () => void;
@@ -165,7 +166,7 @@ export const FonaCricoVisualizer: React.FC<FonaCricoVisualizerProps> = ({ onDown
 
         <div className="overflow-auto bg-slate-950 rounded-2xl border border-amber-500/30 p-2 flex justify-center items-center min-h-[350px] max-h-[75vh] md:max-h-[85vh]">
           <img
-            src="/fona_infografia.svg"
+            src={resolveAssetUrl('fona_infografia.svg')}
             alt="Procedimiento FONA - Cricotirotomía de Emergencia"
             style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'top center' }}
             className="rounded-xl max-w-full h-auto object-contain max-h-[70vh] md:max-h-[80vh] shadow-2xl transition-transform duration-200"

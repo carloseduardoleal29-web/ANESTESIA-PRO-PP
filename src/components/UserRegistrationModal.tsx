@@ -18,6 +18,7 @@ import {
   hasPendingCloudSync
 } from '../lib/userRegistrationService';
 import { resolveAppUrl } from '../lib/statsService';
+import { resolveAssetUrl } from '../lib/logoData';
 import { DigitalSignatureCanvas } from './preanesthesia/DigitalSignatureCanvas';
 import { DoctorStampModal } from './preanesthesia/DoctorStampModal';
 import { DigitalCredentialModal } from './DigitalCredentialModal';
@@ -423,7 +424,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                 <div className="flex items-center justify-between border-b border-cyan-500/20 pb-3">
                   <div className="flex items-center gap-2">
                     <img 
-                      src="/ce_leal_studio_logo.svg" 
+                      src={resolveAssetUrl('ce_leal_studio_logo.svg')} 
                       alt="AnestesiaPro" 
                       className="h-6 w-auto object-contain brightness-110" 
                     />

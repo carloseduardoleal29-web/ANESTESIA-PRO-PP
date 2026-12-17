@@ -14,6 +14,7 @@ import {
   Share2
 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, useTranslation } from '../lib/i18nService';
+import { resolveAssetUrl } from '../lib/logoData';
 
 interface DeveloperFooterProps {
   onOpenDeveloperModal: () => void;
@@ -120,7 +121,7 @@ export const DeveloperFooter: React.FC<DeveloperFooterProps> = ({
               title={t('footerOpenProfile')}
             >
               <img 
-                src="/ce_leal_studio_logo.svg" 
+                src={resolveAssetUrl('ce_leal_studio_logo.svg')} 
                 alt="C.E. LEAL studio • SOFTWARE & MEDICAL APPS" 
                 className="w-full h-auto object-contain rounded-lg"
               />
@@ -182,7 +183,7 @@ export const DeveloperFooter: React.FC<DeveloperFooterProps> = ({
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400 border-t border-slate-800/80 pt-4 text-center sm:text-left">
           <div className="flex items-center gap-2">
             <img 
-              src="/ce_leal_studio_logo.svg" 
+              src={resolveAssetUrl('ce_leal_studio_logo.svg')} 
               alt="C.E. LEAL studio" 
               className="h-5 w-auto object-contain rounded border border-sky-500/40"
             />

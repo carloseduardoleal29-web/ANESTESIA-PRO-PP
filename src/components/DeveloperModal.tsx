@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { SHORT_APP_URL, getCanonicalAppOrigin } from '../lib/statsService';
 import { useTranslation } from '../lib/i18nService';
+import { resolveAssetUrl } from '../lib/logoData';
 
 interface DeveloperModalProps {
   isOpen: boolean;
@@ -67,7 +68,7 @@ export const DeveloperModal: React.FC<DeveloperModalProps> = ({
           {/* Logo container */}
           <div className="inline-block mx-auto mb-2 p-2 bg-[#040b17]/90 rounded-2xl border border-sky-400/40 shadow-xl max-w-[280px] sm:max-w-[320px]">
             <img 
-              src="/ce_leal_studio_logo.svg" 
+              src={resolveAssetUrl('ce_leal_studio_logo.svg')} 
               alt="C.E. LEAL studio • SOFTWARE & MEDICAL APPS" 
               className="w-full h-auto object-contain rounded-lg"
             />
