@@ -11,7 +11,6 @@ export interface AppStats {
   downloadLocations?: Record<string, number>;
 }
 
-import { saveCloudStats, getCloudStats } from './cloudEducationService';
 
 export function detectDevice(): string {
   if (typeof window === 'undefined') return "Smartphone (Móvil) 📱";
@@ -219,8 +218,6 @@ function saveLocalCache(stats: AppStats): AppStats {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('anestesiapro_stats_updated', { detail: stats }));
     }
-    // Also asynchronously mirror to Cloud Firestore
-    saveCloudStats(stats).catch(() => {});
   } catch (e) {
     console.error(e);
   }
@@ -620,18 +617,7 @@ export async function getGlobalStats(): Promise<AppStats> {
       return saveLocalCache(current);
     }
   } catch (e) {
-    console.warn('Error fetching stats from server, checking cloud:', e);
-  }
-
-  // Cloud Firestore fallback / cross-device check
-  try {
-    const cloud = await getCloudStats();
-    if (cloud) {
-      current = mergeMonotonic(cloud, current);
-      return saveLocalCache(current);
-    }
-  } catch (cErr) {
-    console.warn('Error fetching stats from cloud:', cErr);
+    console.warn('Error fetching stats from server:', e);
   }
 
   return current;

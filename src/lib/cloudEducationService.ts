@@ -77,10 +77,26 @@ function cleanForFirestore(obj: any): any {
   return obj;
 }
 
+let clientFirestoreQuotaExceededUntil = 0;
+
+function isQuotaError(err: any): boolean {
+  const msg = String(err?.message || err?.code || '').toLowerCase();
+  return msg.includes('quota') || msg.includes('resource-exhausted');
+}
+
+function markClientQuotaExceeded(err: any): boolean {
+  if (isQuotaError(err)) {
+    clientFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
+    return true;
+  }
+  return false;
+}
+
 /**
  * Save large file data URL as subcollection chunks in parallel batches
  */
 async function saveMediaChunks(resourceId: string, fullDataUrl: string): Promise<number> {
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return 0;
   const chunksCol = collection(db, COLLECTION_NAME, resourceId, 'media_chunks');
   const totalChunks = Math.ceil(fullDataUrl.length / CHUNK_CHAR_LIMIT);
   const nowIso = new Date().toISOString();
@@ -108,6 +124,7 @@ async function saveMediaChunks(resourceId: string, fullDataUrl: string): Promise
  * Load and reassemble media chunks from subcollection (exported for on-demand hydration)
  */
 export async function loadMediaChunks(resourceId: string): Promise<string | null> {
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return null;
   try {
     const chunksCol = collection(db, COLLECTION_NAME, resourceId, 'media_chunks');
     const snapshot = await getDocs(chunksCol);
@@ -124,6 +141,7 @@ export async function loadMediaChunks(resourceId: string): Promise<string | null
     parts.sort((a, b) => a.index - b.index);
     return parts.map(p => p.data).join('');
   } catch (err) {
+    markClientQuotaExceeded(err);
     console.warn(`[Firestore] Error loading media chunks for ${resourceId}:`, err);
     return null;
   }
@@ -138,6 +156,7 @@ async function saveCarouselSlides(
   imagesData?: string[], 
   captions?: string[]
 ): Promise<number> {
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return 0;
   const slidesCol = collection(db, COLLECTION_NAME, resourceId, 'carousel_slides');
   const count = Math.max(images.length, (imagesData?.length || 0));
   const nowIso = new Date().toISOString();
@@ -175,9 +194,10 @@ async function saveCarouselSlides(
 /**
  * Load carousel slides from subcollection
  */
-async function loadCarouselSlides(
+export async function loadCarouselSlides(
   resourceId: string
 ): Promise<{ images: string[]; imagesData: string[]; captions: string[] } | null> {
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return null;
   try {
     const slidesCol = collection(db, COLLECTION_NAME, resourceId, 'carousel_slides');
     const snapshot = await getDocs(slidesCol);
@@ -211,6 +231,7 @@ async function loadCarouselSlides(
       captions: slides.map(s => s.caption || '')
     };
   } catch (err) {
+    markClientQuotaExceeded(err);
     console.warn(`[Firestore] Error loading carousel slides for ${resourceId}:`, err);
     return null;
   }
@@ -398,8 +419,7 @@ const PROTECTED_CORE_IDS = new Set([
 
 let cachedCloudResources: { resources: CloudResourceRecord[]; deletedIds: string[] } | null = null;
 let lastCloudFetchTime = 0;
-let clientFirestoreQuotaExceededUntil = 0;
-const CLIENT_CLOUD_CACHE_TTL = 2 * 60 * 1000; // 2 minutes cache
+const CLIENT_CLOUD_CACHE_TTL = 30 * 60 * 1000; // 30 minutes cache to prevent daily quota burn
 
 export function invalidateClientCloudCache() {
   cachedCloudResources = null;
@@ -442,7 +462,10 @@ export async function getCloudResources(forceRefresh = false): Promise<{ resourc
           deletedIds = data.ids.filter((id: string) => !PROTECTED_CORE_IDS.has(id));
         }
       }
-    } catch (e) {
+    } catch (e: any) {
+      if (String(e?.message || e?.code || '').toLowerCase().includes('quota') || e?.code === 'resource-exhausted') {
+        clientFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
+      }
       console.warn('[Firestore] Error reading tombstones doc:', e);
     }
 
@@ -482,7 +505,7 @@ export async function getCloudResources(forceRefresh = false): Promise<{ resourc
   } catch (error: any) {
     if (error?.message?.includes('Quota') || error?.code === 'resource-exhausted') {
       console.warn('[Firestore] Quota limit active; safely falling back to Express server master cache.');
-      clientFirestoreQuotaExceededUntil = Date.now() + 10 * 60 * 1000;
+      clientFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
     } else {
       console.warn('[Firestore] getCloudResources notice:', error);
     }
@@ -617,12 +640,14 @@ export function subscribeToCloudResources(
         }
       },
       (err) => {
+        markClientQuotaExceeded(err);
         console.warn('[Firestore] onSnapshot error:', err);
         if (onError) onError(err);
       }
     );
     return unsubscribe;
   } catch (err) {
+    markClientQuotaExceeded(err);
     console.warn('[Firestore] subscription setup failed:', err);
     return () => {};
   }
@@ -632,6 +657,7 @@ export function subscribeToCloudResources(
  * Ensure Firestore has baseline resources if completely empty
  */
 export async function seedInitialResourcesToFirestore(baselineResources: CloudResourceRecord[]): Promise<void> {
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return;
   try {
     const colRef = collection(db, COLLECTION_NAME);
     const snapshot = await getDocs(colRef);
@@ -644,6 +670,7 @@ export async function seedInitialResourcesToFirestore(baselineResources: CloudRe
       }
     }
   } catch (err) {
+    markClientQuotaExceeded(err);
     console.warn('[Firestore] Notice seeding baseline resources:', err);
   }
 }
@@ -661,7 +688,7 @@ export async function saveCloudNotification(notification: {
   author?: string;
   isPushBroadcast?: boolean;
 }): Promise<boolean> {
-  if (!notification || !notification.id) return false;
+  if (!notification || !notification.id || Date.now() < clientFirestoreQuotaExceededUntil) return false;
   try {
     const notifRef = doc(db, NOTIFICATIONS_COLLECTION, notification.id);
     await setDoc(notifRef, cleanForFirestore({
@@ -670,6 +697,7 @@ export async function saveCloudNotification(notification: {
     }), { merge: true });
     return true;
   } catch (err) {
+    markClientQuotaExceeded(err);
     console.warn('[Firestore] Error saving cloud notification:', err);
     return false;
   }
@@ -681,6 +709,7 @@ export async function saveCloudNotification(notification: {
 export function subscribeToCloudNotifications(
   onUpdate: (notifications: any[]) => void
 ): () => void {
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return () => {};
   try {
     const colRef = collection(db, NOTIFICATIONS_COLLECTION);
     const unsubscribe = onSnapshot(
@@ -696,11 +725,13 @@ export function subscribeToCloudNotifications(
         onUpdate(notifs);
       },
       (err) => {
+        markClientQuotaExceeded(err);
         console.warn('[Firestore] Notifications onSnapshot notice:', err);
       }
     );
     return unsubscribe;
   } catch (err) {
+    markClientQuotaExceeded(err);
     console.warn('[Firestore] Notifications subscription setup notice:', err);
     return () => {};
   }
@@ -710,7 +741,7 @@ export function subscribeToCloudNotifications(
  * Save global stats to Cloud Firestore
  */
 export async function saveCloudStats(stats: any): Promise<boolean> {
-  if (!stats) return false;
+  if (!stats || Date.now() < clientFirestoreQuotaExceededUntil) return false;
   try {
     const statsRef = doc(db, APP_META_COLLECTION, 'global_stats');
     await setDoc(statsRef, cleanForFirestore({
@@ -719,6 +750,7 @@ export async function saveCloudStats(stats: any): Promise<boolean> {
     }), { merge: true });
     return true;
   } catch (err) {
+    markClientQuotaExceeded(err);
     console.warn('[Firestore] Error saving stats to cloud:', err);
     return false;
   }
@@ -728,6 +760,7 @@ export async function saveCloudStats(stats: any): Promise<boolean> {
  * Fetch global stats from Cloud Firestore
  */
 export async function getCloudStats(): Promise<any | null> {
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return null;
   try {
     const statsRef = doc(db, APP_META_COLLECTION, 'global_stats');
     const snap = await getDoc(statsRef);
@@ -735,6 +768,7 @@ export async function getCloudStats(): Promise<any | null> {
       return snap.data();
     }
   } catch (err) {
+    markClientQuotaExceeded(err);
     console.warn('[Firestore] Error fetching stats from cloud:', err);
   }
   return null;

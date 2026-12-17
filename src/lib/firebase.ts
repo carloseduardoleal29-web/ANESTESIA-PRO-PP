@@ -30,8 +30,9 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
-// Verify connection once per session on boot without draining daily read quota
+// Verify connection at most once every 24h per device without draining daily read quota
 let bootConnectionPromise: Promise<void> | null = null;
+const FB_BOOT_TEST_TTL_MS = 24 * 60 * 60 * 1000;
 export async function testConnection() {
   if (bootConnectionPromise) return bootConnectionPromise;
   if (typeof window !== 'undefined') {
@@ -39,7 +40,13 @@ export async function testConnection() {
       if (sessionStorage.getItem('anestesiapro_fb_boot_tested') === 'true') {
         return;
       }
+      const lastTestedAt = Number(localStorage.getItem('anestesiapro_fb_boot_tested_at') || '0');
+      if (lastTestedAt && (Date.now() - lastTestedAt) < FB_BOOT_TEST_TTL_MS) {
+        sessionStorage.setItem('anestesiapro_fb_boot_tested', 'true');
+        return;
+      }
       sessionStorage.setItem('anestesiapro_fb_boot_tested', 'true');
+      localStorage.setItem('anestesiapro_fb_boot_tested_at', String(Date.now()));
     } catch {}
   }
   bootConnectionPromise = (async () => {

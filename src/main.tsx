@@ -28,6 +28,8 @@ try {
     // Indicar al watchdog que la aplicación cargó exitosamente
     if (typeof window !== 'undefined') {
       (window as any).__ANESTESIAPRO_MOUNTED__ = true;
+      const rescue = document.getElementById('ap-rescue-panel');
+      if (rescue) rescue.style.display = 'none';
     }
   }
 } catch (fatalErr) {

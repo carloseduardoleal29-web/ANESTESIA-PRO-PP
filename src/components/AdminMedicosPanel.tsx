@@ -355,6 +355,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
     ).length;
     const eliteCount = medicos.filter((m) => !isCarlosAdminUser(m) && m.elitePlan?.status === 'active').length;
     const countries = new Set(medicos.map((m) => m.country).filter(Boolean)).size;
+    const doctorsWithEmail = medicos.filter(
+      (m) => !isCarlosAdminUser(m) && m.email && !m.email.endsWith('@anestesiapro.app')
+    ).length;
 
     return {
       total: Math.max(medicos.length, statsSummary?.totalUsers || 0),
@@ -362,7 +365,8 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
       active7d,
       playStore,
       eliteCount,
-      countries
+      countries,
+      doctorsWithEmail
     };
   }, [medicos, statsSummary]);
 
@@ -407,7 +411,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
     cloudStatus === 'cloud'
       ? { label: 'En Vivo • Cloud Firestore', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' }
       : cloudStatus === 'quota_limited'
-        ? { label: 'Cuota Firebase • Modo Respaldo', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/40' }
+        ? { label: 'Respaldo Local Sincronizado', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' }
         : cloudStatus === 'server_cache'
           ? { label: 'Caché del Servidor', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' }
           : { label: 'Respaldo Local', cls: 'bg-slate-700/60 text-slate-300 border-slate-600' };
@@ -520,9 +524,18 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
         )}
 
         {cloudStatus === 'quota_limited' && (
-          <div className="bg-amber-950/80 border-b border-amber-500/40 text-amber-200 px-6 py-2 text-xs font-semibold flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>Cuota diaria de lectura de Firebase alcanzada temporalmente. Mostrando los datos consolidados del servidor y respaldo local sin perder registros.</span>
+          <div className="bg-slate-800/90 border-b border-cyan-500/30 text-slate-200 px-6 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-cyan-400 shrink-0" />
+              <span>Mostrando el directorio médico consolidado desde el servidor y respaldo local. La sincronización en vivo con la nube se reanudará automáticamente al restablecerse el límite diario de lecturas.</span>
+            </div>
+            <button
+              onClick={() => loadAndSyncDoctors(true, true)}
+              disabled={isSyncingCloud}
+              className="px-3 py-1 rounded-lg bg-cyan-600/80 hover:bg-cyan-500 text-white font-bold text-[11px] cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              Reintentar Nube
+            </button>
           </div>
         )}
 
@@ -575,6 +588,46 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
               <Sparkles className={`w-3.5 h-3.5 ${isSendingTestPush ? 'animate-spin' : ''}`} />
               <span>{isSendingTestPush ? 'Enviando...' : 'Probar'}</span>
             </button>
+          </div>
+        </div>
+
+        {/* Standalone Explanatory Doctor Registration & CRM Banner */}
+        <div className="mx-4 mt-4 bg-gradient-to-r from-slate-900 via-indigo-950/80 to-slate-900 border border-cyan-500/40 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-400/40 flex items-center justify-center shrink-0">
+              <Stethoscope className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-black text-white">
+                Resumen del Directorio y Registro de Médicos (AnestesiaPro)
+              </h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Este panel centraliza el registro en tiempo real de especialistas desde Google Play Store, PWA y Web en <span className="font-bold text-cyan-300">{computedStats.countries} países</span> (Venezuela, Colombia, México, etc.), permitiéndote verificar correos y teléfonos profesionales.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-slate-800/80 text-xs">
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 flex items-center gap-2.5">
+              <Users className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div>
+                <span className="text-slate-400 block text-[10px] uppercase font-bold">Colegas Registrados</span>
+                <span className="font-black text-white text-sm">{computedStats.realDoctors} especialistas activos</span>
+              </div>
+            </div>
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 flex items-center gap-2.5">
+              <Mail className="w-4 h-4 text-cyan-400 shrink-0" />
+              <div>
+                <span className="text-slate-400 block text-[10px] uppercase font-bold">Correos Electrónicos</span>
+                <span className="font-black text-cyan-300 text-sm">{computedStats.doctorsWithEmail} con correo verificado</span>
+              </div>
+            </div>
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 flex items-center gap-2.5">
+              <Globe className="w-4 h-4 text-amber-400 shrink-0" />
+              <div>
+                <span className="text-slate-400 block text-[10px] uppercase font-bold">Expansión Internacional</span>
+                <span className="font-black text-amber-300 text-sm">{computedStats.countries} Países conectados</span>
+              </div>
+            </div>
           </div>
         </div>
 

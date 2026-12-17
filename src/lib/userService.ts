@@ -1,12 +1,30 @@
 import { DoctorUser } from '../types/user';
-import { db, handleFirestoreError, OperationType, testConnection } from './firebase';
-import { collection, doc, getDoc, getDocs, setDoc, query, where, orderBy, limit } from 'firebase/firestore';
+import { db } from './firebase';
+import { doc, setDoc } from 'firebase/firestore';
+import { resolveAppUrl } from './statsService';
+import { getRegisteredUsersList } from './userRegistrationService';
 
 const LOCAL_STORAGE_KEY = 'anestesiapro_doctor_user';
 const BACKUP_USERS_URL = '/registered_users.json';
 const USERS_COLLECTION = 'registered_users';
-const NOTIFICATIONS_COLLECTION = 'notificaciones_anestesiapro';
-const EVENTS_COLLECTION = 'eventos_anestesiapro';
+
+let clientUserSvcQuotaUntil = 0;
+
+function isQuotaErr(e: any): boolean {
+  const msg = String(e?.message || e?.code || '').toLowerCase();
+  return msg.includes('quota') || msg.includes('resource-exhausted');
+}
+
+function stripHeavyFieldsForFirestore(user: DoctorUser): Record<string, any> {
+  const copy: Record<string, any> = { ...user };
+  if (typeof copy.digitalSignatureUrl === 'string' && copy.digitalSignatureUrl.startsWith('data:')) {
+    delete copy.digitalSignatureUrl;
+  }
+  if (typeof copy.digitalStampUrl === 'string' && copy.digitalStampUrl.startsWith('data:')) {
+    delete copy.digitalStampUrl;
+  }
+  return JSON.parse(JSON.stringify(copy));
+}
 
 export function getLocalActiveDoctor(): DoctorUser | null {
   try {
@@ -33,24 +51,22 @@ export async function verifyCloudUserByEmail(email: string): Promise<DoctorUser 
   const cleanEmail = (email || '').trim().toLowerCase();
   if (!cleanEmail) return null;
 
-  // 1. Intentar buscar en Firestore Cloud (colección canónica acotada)
+  // 1. Express server status endpoint (server-cached, zero wasted client Firestore reads)
   try {
-    const q = query(collection(db, USERS_COLLECTION), where('email', '==', cleanEmail), limit(1));
-    const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const docData = snapshot.docs[0].data() as DoctorUser;
-      const found: DoctorUser = {
-        ...docData,
-        id: snapshot.docs[0].id
-      };
-      saveLocalActiveDoctor(found);
-      return found;
+    const res = await fetch(resolveAppUrl(`/api/users/status/${encodeURIComponent(cleanEmail)}`));
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && data.exists && data.user) {
+        const found = data.user as DoctorUser;
+        saveLocalActiveDoctor(found);
+        return found;
+      }
     }
   } catch (e) {
-    console.warn('Firestore query by email encountered an issue, falling back to local dataset:', e);
+    console.warn('Server status verification fallback:', e);
   }
 
-  // 2. Respaldo estático local (solo perfil fundador/autor)
+  // 2. Respaldo estático local
   try {
     const res = await fetch(BACKUP_USERS_URL);
     if (res.ok) {
@@ -69,17 +85,35 @@ export async function verifyCloudUserByEmail(email: string): Promise<DoctorUser 
 
 export async function syncDoctorToFirestore(user: DoctorUser): Promise<void> {
   const userId = user.id || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const payload = {
-    ...user,
-    id: userId,
-    medicalId: user.idNumber || 'No especificado',
-    updatedAt: new Date().toISOString()
-  };
+  let serverFirestoreSaved = false;
 
   try {
-    await setDoc(doc(db, USERS_COLLECTION, userId), payload, { merge: true });
-  } catch (e) {
-    console.warn('Could not sync user to Firestore:', e);
+    const res = await fetch(resolveAppUrl('/api/users/register'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...user, id: userId })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.firestorePersisted) {
+        serverFirestoreSaved = true;
+      }
+    }
+  } catch {}
+
+  if (!serverFirestoreSaved && db && Date.now() >= clientUserSvcQuotaUntil) {
+    try {
+      const payload = stripHeavyFieldsForFirestore({
+        ...user,
+        id: userId,
+        medicalId: user.idNumber || 'No especificado',
+        updatedAt: new Date().toISOString()
+      } as any);
+      await setDoc(doc(db, USERS_COLLECTION, userId), payload, { merge: true });
+    } catch (e) {
+      if (isQuotaErr(e)) clientUserSvcQuotaUntil = Date.now() + 15 * 60 * 1000;
+      console.warn('Could not sync user to Firestore:', e);
+    }
   }
 }
 
@@ -113,23 +147,38 @@ export async function registerDoctorInCloud(user: DoctorUser): Promise<DoctorUse
 
   saveLocalActiveDoctor(completeUser);
 
-  // Guardar en Firestore
+  let serverFirestoreSaved = false;
   try {
-    await setDoc(doc(db, USERS_COLLECTION, userId), {
-      ...completeUser,
-      medicalId: completeUser.idNumber || 'No especificado',
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-
-    // Registrar evento de registro en Firestore
-    await setDoc(doc(db, EVENTS_COLLECTION, `evt_${Date.now()}`), {
-      title: `👤 ¡NUEVO COLEGA REGISTRADO: ${completeUser.fullName}!`,
-      detail: `El Dr(a). ${completeUser.fullName} (${completeUser.country}, C.I: ${completeUser.idNumber}, ${completeUser.specialty}) se ha registrado en AnestesiaPro.`,
-      device: completeUser.device || 'Dispositivo Web / Móvil',
-      timestamp: new Date().toISOString()
+    const res = await fetch(resolveAppUrl('/api/users/register'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(completeUser)
     });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.user) {
+        saveLocalActiveDoctor(data.user);
+      }
+      if (data?.firestorePersisted) {
+        serverFirestoreSaved = true;
+      }
+    }
   } catch (e) {
-    console.warn('Register doctor Firestore write fallback:', e);
+    console.warn('Server register fallback:', e);
+  }
+
+  if (!serverFirestoreSaved && db && Date.now() >= clientUserSvcQuotaUntil) {
+    try {
+      const payload = stripHeavyFieldsForFirestore({
+        ...completeUser,
+        medicalId: completeUser.idNumber || 'No especificado',
+        updatedAt: new Date().toISOString()
+      } as any);
+      await setDoc(doc(db, USERS_COLLECTION, userId), payload, { merge: true });
+    } catch (e) {
+      if (isQuotaErr(e)) clientUserSvcQuotaUntil = Date.now() + 15 * 60 * 1000;
+      console.warn('Register doctor Firestore write fallback:', e);
+    }
   }
 
   return completeUser;
@@ -137,17 +186,12 @@ export async function registerDoctorInCloud(user: DoctorUser): Promise<DoctorUse
 
 export async function getAllDoctors(): Promise<DoctorUser[]> {
   try {
-    const q = query(collection(db, USERS_COLLECTION), limit(100));
-    const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const cloudUsers: DoctorUser[] = [];
-      snapshot.forEach(docSnap => {
-        cloudUsers.push({ ...(docSnap.data() as DoctorUser), id: docSnap.id });
-      });
-      return cloudUsers;
+    const res = await getRegisteredUsersList('2534', false);
+    if (res?.success && Array.isArray(res.users)) {
+      return res.users as DoctorUser[];
     }
   } catch (e) {
-    console.warn('Could not fetch all doctors from Firestore:', e);
+    console.warn('Could not fetch all doctors:', e);
   }
 
   return [];
@@ -155,15 +199,15 @@ export async function getAllDoctors(): Promise<DoctorUser[]> {
 
 export async function getNotifications(): Promise<any[]> {
   try {
-    const q = query(collection(db, NOTIFICATIONS_COLLECTION), limit(50));
-    const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const list: any[] = [];
-      snapshot.forEach(d => list.push({ ...d.data(), id: d.id }));
-      return list.reverse();
+    const res = await fetch(resolveAppUrl('/api/notifications'));
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.notifications)) {
+        return data.notifications;
+      }
     }
   } catch (e) {
-    console.warn('Error fetching notifications from Firestore:', e);
+    console.warn('Error fetching notifications from API:', e);
   }
 
   try {
@@ -179,15 +223,15 @@ export async function getNotifications(): Promise<any[]> {
 
 export async function getAdminEvents(): Promise<any[]> {
   try {
-    const q = query(collection(db, EVENTS_COLLECTION), limit(80));
-    const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const list: any[] = [];
-      snapshot.forEach(d => list.push({ ...d.data(), id: d.id }));
-      return list.reverse();
+    const res = await fetch(resolveAppUrl('/api/admin/events'));
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.events)) {
+        return data.events;
+      }
     }
   } catch (e) {
-    console.warn('Error fetching events from Firestore:', e);
+    console.warn('Error fetching events from API:', e);
   }
 
   try {
@@ -214,11 +258,29 @@ export async function sendBroadcastNotification(title: string, message: string):
     url: '/?source=push_broadcast'
   };
 
-  // 1. Guardar en Firestore
+  // 1. Send via Express broadcast endpoint (updates feed + dispatches real Web Push + writes safely to Firestore)
   try {
-    await setDoc(doc(db, NOTIFICATIONS_COLLECTION, notifId), newNotif);
+    const res = await fetch(resolveAppUrl('/api/push/send-broadcast'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-author-pin': '2534'
+      },
+      body: JSON.stringify({
+        title,
+        message,
+        category: 'DIFUSIÓN DPC',
+        url: '/?source=push_broadcast'
+      })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.notification) {
+        return data.notification;
+      }
+    }
   } catch (e) {
-    console.warn('Could not persist notification in Firestore:', e);
+    console.warn('Could not send broadcast via server API:', e);
   }
 
   // 2. Disparar notificación nativa de navegador / Service Worker si está soportado

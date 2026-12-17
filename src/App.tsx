@@ -357,38 +357,68 @@ export default function App() {
     }
   }, [eliteLabTab]);
 
-  // Global background sync to ensure all devices see uploaded resources in real-time
+  // Global background sync using lightweight /api/education/version check (~150 bytes)
   useEffect(() => {
     let lastGlobalSync = 0;
-    const runGlobalSync = (force: boolean = false) => {
+    let lastEliteRefresh = 0;
+    let lastKnownServerVersion: number | string | null = null;
+    let lastKnownServerCount: number | null = null;
+
+    const runFullSync = (force: boolean = false) => {
       const now = Date.now();
-      if (!force && now - lastGlobalSync < 30000) return;
+      if (!force && now - lastGlobalSync < 60000) return;
       lastGlobalSync = now;
       try {
         const isAdmin = localStorage.getItem('anestesiapro_admin_mode') === 'true' ||
                         sessionStorage.getItem('anestesiapro_author_session') === 'true';
-        syncEducationResourcesWithServer(isAdmin).catch(() => {});
+        syncEducationResourcesWithServer(isAdmin, force).catch(() => {});
       } catch {}
     };
 
-    runGlobalSync(true);
+    const checkVersionAndSyncIfNeeded = async () => {
+      const now = Date.now();
+      if (now - lastGlobalSync < 45000) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      try {
+        const res = await fetch(`/api/education/version?t=${now}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const ver = data?.version;
+        const cnt = data?.count;
+        if (lastKnownServerVersion !== ver || lastKnownServerCount !== cnt) {
+          lastKnownServerVersion = ver;
+          lastKnownServerCount = cnt;
+          runFullSync(false);
+        }
+      } catch {}
+    };
 
-    const interval = setInterval(() => runGlobalSync(false), 60000);
+    // Delay initial background sync slightly so UI mounts & responds instantaneously
+    const bootTimer = setTimeout(() => {
+      runFullSync(false);
+    }, 900);
+
+    const interval = setInterval(() => {
+      checkVersionAndSyncIfNeeded();
+    }, 180000); // Check tiny version endpoint every 3 minutes
 
     const onFocusOrOnline = () => {
-      runGlobalSync(false);
+      checkVersionAndSyncIfNeeded();
       flushPendingProfileSync().catch(() => {});
-      if (isUserRegistered() && !isUserEliteActive()) {
+      const now = Date.now();
+      if (now - lastEliteRefresh > 5 * 60 * 1000 && isUserRegistered() && !isUserEliteActive()) {
+        lastEliteRefresh = now;
         refreshUserEliteStatusFromCloud(false).catch(() => {});
       }
     };
-    const onNewPublish = () => runGlobalSync(true);
+    const onNewPublish = () => runFullSync(true);
 
     window.addEventListener('focus', onFocusOrOnline);
     window.addEventListener('online', onFocusOrOnline);
     window.addEventListener('anestesiapro_new_resource_published', onNewPublish);
 
     return () => {
+      clearTimeout(bootTimer);
       clearInterval(interval);
       window.removeEventListener('focus', onFocusOrOnline);
       window.removeEventListener('online', onFocusOrOnline);

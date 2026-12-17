@@ -9,9 +9,10 @@ const USER_STORAGE_KEY = 'anestesiapro_registered_user';
 const USER_PROMPT_DISMISSED_KEY = 'anestesiapro_user_reg_dismissed_v1';
 const PENDING_CLOUD_SYNC_KEY = 'anestesiapro_pending_cloud_sync_v1';
 const LAST_ACTIVE_HEARTBEAT_KEY = 'anestesiapro_last_active_heartbeat_v1';
+const ADMIN_CRM_CACHE_KEY = 'anestesiapro_admin_crm_cache_v1';
 const APP_VERSION = '2026.2';
-const HEARTBEAT_TTL_MS = 24 * 60 * 60 * 1000;
-const CLIENT_CACHE_TTL_MS = 3 * 60 * 1000;
+const HEARTBEAT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
 
 let clientUserFirestoreQuotaUntil = 0;
 let clientUsersCache: {
@@ -21,6 +22,41 @@ let clientUsersCache: {
   lastDocSnapshot: any;
   hasMore: boolean;
 } | null = null;
+
+function readPersistentAdminCrmCache(): RegisteredUser[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(ADMIN_CRM_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePersistentAdminCrmCache(users: RegisteredUser[]): void {
+  if (typeof window === 'undefined' || !Array.isArray(users) || users.length === 0) return;
+  try {
+    // Strip large base64 signatures/stamps so localStorage stays compact
+    const compact = users.map((u) => {
+      const { digitalSignatureUrl, digitalStampUrl, ...rest } = u;
+      return rest as RegisteredUser;
+    });
+    localStorage.setItem(ADMIN_CRM_CACHE_KEY, JSON.stringify(compact));
+  } catch {}
+}
+
+function buildCloudSafeUserPayload(user: RegisteredUser): Record<string, any> {
+  const raw = JSON.parse(JSON.stringify(user || {}));
+  if (typeof raw.digitalSignatureUrl === 'string' && raw.digitalSignatureUrl.startsWith('data:')) {
+    delete raw.digitalSignatureUrl;
+  }
+  if (typeof raw.digitalStampUrl === 'string' && raw.digitalStampUrl.startsWith('data:')) {
+    delete raw.digitalStampUrl;
+  }
+  return raw;
+}
 
 export function invalidateRegisteredUsersCache(): void {
   clientUsersCache = null;
@@ -614,6 +650,7 @@ export async function lookupUserProfileInCloud(identifier: string, forceCloud: b
     (cleanPhone.length >= 10 && cleanPhone.endsWith('4243291438'));
 
   // 1. Express backend lookup (supports force=true for immediate license verification)
+  let serverCheckedCloud = false;
   try {
     const res = await fetch(resolveAppUrl(`/api/users/status/${encodeURIComponent(raw)}?force=${forceCloud ? 'true' : 'false'}&_t=${Date.now()}`));
     if (res.ok) {
@@ -621,12 +658,18 @@ export async function lookupUserProfileInCloud(identifier: string, forceCloud: b
       if (data.success && data.exists && data.user) {
         return data.user as RegisteredUser;
       }
+      if (data.success && data.cloudChecked) {
+        serverCheckedCloud = true;
+      }
     }
   } catch {}
 
   if (isCarlosIdentifier) {
     return buildMasterCarlosProfile();
   }
+
+  // Avoid duplicate Firestore query when Express already queried Firestore for the same identifier
+  if (serverCheckedCloud && !forceCloud) return null;
 
   // 2. Direct Cloud Firestore targeted fallback (respecting quota backoff)
   if (!db || Date.now() < clientUserFirestoreQuotaUntil) return null;
@@ -650,26 +693,54 @@ export async function lookupUserProfileInCloud(identifier: string, forceCloud: b
     );
   };
 
-  for (const colName of ['registered_users', 'usuarios_anestesiapro', 'medicos_registrados']) {
-    try {
-      // Targeted query by email first to avoid full collection scan
-      if (clean.includes('@')) {
-        const qEmail = query(collection(db, colName), where('email', '==', clean), limit(1));
-        const emailSnap = await Promise.race([
-          getDocs(qEmail),
-          new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500))
-        ]);
-        if (emailSnap && !emailSnap.empty) {
-          const d = emailSnap.docs[0];
-          const data = { ...d.data(), id: d.data()?.id || d.id };
-          if (matchesDoctor(data)) return data as RegisteredUser;
-        }
-      }
+  // Direct Firestore targeted lookup (1-2 read units instead of scanning multiple collections)
+  try {
+    const colRef = collection(db, 'registered_users');
 
-      // Bounded scan fallback (max 100 docs in canonical, 60 in legacy)
-      const scanLimit = colName === 'registered_users' ? 100 : 60;
+    // 2a. Exact document ID check first (1 read unit)
+    if (raw.startsWith('usr_')) {
+      const directSnap = await Promise.race([
+        getDoc(doc(db, 'registered_users', raw)),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))
+      ]);
+      if (directSnap && directSnap.exists()) {
+        const data = { ...directSnap.data(), id: directSnap.data()?.id || directSnap.id };
+        if (matchesDoctor(data)) return data as RegisteredUser;
+      }
+    }
+
+    // 2b. Targeted query by email (1 read unit)
+    if (clean.includes('@')) {
+      const qEmail = query(colRef, where('email', '==', clean), limit(1));
+      const emailSnap = await Promise.race([
+        getDocs(qEmail),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500))
+      ]);
+      if (emailSnap && !emailSnap.empty) {
+        const d = emailSnap.docs[0];
+        const data = { ...d.data(), id: d.data()?.id || d.id };
+        if (matchesDoctor(data)) return data as RegisteredUser;
+      }
+    }
+
+    // 2c. Targeted query by idNumber / cedula (1 read unit)
+    if (cleanDigits.length >= 6) {
+      const qCedula = query(colRef, where('idNumber', '==', raw.toUpperCase()), limit(1));
+      const cedulaSnap = await Promise.race([
+        getDocs(qCedula),
+        new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500))
+      ]);
+      if (cedulaSnap && !cedulaSnap.empty) {
+        const d = cedulaSnap.docs[0];
+        const data = { ...d.data(), id: d.data()?.id || d.id };
+        if (matchesDoctor(data)) return data as RegisteredUser;
+      }
+    }
+
+    // 2d. Bounded scan ONLY when explicitly forced
+    if (forceCloud) {
       const snap = await Promise.race([
-        getDocs(query(collection(db, colName), limit(scanLimit))),
+        getDocs(query(colRef, limit(50))),
         new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 4500))
       ]);
       if (snap && !snap.empty) {
@@ -683,11 +754,10 @@ export async function lookupUserProfileInCloud(identifier: string, forceCloud: b
         });
         if (found) return found;
       }
-    } catch (err: any) {
-      if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
-        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
-        break;
-      }
+    }
+  } catch (err: any) {
+    if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
+      clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
     }
   }
 
@@ -710,6 +780,7 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
   }
 
   let serverSynced = false;
+  let serverFirestoreSaved = false;
   let firestoreSynced = false;
   let finalUser: RegisteredUser = {
     ...user,
@@ -721,7 +792,7 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
   };
 
   try {
-    // 1. Upload to server backup first (reliable Express API)
+    // 1. Upload to server backup first (Express handles disk + compact Firestore write)
     try {
       const srvRes = await fetch(resolveAppUrl('/api/users/register'), {
         method: 'POST',
@@ -732,6 +803,7 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
         const srvData = await srvRes.json();
         if (srvData.success && srvData.user) {
           serverSynced = true;
+          serverFirestoreSaved = Boolean(srvData.firestorePersisted);
           finalUser = {
             ...finalUser,
             ...srvData.user,
@@ -742,11 +814,11 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
       }
     } catch {}
 
-    // 2. Write ONLY to single canonical Cloud Firestore collection (`registered_users`)
-    if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
+    // 2. Fallback direct Cloud Firestore write ONLY if Express server did not already persist it
+    if (db && !serverFirestoreSaved && Date.now() >= clientUserFirestoreQuotaUntil) {
       try {
         const userId = finalUser.id;
-        const cleanPayload = JSON.parse(JSON.stringify(finalUser));
+        const cleanPayload = buildCloudSafeUserPayload(finalUser);
         await Promise.race([
           setDoc(doc(db, 'registered_users', userId), {
             ...cleanPayload,
@@ -951,10 +1023,14 @@ export async function refreshUserEliteStatusFromCloud(forceCloud: boolean = true
     };
   }
 
-  let cloudUser: RegisteredUser | null = null;
+  // 1. Query Express backend first (uses server cache + targeted lookup without double Firestore calls)
+  let cloudUser: RegisteredUser | null = await lookupUserProfileInCloud(
+    localProfile.email || localProfile.idNumber || identifier,
+    forceCloud
+  );
 
-  // 1. Direct Firestore document check by exact ID when forced (fastest way to pick up admin plan changes)
-  if (forceCloud && db && localProfile.id && Date.now() >= clientUserFirestoreQuotaUntil) {
+  // 2. Direct Firestore fallback by exact ID ONLY if Express did not find the profile
+  if (!cloudUser && forceCloud && db && localProfile.id && Date.now() >= clientUserFirestoreQuotaUntil) {
     try {
       const snap = await Promise.race([
         getDoc(doc(db, 'registered_users', localProfile.id)),
@@ -968,18 +1044,6 @@ export async function refreshUserEliteStatusFromCloud(forceCloud: boolean = true
         clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
       }
     }
-  }
-
-  // 2. Fallback or cross-field lookup via Express + Firestore query
-  const queriedUser = await lookupUserProfileInCloud(
-    localProfile.email || localProfile.idNumber || identifier,
-    forceCloud
-  );
-
-  if (!cloudUser) {
-    cloudUser = queriedUser;
-  } else if (queriedUser && queriedUser.elitePlan?.status === 'active' && cloudUser.elitePlan?.status !== 'active') {
-    cloudUser = queriedUser;
   }
 
   if (!cloudUser) {
@@ -1209,7 +1273,7 @@ export async function registerUserProfile(formData: {
   if (db && Date.now() >= clientUserFirestoreQuotaUntil && !serverFirestoreSaved) {
     try {
       const finalDocId = userPayload.id;
-      const sanitizedPayload = JSON.parse(JSON.stringify(userPayload));
+      const sanitizedPayload = buildCloudSafeUserPayload(userPayload);
       const writeBatch: Promise<any>[] = [
         setDoc(doc(db, 'registered_users', finalDocId), {
           ...sanitizedPayload,
@@ -1306,11 +1370,16 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
   const validUsers = rawUsers.filter(u => {
     if (!u || !u.fullName || String(u.fullName).trim().length < 3) return false;
     const lowerName = String(u.fullName).toLowerCase().trim();
+    const lowerEmail = normalizeEmail(u.email);
     if (
       lowerName === 'colega visitante' ||
       lowerName === 'colega anónimo' ||
       lowerName === 'colega anonimo' ||
       lowerName === 'visitante' ||
+      lowerName === 'dr(a). anestesiólogo' ||
+      lowerName === 'dr(a). anestesiologo' ||
+      lowerEmail.startsWith('medico_anonimo@') ||
+      lowerEmail.startsWith('visitante@') ||
       lowerName.includes('usuario de prueba') ||
       lowerName.includes('prueba cloud') ||
       lowerName.includes('test verification')
@@ -1476,6 +1545,8 @@ function extractClientDoctorFromSource(data: any, docId: string = ''): Registere
       n === 'visitante' ||
       n === 'médico' ||
       n === 'medico' ||
+      n === 'dr(a). anestesiólogo' ||
+      n === 'dr(a). anestesiologo' ||
       n.includes('usuario de prueba') ||
       n.includes('prueba cloud') ||
       n.includes('test verification')
@@ -1678,7 +1749,7 @@ function buildStatsSummary(
 export async function getRegisteredUsersList(
   pin: string = '2534',
   forceCloud: boolean = false,
-  pageLimit: number = 100
+  pageLimit: number = 300
 ): Promise<{
   success: boolean;
   users: RegisteredUser[];
@@ -1687,6 +1758,9 @@ export async function getRegisteredUsersList(
   hasMore?: boolean;
   error?: string;
 }> {
+  if (forceCloud) {
+    clientUserFirestoreQuotaUntil = 0;
+  }
   if (!forceCloud && clientUsersCache && (Date.now() - clientUsersCache.timestamp) < CLIENT_CACHE_TTL_MS) {
     return {
       success: true,
@@ -1783,9 +1857,15 @@ export async function getRegisteredUsersList(
     }
   }
 
-  // Founder fallback ONLY (no pre-seeded fake doctors!)
+  // Founder baseline + persistent CRM local cache so quota limits or server restarts never wipe previously synced doctors
   const ADMIN_BASELINE: RegisteredUser[] = [buildMasterCarlosProfile()];
-  const accumulatedList: RegisteredUser[] = [...ADMIN_BASELINE, ...serverUsers, ...firestoreUsers];
+  const persistentCrmCache = readPersistentAdminCrmCache();
+  const accumulatedList: RegisteredUser[] = [
+    ...ADMIN_BASELINE,
+    ...persistentCrmCache,
+    ...serverUsers,
+    ...firestoreUsers
+  ];
 
   const allUsers = deduplicateClientUsers(accumulatedList);
   allUsers.sort((a, b) => new Date(b.registeredAt || 0).getTime() - new Date(a.registeredAt || 0).getTime());
@@ -1797,6 +1877,11 @@ export async function getRegisteredUsersList(
     cloudStatus = 'cloud';
   } else if (serverUsers.length > 0) {
     cloudStatus = 'server_cache';
+  }
+
+  // Persist CRM snapshot whenever we obtained live cloud/server doctors
+  if (cloudStatus === 'cloud' || allUsers.length > 1) {
+    writePersistentAdminCrmCache(allUsers);
   }
 
   const effectiveTotal = Math.max(allUsers.length, firestoreTotalCount, serverTotalCount);
@@ -2078,6 +2163,12 @@ export async function updateAdminUserElitePlan(
  */
 export async function deleteAdminUser(userId: string, pin: string = '2534'): Promise<boolean> {
   invalidateRegisteredUsersCache();
+  try {
+    const cached = readPersistentAdminCrmCache();
+    if (cached.length > 0) {
+      writePersistentAdminCrmCache(cached.filter((u) => u.id !== userId));
+    }
+  } catch {}
   let directDeleted = false;
 
   if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
@@ -2122,25 +2213,31 @@ export async function getGlobalRegistrationSettings(): Promise<{ requireRegistra
     }
   } catch (e) {}
 
-  // 2. Try Cloud Firestore with 2s timeout
-  try {
-    const timeoutPromise = new Promise<never>((_, reject) => 
-      setTimeout(() => reject(new Error('Firestore timeout')), 2000)
-    );
-    const metaSnap = await Promise.race([
-      getDoc(doc(db, 'app_meta', 'settings')),
-      timeoutPromise
-    ]);
-    if (metaSnap && (metaSnap as any).exists && (metaSnap as any).exists()) {
-      const data = (metaSnap as any).data();
-      if (data && typeof data.requireRegistration === 'boolean') {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('anestesiapro_require_registration', String(data.requireRegistration));
+  // 2. Try Cloud Firestore with quota guard ONLY if Express backend failed
+  if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) => 
+        setTimeout(() => reject(new Error('Firestore timeout')), 2000)
+      );
+      const metaSnap = await Promise.race([
+        getDoc(doc(db, 'app_meta', 'settings')),
+        timeoutPromise
+      ]);
+      if (metaSnap && (metaSnap as any).exists && (metaSnap as any).exists()) {
+        const data = (metaSnap as any).data();
+        if (data && typeof data.requireRegistration === 'boolean') {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('anestesiapro_require_registration', String(data.requireRegistration));
+          }
+          return { requireRegistration: data.requireRegistration };
         }
-        return { requireRegistration: data.requireRegistration };
+      }
+    } catch (e: any) {
+      if (String(e?.message || e?.code || '').toLowerCase().includes('quota') || e?.code === 'resource-exhausted') {
+        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
       }
     }
-  } catch (e) {}
+  }
 
   // 3. Fallback to cached or mandatory default (true)
   if (typeof window !== 'undefined') {

@@ -5689,12 +5689,13 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         : '✅ ¡Recurso y foto actualizados exitosamente!');
       setTimeout(() => setToastMessage(null), 4000);
 
-      // 2. Transmit to server & Cloud Firestore in background (non-blocking)
+      // 2. Transmit to server first (fall back to client Firestore only if server didn't sync)
       (async () => {
+        let serverCloudSynced = false;
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 4000);
-          await fetch(`/api/education/resources/${encodeURIComponent(resourceToEdit.id)}`, {
+          const timer = setTimeout(() => controller.abort(), 5000);
+          const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceToEdit.id)}`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -5704,14 +5705,20 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             signal: controller.signal
           });
           clearTimeout(timer);
+          if (putRes.ok) {
+            const putData = await putRes.json().catch(() => null);
+            serverCloudSynced = Boolean(putData?.cloudSynced);
+          }
         } catch (srvErr) {
           console.warn('[AnestesiaPro] Background server PUT note:', srvErr);
         }
 
-        try {
-          saveCloudResource(updatedPayload);
-        } catch (cloudErr) {
-          console.warn('[AnestesiaPro Cloud] Background Cloud Firestore note:', cloudErr);
+        if (!serverCloudSynced) {
+          try {
+            saveCloudResource(updatedPayload);
+          } catch (cloudErr) {
+            console.warn('[AnestesiaPro Cloud] Background Cloud Firestore note:', cloudErr);
+          }
         }
       })();
     } catch (err) {
@@ -5870,12 +5877,13 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         : '✅ Foto subida y guardada exitosamente.');
       setTimeout(() => setToastMessage(null), 3500);
 
-      // 2. Transmit update to server & Cloud Firestore in background
+      // 2. Transmit update to server first (fall back to client Firestore only if server didn't sync)
       (async () => {
+        let serverCloudSynced = false;
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 4000);
-          await fetch(`/api/education/resources/${encodeURIComponent(resourceId)}`, {
+          const timer = setTimeout(() => controller.abort(), 6000);
+          const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceId)}`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -5886,11 +5894,17 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             signal: controller.signal
           });
           clearTimeout(timer);
+          if (putRes.ok) {
+            const putData = await putRes.json().catch(() => null);
+            serverCloudSynced = Boolean(putData?.cloudSynced);
+          }
         } catch (srvErr) {}
 
-        try {
-          saveCloudResource(updatedPayload);
-        } catch (e) {}
+        if (!serverCloudSynced) {
+          try {
+            saveCloudResource(updatedPayload);
+          } catch (e) {}
+        }
       })();
     } catch (err) {
       console.error('Error uploading photo/carousel:', err);
@@ -5933,12 +5947,13 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       setToastMessage('✅ Foto eliminada correctamente.');
       setTimeout(() => setToastMessage(null), 3000);
 
-      // Transmit to server & Cloud Firestore in background
+      // Transmit to server first (fall back to client Firestore only if server didn't sync)
       (async () => {
+        let serverCloudSynced = false;
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 4000);
-          await fetch(`/api/education/resources/${encodeURIComponent(resourceId)}`, {
+          const timer = setTimeout(() => controller.abort(), 5000);
+          const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceId)}`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -5948,11 +5963,17 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             signal: controller.signal
           });
           clearTimeout(timer);
+          if (putRes.ok) {
+            const putData = await putRes.json().catch(() => null);
+            serverCloudSynced = Boolean(putData?.cloudSynced);
+          }
         } catch (srvErr) {}
 
-        try {
-          saveCloudResource(updatedPayload);
-        } catch (e) {}
+        if (!serverCloudSynced) {
+          try {
+            saveCloudResource(updatedPayload);
+          } catch (e) {}
+        }
       })();
     } catch (err) {
       console.error('Error deleting photo:', err);
@@ -6438,13 +6459,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     if (!silent) setIsSyncingWithServer(true);
 
     try {
-      // 1. Direct Cloud Firestore synchronization non-blocking in parallel
-      Promise.allSettled(customItemsToSync.map(item => saveCloudResource(item))).catch(e => {
-        console.warn('[AnestesiaPro Cloud] Background Firestore sync notice:', e);
-      });
-
-      // 2. Batch upload all items to server API in a single request instead of sequential loops
+      // 1. Batch upload all items to server API in a single request (avoids duplicate client/server Firestore writes)
       let lastServerItems: EducationalResource[] | null = null;
+      let serverCloudSynced = false;
       try {
         const res = await fetch('/api/education/resources', {
           method: 'POST',
@@ -6460,12 +6477,19 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         });
         if (res.ok) {
           const data = await res.json();
+          serverCloudSynced = Boolean(data.cloudSynced);
           if (data.success && Array.isArray(data.allResources)) {
             lastServerItems = data.allResources as EducationalResource[];
           }
         }
       } catch (itemErr) {
         console.warn('[AnestesiaPro] Error syncing batch items to server:', itemErr);
+      }
+
+      if (!serverCloudSynced) {
+        Promise.allSettled(customItemsToSync.map(item => saveCloudResource(item))).catch(e => {
+          console.warn('[AnestesiaPro Cloud] Background Firestore sync notice:', e);
+        });
       }
 
       if (lastServerItems && lastServerItems.length > 0) {
@@ -7061,31 +7085,38 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     }
   };
 
-  // Resilient uploader: uses direct FormData <= 4.5 MB and chunked /api/upload/chunk > 4.5 MB
+  // Resilient uploader: uses direct FormData <= 2.5 MB and chunked /api/upload/chunk with 25s timeout and automatic fallback
   const uploadFileResilient = async (
     file: File,
     fileName: string,
     onProgress?: (msg: string) => void
   ): Promise<string | null> => {
-    const CHUNK_THRESHOLD = 4.5 * 1024 * 1024;
+    const CHUNK_THRESHOLD = 2.5 * 1024 * 1024;
     if (file.size <= CHUNK_THRESHOLD) {
-      const formData = new FormData();
-      formData.append('file', file);
-      const uploadRes = await fetch('/api/upload', {
-        method: 'POST',
-        headers: {
-          'x-author-pin': '2534',
-          'x-client-app': 'anestesiapro'
-        },
-        body: formData
-      });
-      if (uploadRes.ok) {
-        const uploadData = await uploadRes.json();
-        if (uploadData.success && uploadData.url) {
-          return uploadData.url;
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
+        const uploadRes = await fetch('/api/upload', {
+          method: 'POST',
+          headers: {
+            'x-author-pin': '2534',
+            'x-client-app': 'anestesiapro'
+          },
+          body: formData,
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (uploadRes.ok) {
+          const uploadData = await uploadRes.json();
+          if (uploadData.success && uploadData.url) {
+            return uploadData.url;
+          }
         }
+      } catch (directErr) {
+        // If direct upload times out or fails, fallback to chunked upload below
       }
-      return null;
     }
 
     const CHUNK_SIZE = 2 * 1024 * 1024;
@@ -7352,15 +7383,10 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       let serverSyncSuccess = false;
       let cloudSyncSuccess = false;
       let lastServerItems: EducationalResource[] | null = null;
-
-      try {
-        const cloudResults = await Promise.allSettled(itemsToUpload.map(item => saveCloudResource(item)));
-        cloudSyncSuccess = cloudResults.some(r => r.status === 'fulfilled' && r.value === true);
-      } catch (e) {
-        console.warn('[AnestesiaPro Cloud] Save error:', e);
-      }
+      const fallbackCloudItems: EducationalResource[] = [];
 
       for (const item of itemsToUpload) {
+        let itemCloudSynced = false;
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 30000);
@@ -7381,7 +7407,10 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           if (res.ok) {
             const data = await res.json();
             if (data.success) {
-              if (data.cloudSynced) cloudSyncSuccess = true;
+              if (data.cloudSynced) {
+                cloudSyncSuccess = true;
+                itemCloudSynced = true;
+              }
               if (Array.isArray(data.allResources)) {
                 serverSyncSuccess = true;
                 lastServerItems = data.allResources as EducationalResource[];
@@ -7390,6 +7419,20 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           }
         } catch (fetchErr) {
           console.warn('[AnestesiaPro] Server publish note:', fetchErr);
+        }
+        if (!itemCloudSynced) {
+          fallbackCloudItems.push(item);
+        }
+      }
+
+      if (fallbackCloudItems.length > 0) {
+        try {
+          const cloudResults = await Promise.allSettled(fallbackCloudItems.map(item => saveCloudResource(item)));
+          if (cloudResults.some(r => r.status === 'fulfilled' && r.value === true)) {
+            cloudSyncSuccess = true;
+          }
+        } catch (e) {
+          console.warn('[AnestesiaPro Cloud] Save error:', e);
         }
       }
 

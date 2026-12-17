@@ -27,14 +27,26 @@ function safeReloadOnceForVersion(targetVersion: string): void {
   window.location.reload();
 }
 
-export async function checkServerAppVersion(): Promise<void> {
+const VERSION_CHECK_COOLDOWN_MS = 60 * 1000;
+let lastVersionCheckAt = 0;
+
+export async function checkServerAppVersion(force = false): Promise<void> {
   if (typeof window === 'undefined' || !navigator.onLine) return;
+  const now = Date.now();
+  if (!force && now - lastVersionCheckAt < VERSION_CHECK_COOLDOWN_MS) return;
+  lastVersionCheckAt = now;
   try {
-    const res = await fetch(`/api/app-version?t=${Date.now()}`, { cache: 'no-store' });
+    const res = await fetch(`/api/app-version?t=${now}`, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     const serverVersion = typeof data?.version === 'string' ? data.version.trim() : '';
     if (serverVersion && serverVersion !== APP_BUILD_VERSION) {
+      // Avoid reload loop if this version already triggered a reload in this session
+      try {
+        if (sessionStorage.getItem(RELOAD_GUARD_KEY) === serverVersion) {
+          return;
+        }
+      } catch {}
       console.log(`[AnestesiaPro AutoUpdate] Nueva versión detectada (${APP_BUILD_VERSION} -> ${serverVersion}). Actualizando...`);
       await clearAppCachesOnly();
       if ('serviceWorker' in navigator) {
@@ -55,14 +67,13 @@ export function registerSW() {
     return;
   }
 
-  // Always check server version on startup, focus, and reconnect (works in browser, PWA & preview)
+  // Always check server version on startup (delayed) and throttled reconnect/visibility
   try {
-    setTimeout(() => { checkServerAppVersion(); }, 1200);
-    window.addEventListener('focus', () => { checkServerAppVersion(); });
-    window.addEventListener('online', () => { checkServerAppVersion(); });
+    setTimeout(() => { checkServerAppVersion(true); }, 2500);
+    window.addEventListener('online', () => { checkServerAppVersion(false); });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        checkServerAppVersion();
+        checkServerAppVersion(false);
       }
     });
   } catch {}

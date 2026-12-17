@@ -22,7 +22,7 @@ import {
   Bell
 } from 'lucide-react';
 import { broadcastPushNotification } from '../../lib/pushNotificationService';
-import { deduplicateCarouselSlides } from '../../lib/educationStorage';
+import { deduplicateCarouselSlides, ensureResourceMediaLoaded } from '../../lib/educationStorage';
 
 interface InstagramCarouselViewerProps {
   resource: EducationalResource;
@@ -37,25 +37,14 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
   isAdmin,
   onTriggerPush
 }) => {
+  const [recoveredSlides, setRecoveredSlides] = useState<string[] | null>(null);
+  const recoveryAttemptedRef = useRef<Record<string, boolean>>({});
+
   // Extract all images for the carousel with resilient pairing and automatic deduplication
   const images: string[] = React.useMemo(() => {
-    if (resource.id === 'res-carousel-1794310939986-8d4hg') {
-      const aiPlates = [
-        '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
-        '/uploads/1794310939541_Placa_2_calcular_tendencias_4x5.jpg',
-        '/uploads/1794310939542_Placa_3_1_anticipacion_hemo_4x5.jpg',
-        '/uploads/1794310939543_Placa_4_2_precision_farmaco_4x5.jpg',
-        '/uploads/1794310939544_Placa_5_1_resolver_el_impre_4x5.jpg',
-        '/uploads/1794310939545_Placa_6_2_juicio_clinico_b_4x5.jpg',
-        '/uploads/1794310939546_Placa_7_ventajas_vs_desvent_4x5.jpg',
-        '/uploads/1794310939547_Placa_8_los_algoritmos_no_so_4x5.jpg',
-        '/uploads/1794310939548_Placa_9_amenaza_o_evolucion_4x5.jpg'
-      ];
-      if (!resource.images || resource.images.length < 9) {
-        return aiPlates;
-      }
+    if (recoveredSlides && recoveredSlides.length > 0) {
+      return deduplicateCarouselSlides(recoveredSlides);
     }
-
     const count = Math.max(
       Array.isArray(resource.images) ? resource.images.length : 0,
       Array.isArray(resource.imagesData) ? resource.imagesData.length : 0
@@ -66,13 +55,13 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
         const dataUrl = resource.imagesData?.[i];
         const normalUrl = resource.images?.[i];
         const item = (dataUrl && dataUrl.startsWith('data:')) ? dataUrl : (normalUrl || dataUrl);
-        if (item && typeof item === 'string' && item.trim().length > 0) {
+        if (item && typeof item === 'string' && item.trim().length > 0 && !item.startsWith('/images/')) {
           list.push(item);
         }
       }
       if (list.length > 0) return deduplicateCarouselSlides(list);
     }
-    if (resource.fileDataUrl && !resource.fileDataUrl.startsWith('data:application/pdf')) {
+    if (resource.fileDataUrl && !resource.fileDataUrl.startsWith('data:application/pdf') && resource.fileDataUrl.startsWith('data:image/')) {
       return [resource.fileDataUrl];
     }
     if (resource.url && (
@@ -85,7 +74,7 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
       return [resource.url];
     }
     return [];
-  }, [resource.id, resource.updatedAt, resource.url, resource.fileDataUrl, resource.images?.length, resource.imagesData?.length]);
+  }, [resource.id, resource.updatedAt, resource.url, resource.fileDataUrl, resource.images, resource.imagesData, recoveredSlides]);
 
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState<boolean>(false);
@@ -93,9 +82,48 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
   const [copiedNotification, setCopiedNotification] = useState<boolean>(false);
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
   const [isImageLoading, setIsImageLoading] = useState<boolean>(false);
+  const [isRecoveringSlides, setIsRecoveringSlides] = useState<boolean>(false);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [lightboxZoom, setLightboxZoom] = useState<number>(1);
   const [viewFullPlate, setViewFullPlate] = useState<boolean>(true); // Dr. Carlos Leal: Placa entera 100% sin recortar
+
+  const attemptMediaRecovery = React.useCallback(async () => {
+    if (!resource.id || recoveryAttemptedRef.current[resource.id]) return false;
+    recoveryAttemptedRef.current[resource.id] = true;
+    setIsRecoveringSlides(true);
+    try {
+      const hydrated = await ensureResourceMediaLoaded(resource);
+      const nextSlides = Array.isArray(hydrated.images) && hydrated.images.length > 0
+        ? hydrated.images
+        : (Array.isArray(hydrated.imagesData) && hydrated.imagesData.length > 0 ? hydrated.imagesData : []);
+      if (nextSlides.length > 0) {
+        setRecoveredSlides(nextSlides);
+        setFailedImages({});
+        return true;
+      }
+    } catch {
+      // ignore recovery errors
+    } finally {
+      setIsRecoveringSlides(false);
+    }
+    return false;
+  }, [resource]);
+
+  // Reset slide index and error states when switching resource
+  useEffect(() => {
+    setCurrentIndex(0);
+    setFailedImages({});
+    setRecoveredSlides(null);
+    setZoomLevel(1);
+    setLightboxZoom(1);
+  }, [resource.id]);
+
+  // If carousel opened with 0 images, automatically attempt server/cloud recovery once
+  useEffect(() => {
+    if (images.length === 0 && resource.id && !recoveryAttemptedRef.current[resource.id]) {
+      attemptMediaRecovery();
+    }
+  }, [images.length, resource.id, attemptMediaRecovery]);
 
   // Reset zoom whenever user changes slide
   useEffect(() => {
@@ -315,9 +343,21 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
 
   if (images.length === 0) {
     return (
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center text-slate-400">
-        <Layers className="w-10 h-10 mx-auto text-slate-600 mb-2" />
-        <p className="text-sm font-bold">No hay imágenes disponibles para este carrusel.</p>
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center text-slate-300 space-y-2 max-w-3xl mx-auto">
+        {isRecoveringSlides ? (
+          <>
+            <Loader2 className="w-8 h-8 mx-auto text-cyan-400 animate-spin mb-2" />
+            <p className="text-sm font-bold text-white">Buscando láminas respaldadas en el servidor...</p>
+          </>
+        ) : (
+          <>
+            <Layers className="w-10 h-10 mx-auto text-slate-500 mb-2" />
+            <p className="text-sm font-black text-white">{resource.title}</p>
+            <p className="text-xs text-slate-400 max-w-md mx-auto">
+              Las láminas de este carrusel no están disponibles en el almacenamiento actual. Si eres el autor, puedes volver a subirlas con &quot;+ Añadir Fotos&quot;.
+            </p>
+          </>
+        )}
       </div>
     );
   }
@@ -570,13 +610,18 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
               loading="eager"
               referrerPolicy="no-referrer"
               onLoad={() => setIsImageLoading(false)}
-              onError={(e) => {
+              onError={async (e) => {
+                const imgEl = e.currentTarget;
                 const dataFb = (resource.imagesData && resource.imagesData[currentIndex] && resource.imagesData[currentIndex].startsWith('data:'))
                   ? resource.imagesData[currentIndex]
                   : ((resource.fileDataUrl && resource.fileDataUrl.startsWith('data:')) ? resource.fileDataUrl : null);
-                if (dataFb && e.currentTarget.src !== dataFb) {
-                  e.currentTarget.src = dataFb;
+                if (dataFb && imgEl.src !== dataFb) {
+                  imgEl.src = dataFb;
                   return;
+                }
+                if (resource.id && !recoveryAttemptedRef.current[resource.id]) {
+                  const recovered = await attemptMediaRecovery();
+                  if (recovered) return;
                 }
                 setIsImageLoading(false);
                 setFailedImages(prev => ({ ...prev, [currentIndex]: true }));

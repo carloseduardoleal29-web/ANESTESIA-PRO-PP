@@ -13,7 +13,8 @@ import {
   batchSaveCloudResources,
   subscribeToCloudResources,
   seedInitialResourcesToFirestore,
-  loadMediaChunks
+  loadMediaChunks,
+  loadCarouselSlides
 } from './cloudEducationService';
 
 const DB_NAME = 'AnestesiaPro_EducationDB';
@@ -71,8 +72,9 @@ export const DEFAULT_TOMBSTONES: string[] = [
 export function deduplicateCarouselSlides(list: string[]): string[] {
   if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
 
-  // Filter valid strings
-  const valid = list.filter(item => typeof item === 'string' && item.trim().length > 0);
+  const valid = list
+    .filter(item => typeof item === 'string' && item.trim().length > 0)
+    .map(item => item.trim());
   if (valid.length <= 1) return valid;
 
   // 1. Detect exact double mount (e.g. 5 slides duplicated to 10)
@@ -83,10 +85,8 @@ export function deduplicateCarouselSlides(list: string[]): string[] {
     const isDouble = firstHalf.every((slide, idx) => {
       const match = secondHalf[idx];
       if (slide === match) return true;
-      if (typeof slide === 'string' && typeof match === 'string') {
-        if (slide.length === match.length && slide.slice(0, 100) === match.slice(0, 100)) {
-          return true;
-        }
+      if (slide.length === match.length && slide.slice(0, 120) === match.slice(0, 120)) {
+        return true;
       }
       return false;
     });
@@ -95,11 +95,13 @@ export function deduplicateCarouselSlides(list: string[]): string[] {
     }
   }
 
-  // 2. Filter duplicate slides by key/fingerprint
+  // 2. Filter duplicate slides by exact fingerprint (start + middle + end + length for large data URLs)
   const seen = new Set<string>();
   const unique: string[] = [];
   for (const item of valid) {
-    const key = item.length > 500 ? `${item.length}_${item.slice(0, 80)}_${item.slice(-80)}` : item;
+    const key = item.length > 500
+      ? `${item.length}_${item.slice(0, 90)}_${item.slice(Math.floor(item.length / 2), Math.floor(item.length / 2) + 60)}_${item.slice(-90)}`
+      : item;
     if (!seen.has(key)) {
       seen.add(key);
       unique.push(item);
@@ -144,39 +146,8 @@ export function sanitizeResource(item: any): any {
     cleanFileDataUrl = '';
   }
 
-  let cleanCaptions = item.imageCaptions;
-  if (item.id === 'res-carousel-1794310939986-8d4hg') {
-    const aiPlates = [
-      '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
-      '/uploads/1794310939541_Placa_2_calcular_tendencias_4x5.jpg',
-      '/uploads/1794310939542_Placa_3_1_anticipacion_hemo_4x5.jpg',
-      '/uploads/1794310939543_Placa_4_2_precision_farmaco_4x5.jpg',
-      '/uploads/1794310939544_Placa_5_1_resolver_el_impre_4x5.jpg',
-      '/uploads/1794310939545_Placa_6_2_juicio_clinico_b_4x5.jpg',
-      '/uploads/1794310939546_Placa_7_ventajas_vs_desvent_4x5.jpg',
-      '/uploads/1794310939547_Placa_8_los_algoritmos_no_so_4x5.jpg',
-      '/uploads/1794310939548_Placa_9_amenaza_o_evolucion_4x5.jpg'
-    ];
-    const aiCaptions = [
-      'Placa 1 la inteligencia art 4x5',
-      'Placa 2 calcular tendencias 4x5',
-      'Placa 3 1 anticipacion hemo 4x5',
-      'Placa 4 2 precision farmaco 4x5',
-      'Placa 5 1 resolver el impre 4x5',
-      'Placa 6 2 juicio clinico b 4x5',
-      'Placa 7 ventajas vs desvent 4x5',
-      'Placa 8 los algoritmos no so 4x5',
-      'Placa 9 amenaza o evolucion 4x5'
-    ];
-    if (cleanImages.length < 9) {
-      cleanImages = [...aiPlates];
-    }
-    if (!cleanCaptions || cleanCaptions.length < 9) {
-      cleanCaptions = [...aiCaptions];
-    }
-    if (!cleanUrl) {
-      cleanUrl = aiPlates[0];
-    }
+  if (!cleanUrl && cleanImages.length > 0) {
+    cleanUrl = cleanImages[0];
   }
 
   const isCarousel = Boolean(item.isCarousel || cleanImages.length > 1 || cleanImagesData.length > 1);
@@ -187,7 +158,7 @@ export function sanitizeResource(item: any): any {
     url: cleanUrl,
     images: cleanImages,
     imagesData: cleanImagesData,
-    imageCaptions: cleanCaptions,
+    imageCaptions: item.imageCaptions,
     fileDataUrl: cleanFileDataUrl,
     isCarousel,
     fileSize
@@ -769,6 +740,11 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
   if (!resource || !resource.id) return resource;
   const hasInlineData = typeof resource.fileDataUrl === 'string' && resource.fileDataUrl.startsWith('data:');
   const isUploadsUrl = typeof resource.url === 'string' && resource.url.startsWith('/uploads/');
+  const firstCarouselSlide = Array.isArray(resource.images) && resource.images[0] ? resource.images[0] : null;
+  const needsCarouselRecovery = Boolean(
+    (resource.hasCarouselSlides || resource.isCarousel) &&
+    (!Array.isArray(resource.images) || resource.images.length === 0)
+  );
 
   // Check if /uploads/ file exists on server disk
   let diskFileExists = false;
@@ -779,24 +755,33 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
     } catch {
       diskFileExists = false;
     }
+  } else if (typeof firstCarouselSlide === 'string' && firstCarouselSlide.startsWith('/uploads/')) {
+    try {
+      const headRes = await fetch(firstCarouselSlide, { method: 'HEAD', cache: 'no-store' });
+      diskFileExists = headRes.ok;
+    } catch {
+      diskFileExists = false;
+    }
   }
 
-  if (diskFileExists || (hasInlineData && !isUploadsUrl)) {
+  if ((diskFileExists && !needsCarouselRecovery) || (hasInlineData && !isUploadsUrl && !needsCarouselRecovery)) {
     return resource;
   }
 
-  // Try backend recovery endpoint (restores /uploads/ from Firestore media_chunks)
-  if (isUploadsUrl || resource.hasMediaChunks || !hasInlineData) {
+  // Try backend recovery endpoint (restores /uploads/ & carousel_slides from Firestore)
+  if (isUploadsUrl || resource.hasMediaChunks || needsCarouselRecovery || !hasInlineData) {
     try {
       const mediaRes = await fetch(`/api/education/resources/${encodeURIComponent(resource.id)}/media`, {
         cache: 'no-store'
       });
       if (mediaRes.ok) {
         const mediaJson = await mediaRes.json();
-        if (mediaJson?.success && (mediaJson.fileDataUrl || mediaJson.url)) {
+        if (mediaJson?.success && (mediaJson.fileDataUrl || mediaJson.url || (Array.isArray(mediaJson.images) && mediaJson.images.length > 0))) {
           return {
             ...resource,
             url: mediaJson.url || resource.url,
+            images: (Array.isArray(mediaJson.images) && mediaJson.images.length > 0) ? mediaJson.images : resource.images,
+            imageCaptions: (Array.isArray(mediaJson.imageCaptions) && mediaJson.imageCaptions.length > 0) ? mediaJson.imageCaptions : resource.imageCaptions,
             fileDataUrl: mediaJson.fileDataUrl || resource.fileDataUrl,
             videoUrl: resource.category === 'reel' ? (mediaJson.url || mediaJson.fileDataUrl || resource.videoUrl) : resource.videoUrl
           };
@@ -804,9 +789,23 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
       }
     } catch {}
 
+    // Direct Firestore carousel_slides fallback
+    if (needsCarouselRecovery) {
+      const slidesData = await loadCarouselSlides(resource.id).catch(() => null);
+      if (slidesData && slidesData.images.length > 0) {
+        return {
+          ...resource,
+          images: slidesData.images,
+          imagesData: slidesData.imagesData,
+          imageCaptions: slidesData.captions.length ? slidesData.captions : resource.imageCaptions,
+          url: slidesData.images[0] || resource.url
+        };
+      }
+    }
+
     // Direct Firestore chunk fallback
     if (resource.hasMediaChunks) {
-      const fullMedia = await loadMediaChunks(resource.id);
+      const fullMedia = await loadMediaChunks(resource.id).catch(() => null);
       if (fullMedia) {
         return {
           ...resource,
@@ -885,21 +884,29 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
     return null;
   };
 
-  // Try fast Express API + static JSON first; fall back to client Firestore if API fails, is empty, or forceCloud returned stale
-  const [apiRes, staticRes] = await Promise.allSettled([
-    withTimeout(fetchApi(), forceCloud ? 4500 : 2800, null),
-    withTimeout(fetchStatic(), 2000, null)
-  ]);
-
+  // Try fast lightweight Express API first; ONLY fall back to static JSON or Firestore if API failed/empty
+  let apiValue: { resources: any[]; deletedIds?: string[] } | null = null;
+  let staticValue: { resources?: any[]; deletedIds?: string[] } | null = null;
   let cloudFallback: { resources: CloudResourceRecord[]; deletedIds: string[] } | null = null;
-  const apiHasResources =
-    apiRes.status === 'fulfilled' &&
-    apiRes.value &&
-    Array.isArray(apiRes.value.resources) &&
-    apiRes.value.resources.length > 0;
+
+  apiValue = await withTimeout(fetchApi(), forceCloud ? 5000 : 3500, null);
+  const apiHasResources = Boolean(
+    apiValue &&
+    Array.isArray(apiValue.resources) &&
+    apiValue.resources.length > 0
+  );
 
   if (!apiHasResources) {
-    cloudFallback = await withTimeout(fetchCloud(), 3500, null);
+    staticValue = await withTimeout(fetchStatic(), 3500, null);
+    const staticHasResources = Boolean(
+      staticValue &&
+      Array.isArray(staticValue.resources) &&
+      staticValue.resources.length > 0
+    );
+    // Only allow direct client-side Firestore catalog scan on explicit manual forceCloud refresh
+    if (!staticHasResources && forceCloud) {
+      cloudFallback = await withTimeout(fetchCloud(), 3500, null);
+    }
   }
 
   const protectedSet = new Set<string>(PROTECTED_RESOURCE_IDS);
@@ -944,14 +951,14 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
     }
   };
 
-  if (apiRes.status === 'fulfilled' && apiRes.value && Array.isArray(apiRes.value.resources)) {
-    addResources(apiRes.value.resources, apiRes.value.deletedIds || []);
+  if (apiValue && Array.isArray(apiValue.resources)) {
+    addResources(apiValue.resources, apiValue.deletedIds || []);
   }
   if (cloudFallback && Array.isArray(cloudFallback.resources)) {
     addResources(cloudFallback.resources, cloudFallback.deletedIds || []);
   }
-  if (staticRes.status === 'fulfilled' && staticRes.value && Array.isArray(staticRes.value.resources)) {
-    addResources(staticRes.value.resources, staticRes.value.deletedIds || []);
+  if (staticValue && Array.isArray(staticValue.resources)) {
+    addResources(staticValue.resources, staticValue.deletedIds || []);
   }
 
   const finalResources = Array.from(mergedMap.values()).filter(r => !combinedDeleted.has(r.id) || protectedSet.has(r.id));
@@ -966,7 +973,7 @@ let lastSyncTimestamp = 0;
 /**
  * Full bidirectional synchronization with the server:
  * 1. Reads local stored resources from IndexedDB & LocalStorage
- * 2. Fetches authoritative cloud resources via dual strategy (API + Static JSON fallback)
+ * 2. Fetches authoritative cloud resources via lightweight API (with static/cloud fallbacks)
  * 3. Merges them with baseline and remoteDeletedIds filters
  * 4. Pushes any local custom resources to server automatically
  * 5. Persists merged result to IndexedDB & LocalStorage
@@ -974,7 +981,7 @@ let lastSyncTimestamp = 0;
  */
 export async function syncEducationResourcesWithServer(isAdmin: boolean = false, force: boolean = false): Promise<any[]> {
   const now = Date.now();
-  if (!force && now - lastSyncTimestamp < 2000) {
+  if (!force && now - lastSyncTimestamp < 10000) {
     return loadStoredResources();
   }
   lastSyncTimestamp = now;
@@ -1008,15 +1015,10 @@ export async function syncEducationResourcesWithServer(isAdmin: boolean = false,
       return locTime > srvTime;
     });
 
-    if (localToPush.length > 0) {
-      // Direct Cloud Firestore batch sync (zero lag, guaranteed cross-device persistence)
-      try {
-        batchSaveCloudResources(localToPush);
-      } catch (cloudBatchErr) {
-        console.warn('[EducationStorage] Cloud Firestore batch save error:', cloudBatchErr);
-      }
-
+    if (isAdmin && localToPush.length > 0) {
+      const unsyncedCloudItems: any[] = [];
       for (const singleItem of localToPush) {
+        let itemCloudSynced = false;
         try {
           const itemPayload = { ...singleItem };
           delete itemPayload.pendingUpload;
@@ -1034,9 +1036,22 @@ export async function syncEducationResourcesWithServer(isAdmin: boolean = false,
           });
           if (pushRes.ok) {
             singleItem.pendingUpload = false;
+            const pushData = await pushRes.json().catch(() => null);
+            itemCloudSynced = Boolean(pushData?.cloudSynced);
           }
         } catch (pushErr) {
           console.warn('[EducationStorage] Auto background sync push notice for item:', singleItem.id, pushErr);
+        }
+        if (!itemCloudSynced) {
+          unsyncedCloudItems.push(singleItem);
+        }
+      }
+
+      if (unsyncedCloudItems.length > 0) {
+        try {
+          batchSaveCloudResources(unsyncedCloudItems);
+        } catch (cloudBatchErr) {
+          console.warn('[EducationStorage] Cloud Firestore batch save error:', cloudBatchErr);
         }
       }
     }

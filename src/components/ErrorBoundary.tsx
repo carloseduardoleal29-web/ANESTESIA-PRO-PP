@@ -26,6 +26,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   private handleReset = () => {
     try {
+      localStorage.removeItem('anestesiapro_education_resources_v2026_stable');
       sessionStorage.clear();
       window.location.reload();
     } catch {
@@ -35,7 +36,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   private handleFullClean = () => {
     try {
-      localStorage.removeItem('anestesiapro_active_tab');
+      localStorage.clear();
       sessionStorage.clear();
       window.location.href = '/';
     } catch {

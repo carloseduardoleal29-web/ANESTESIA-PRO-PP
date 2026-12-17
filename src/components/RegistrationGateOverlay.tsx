@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { ShieldCheck, UserCheck, Mail, Phone, Globe, Smartphone, ArrowRight, Loader2 } from 'lucide-react';
-import { collection, doc, setDoc, getDocs, getDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { ShieldCheck, UserCheck, Mail, Phone, Globe, ArrowRight, Loader2 } from 'lucide-react';
 import { MedicoRegistrado } from '../types';
+import { lookupUserProfileInCloud, registerUserProfile, saveStoredUserProfile, getStoredUserProfile } from '../lib/userRegistrationService';
 
 interface RegistrationGateOverlayProps {
   onVerified: (medico: MedicoRegistrado) => void;
@@ -16,7 +15,7 @@ export const RegistrationGateOverlay: React.FC<RegistrationGateOverlayProps> = (
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Automatic rescue of previous records from localStorage / cache
+  // Automatic rescue of previous records from localStorage / IndexedDB / Cookies / Express server
   useEffect(() => {
     const rescuePreviousRegistrations = async () => {
       try {
@@ -24,34 +23,53 @@ export const RegistrationGateOverlay: React.FC<RegistrationGateOverlayProps> = (
         if (cachedLocal) {
           const parsed: MedicoRegistrado = JSON.parse(cachedLocal);
           if (parsed && parsed.email) {
-            // Silently upload to Firestore if not already present
-            const docRef = doc(db, 'medicos_registrados', parsed.id || parsed.email);
-            const docSnap = await getDoc(docRef);
-            if (!docSnap.exists()) {
-              await setDoc(docRef, {
-                ...parsed,
-                deviceInfo: navigator.userAgent,
-                createdAt: parsed.createdAt || new Date().toISOString()
-              });
-            }
             onVerified(parsed);
             return;
           }
         }
 
-        // Check if an email is already stored locally to query only that specific user
+        const primaryStored = getStoredUserProfile();
+        if (primaryStored && primaryStored.fullName && (primaryStored.email || primaryStored.idNumber || primaryStored.phone)) {
+          const converted: MedicoRegistrado = {
+            id: primaryStored.id,
+            fullName: primaryStored.fullName,
+            idNumber: primaryStored.idNumber || 'PENDIENTE',
+            email: primaryStored.email,
+            phone: primaryStored.phone || '',
+            country: primaryStored.country || 'México',
+            specialty: primaryStored.specialty || 'Anestesiología',
+            deviceInfo: navigator.userAgent,
+            registeredAt: primaryStored.registeredAt,
+            createdAt: primaryStored.registeredAt
+          };
+          localStorage.setItem('anestesiapro_medico', JSON.stringify(converted));
+          onVerified(converted);
+          return;
+        }
+
         const storedEmail = localStorage.getItem('anestesiapro_reg_user_email') || localStorage.getItem('anestesiapro_registered_email');
         if (storedEmail) {
-          const docRef = doc(db, 'registered_users', storedEmail.toLowerCase().replace(/[^a-z0-9]/g, '_'));
-          const docSnap = await getDoc(docRef);
-          if (docSnap.exists()) {
-            const data = docSnap.data() as MedicoRegistrado;
-            localStorage.setItem('anestesiapro_medico', JSON.stringify(data));
-            onVerified(data);
+          const found = await lookupUserProfileInCloud(storedEmail, false);
+          if (found) {
+            saveStoredUserProfile(found);
+            const converted: MedicoRegistrado = {
+              id: found.id,
+              fullName: found.fullName,
+              idNumber: found.idNumber || 'PENDIENTE',
+              email: found.email,
+              phone: found.phone || '',
+              country: found.country || 'México',
+              specialty: found.specialty || 'Anestesiología',
+              deviceInfo: navigator.userAgent,
+              registeredAt: found.registeredAt,
+              createdAt: found.registeredAt
+            };
+            localStorage.setItem('anestesiapro_medico', JSON.stringify(converted));
+            onVerified(converted);
           }
         }
       } catch (err) {
-        console.error('Error during automatic rescue:', err);
+        console.warn('Error during automatic rescue:', err);
       }
     };
 
@@ -69,29 +87,34 @@ export const RegistrationGateOverlay: React.FC<RegistrationGateOverlayProps> = (
     setError('');
 
     try {
-      const medicoId = email.toLowerCase().replace(/[^a-z0-9]/g, '_');
-      const nowIso = new Date().toISOString();
-      const newMedico: MedicoRegistrado = {
-        id: medicoId,
+      const regResult = await registerUserProfile({
         fullName: fullName.trim(),
         idNumber: 'PENDIENTE',
         email: email.trim().toLowerCase(),
         phone: phone.trim(),
         country: country.trim(),
-        specialty: 'Anestesiología',
-        deviceInfo: navigator.userAgent,
-        registeredAt: nowIso,
-        createdAt: nowIso
-      };
+        specialty: 'Anestesiología'
+      });
 
-      const docRef = doc(db, 'registered_users', medicoId);
-      await setDoc(docRef, newMedico, { merge: true });
+      const saved = regResult.user;
+      saveStoredUserProfile(saved);
+      const newMedico: MedicoRegistrado = {
+        id: saved.id,
+        fullName: saved.fullName,
+        idNumber: saved.idNumber,
+        email: saved.email,
+        phone: saved.phone || '',
+        country: saved.country,
+        specialty: saved.specialty,
+        deviceInfo: navigator.userAgent,
+        registeredAt: saved.registeredAt,
+        createdAt: saved.registeredAt
+      };
 
       localStorage.setItem('anestesiapro_medico', JSON.stringify(newMedico));
       onVerified(newMedico);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'registered_users');
-      setError('Error al registrar en Firestore. Verifique su conexión.');
+      setError('No se pudo completar el registro en este momento. Verifique su conexión.');
     } finally {
       setLoading(false);
     }

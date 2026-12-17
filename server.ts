@@ -9,6 +9,7 @@ dotenv.config();
 import express from "express";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import multer from "multer";
 import { GoogleGenAI } from "@google/genai";
 import mammoth from "mammoth";
@@ -136,6 +137,19 @@ async function startServer() {
     return clean;
   };
 
+  const sanitizeUserForFirestore = (user: any): any => {
+    const clean = sanitizeForFirestore(user);
+    if (clean && typeof clean === 'object') {
+      if (typeof clean.digitalSignatureUrl === 'string' && clean.digitalSignatureUrl.startsWith('data:')) {
+        delete clean.digitalSignatureUrl;
+      }
+      if (typeof clean.digitalStampUrl === 'string' && clean.digitalStampUrl.startsWith('data:')) {
+        delete clean.digitalStampUrl;
+      }
+    }
+    return clean;
+  };
+
   const getDeletedUserIdentifiers = (): string[] => {
     const list = readJsonFile<string[]>(deletedUsersFile, []);
     return Array.isArray(list) ? list.map(x => String(x).toLowerCase().trim()) : [];
@@ -253,7 +267,68 @@ async function startServer() {
     return null;
   };
 
-  // Helper to deduplicate carousel slides and collapse exact double-mounts
+  // Deterministic cache-friendly writer for base64 media assets (never creates duplicate files)
+  const dataUrlDiskCache = new Map<string, string>();
+  const saveDataUrlDeterministicToDisk = (dataUrl: string, prefix: string = "edu", fallbackExt: string = "jpg"): string | null => {
+    try {
+      if (!dataUrl || typeof dataUrl !== "string" || !dataUrl.startsWith("data:") || !dataUrl.includes(";base64,")) {
+        return null;
+      }
+      const cacheKey = `${dataUrl.length}_${dataUrl.slice(0, 64)}_${dataUrl.slice(-64)}`;
+      const cached = dataUrlDiskCache.get(cacheKey);
+      if (cached) {
+        const cachedDisk = path.join(uploadsDir, cached.replace(/^\/uploads\//, ""));
+        if (fs.existsSync(cachedDisk)) return cached;
+      }
+      const commaIdx = dataUrl.indexOf(",");
+      if (commaIdx === -1) return null;
+      const meta = dataUrl.slice(0, commaIdx).toLowerCase();
+      let ext = fallbackExt || "jpg";
+      if (meta.includes("pdf")) ext = "pdf";
+      else if (meta.includes("svg")) ext = "svg";
+      else if (meta.includes("png")) ext = "png";
+      else if (meta.includes("webp")) ext = "webp";
+      else if (meta.includes("gif")) ext = "gif";
+      else if (meta.includes("avif")) ext = "avif";
+      else if (meta.includes("heic")) ext = "heic";
+      else if (meta.includes("heif")) ext = "heif";
+      else if (meta.includes("jpeg") || meta.includes("jpg")) ext = "jpg";
+      else if (meta.includes("mp4")) ext = "mp4";
+      else if (meta.includes("quicktime")) ext = "mov";
+      else if (meta.includes("webm")) ext = "webm";
+      else if (meta.includes("mp3") || (meta.includes("mpeg") && meta.includes("audio"))) ext = "mp3";
+      else if (meta.includes("wav")) ext = "wav";
+      else if (meta.includes("ogg")) ext = "ogg";
+      else if (meta.includes("presentationml")) ext = "pptx";
+      else if (meta.includes("ms-powerpoint")) ext = "ppt";
+      else if (meta.includes("wordprocessingml")) ext = "docx";
+      else if (meta.includes("msword")) ext = "doc";
+      else if (meta.includes("spreadsheetml")) ext = "xlsx";
+      else if (meta.includes("ms-excel")) ext = "xls";
+      else if (meta.includes("zip")) ext = "zip";
+
+      const hash = crypto.createHash("md5").update(dataUrl).digest("hex").slice(0, 14);
+      const fileName = `${prefix}_${hash}.${ext}`;
+      const targetPath = path.join(uploadsDir, fileName);
+      if (!fs.existsSync(targetPath)) {
+        const rawB64 = dataUrl.slice(commaIdx + 1).replace(/[\r\n\s]+/g, "");
+        if (!rawB64) return null;
+        const buf = Buffer.from(rawB64, "base64");
+        if (!buf || buf.length === 0) return null;
+        fs.writeFileSync(targetPath, buf);
+        if (fs.existsSync(distUploads)) {
+          try { fs.writeFileSync(path.join(distUploads, fileName), buf); } catch {}
+        }
+      }
+      const urlPath = `/uploads/${fileName}`;
+      dataUrlDiskCache.set(cacheKey, urlPath);
+      return urlPath;
+    } catch {
+      return null;
+    }
+  };
+
+  // Helper to deduplicate carousel slides by exact hash / normalized URL and collapse exact double-mounts
   const deduplicateServerSlides = (list: string[]): string[] => {
     if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
     const valid = list.filter(item => typeof item === "string" && item.trim().length > 0);
@@ -280,10 +355,13 @@ async function startServer() {
     const seen = new Set<string>();
     const unique: string[] = [];
     for (const item of valid) {
-      const key = item.length > 500 ? `${item.length}_${item.slice(0, 80)}_${item.slice(-80)}` : item;
+      const trimmed = item.trim();
+      const key = trimmed.startsWith("data:")
+        ? crypto.createHash("md5").update(trimmed).digest("hex")
+        : trimmed;
       if (!seen.has(key)) {
         seen.add(key);
-        unique.push(item);
+        unique.push(trimmed);
       }
     }
     return unique.length > 0 ? unique : valid;
@@ -496,31 +574,41 @@ async function startServer() {
         return res.status(400).json({ success: false, error: "Parámetros de chunk incompletos." });
       }
 
-      const chunkDir = path.join(tempChunksDir, uploadId);
+      const safeUploadId = String(uploadId).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+      const idxNum = Number(chunkIndex);
+      const totalNum = Number(totalChunks);
+      if (!Number.isInteger(idxNum) || !Number.isInteger(totalNum) || totalNum <= 0 || idxNum < 0 || idxNum >= totalNum) {
+        return res.status(400).json({ success: false, error: "Índices de chunk inválidos." });
+      }
+
+      const chunkDir = path.join(tempChunksDir, safeUploadId);
       if (!fs.existsSync(chunkDir)) {
         fs.mkdirSync(chunkDir, { recursive: true });
       }
 
-      const base64Data = chunkData.replace(/^data:[^;]+;base64,/, "");
+      const base64Data = String(chunkData).replace(/^data:[^;]+;base64,/, "");
       const buffer = Buffer.from(base64Data, "base64");
-      fs.writeFileSync(path.join(chunkDir, `chunk_${chunkIndex}`), buffer);
+      fs.writeFileSync(path.join(chunkDir, `chunk_${idxNum}`), buffer);
 
-      // Check if all chunks received
-      if (chunkIndex === totalChunks - 1) {
+      // Check if ALL chunks 0..totalNum-1 are now present on disk (resilient even if retried or slightly out of order)
+      const allPartsPresent = Array.from({ length: totalNum }, (_, i) => fs.existsSync(path.join(chunkDir, `chunk_${i}`))).every(Boolean);
+
+      if (allPartsPresent) {
         const ext = path.extname(fileName || "video.mp4").toLowerCase() || ".mp4";
         const base = path.basename(fileName || "video", ext).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 50);
         const finalFilename = `${Date.now()}_${base}${ext}`;
         const finalFilePath = path.join(uploadsDir, finalFilename);
 
-        const writeStream = fs.createWriteStream(finalFilePath);
-        for (let i = 0; i < totalChunks; i++) {
+        const partBuffers: Buffer[] = [];
+        for (let i = 0; i < totalNum; i++) {
           const chunkPath = path.join(chunkDir, `chunk_${i}`);
-          if (fs.existsSync(chunkPath)) {
-            const data = fs.readFileSync(chunkPath);
-            writeStream.write(data);
-          }
+          partBuffers.push(fs.readFileSync(chunkPath));
         }
-        writeStream.end();
+        const mergedBuffer = Buffer.concat(partBuffers);
+        if (mergedBuffer.length === 0) {
+          return res.status(400).json({ success: false, error: "El archivo ensamblado resultó vacío (0 bytes)." });
+        }
+        fs.writeFileSync(finalFilePath, mergedBuffer);
 
         // Clean up temp chunks
         try {
@@ -537,9 +625,9 @@ async function startServer() {
         const stat = fs.statSync(finalFilePath);
         const sizeMb = stat.size > 1024 * 1024 
           ? `${(stat.size / (1024 * 1024)).toFixed(1)} MB` 
-          : `${Math.round(stat.size / 1024)} KB`;
+          : `${Math.max(1, Math.round(stat.size / 1024))} KB`;
 
-        console.log(`[AnestesiaPro Server] Chunked upload completed: ${fileName} -> /uploads/${finalFilename} (${sizeMb})`);
+        console.log(`[AnestesiaPro Server] Chunked upload completed: ${fileName} -> /uploads/${finalFilename} (${sizeMb}, ${stat.size} bytes)`);
 
         return res.json({
           success: true,
@@ -552,7 +640,7 @@ async function startServer() {
         });
       }
 
-      return res.json({ success: true, completed: false, receivedChunk: chunkIndex });
+      return res.json({ success: true, completed: false, receivedChunk: idxNum });
     } catch (chunkErr: any) {
       console.error("[AnestesiaPro Server] Error in /api/upload/chunk:", chunkErr);
       return res.status(500).json({ success: false, error: chunkErr?.message || "Error al procesar chunk" });
@@ -609,13 +697,33 @@ async function startServer() {
     console.warn("[AnestesiaPro Server] Warning initializing backend Firestore:", fbErr);
   }
 
+  let firestoreQuotaBackoffUntil = 0;
+  let lastCloudUsersFetchAt = 0;
+  let lastCloudEventsFetchAt = 0;
+  let lastCloudStatsFetchAt = 0;
+
+  const canQueryFirestore = (): boolean => {
+    return Boolean(db) && Date.now() >= firestoreQuotaBackoffUntil;
+  };
+
+  const handleFirestoreQuotaError = (err: any, context: string) => {
+    const msg = String(err?.message || err || "").toLowerCase();
+    const code = String(err?.code || "").toLowerCase();
+    if (msg.includes("quota") || msg.includes("resource-exhausted") || code.includes("resource-exhausted")) {
+      firestoreQuotaBackoffUntil = Date.now() + 15 * 60 * 1000;
+      console.warn(`[AnestesiaPro Server] Firestore quota reached during ${context}; pausing cloud ops for 15 min and serving local persistent store.`);
+    } else {
+      console.warn(`[AnestesiaPro Server] Firestore notice (${context}):`, err?.message || err);
+    }
+  };
+
   const CHUNK_CHAR_LIMIT = 350000;
   const MAX_INLINE_MEDIA_SIZE = 320000;
   const MAX_FIRESTORE_CHUNKABLE_CHARS = 14000000; // ~10.5 MB raw file limit for Firestore backup
 
   // Load and reassemble media chunks from Firestore subcollection on the backend
   async function loadBackendMediaChunks(resourceId: string): Promise<string | null> {
-    if (!db) return null;
+    if (!canQueryFirestore()) return null;
     try {
       const chunksCol = collection(db, "education_resources", resourceId, 'media_chunks');
       const snapshot = await getDocs(chunksCol);
@@ -632,14 +740,14 @@ async function startServer() {
       parts.sort((a, b) => a.index - b.index);
       return parts.map(p => p.data).join('');
     } catch (err) {
-      console.warn(`[AnestesiaPro Server] Error loading backend media chunks for ${resourceId}:`, err);
+      handleFirestoreQuotaError(err, `load_media_chunks_${resourceId}`);
       return null;
     }
   }
 
   // Load carousel slides from Firestore subcollection on the backend
   async function loadBackendCarouselSlides(resourceId: string): Promise<{ images: string[]; imagesData: string[]; captions: string[] } | null> {
-    if (!db) return null;
+    if (!canQueryFirestore()) return null;
     try {
       const slidesCol = collection(db, "education_resources", resourceId, 'carousel_slides');
       const snapshot = await getDocs(slidesCol);
@@ -740,7 +848,7 @@ async function startServer() {
 
   // Safely backup one education resource to Cloud Firestore with strict <1MB parent doc protection
   async function persistEducationResourceToFirestore(item: any): Promise<boolean> {
-    if (!db || !item || !item.id || Date.now() <= backendFirestoreQuotaExceededUntil) return false;
+    if (!item || !item.id || !canQueryFirestore()) return false;
     try {
       const docRef = doc(db, "education_resources", item.id);
       let payload: any = { ...item };
@@ -870,12 +978,7 @@ async function startServer() {
       console.log(`[AnestesiaPro Server] Successfully backed up to Cloud Firestore: ${item.id}`);
       return true;
     } catch (fbSaveErr: any) {
-      if (fbSaveErr?.message?.includes('Quota') || fbSaveErr?.code === 'resource-exhausted') {
-        backendFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
-        console.warn("[AnestesiaPro Server] Firestore quota reached during backup. Halting Firestore writes for 15min.");
-      } else {
-        console.warn("[AnestesiaPro Server] Notice saving to Cloud Firestore:", fbSaveErr?.message);
-      }
+      handleFirestoreQuotaError(fbSaveErr, `persist_education_${item.id}`);
       return false;
     }
   }
@@ -883,7 +986,7 @@ async function startServer() {
   // In-memory cache for Firestore educational resources to bypass daily read quota limits (50k/day)
   let cachedFirestoreResources: any[] | null = null;
   let lastFirestoreFetchTime = 0;
-  const FIRESTORE_CACHE_TTL = 2 * 60 * 1000; // 2 minutes cache TTL for real-time cross-instance freshness
+  const FIRESTORE_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours cache TTL to preserve daily Firestore quota
 
   function invalidateFirestoreCache() {
     cachedFirestoreResources = null;
@@ -891,18 +994,13 @@ async function startServer() {
     console.log("[AnestesiaPro Server] Invalidated educational resources cache.");
   }
 
-  let backendFirestoreQuotaExceededUntil = 0;
-
   // Fetch all resources stored in Cloud Firestore from the backend, hydrating carousel slides cleanly
   async function fetchResourcesFromFirestoreBackend(forceRefresh = false): Promise<any[]> {
-    if (!db) return [];
+    if (!canQueryFirestore()) return cachedFirestoreResources || [];
     
     const now = Date.now();
     if (!forceRefresh && cachedFirestoreResources && (now - lastFirestoreFetchTime < FIRESTORE_CACHE_TTL)) {
       return cachedFirestoreResources;
-    }
-    if (now < backendFirestoreQuotaExceededUntil) {
-      return cachedFirestoreResources || [];
     }
 
     try {
@@ -957,10 +1055,7 @@ async function startServer() {
 
       return await Promise.race([fetchWithTimeout(), timeoutLimit]);
     } catch (error: any) {
-      if (error?.message?.includes('Quota') || error?.code === 'resource-exhausted') {
-        backendFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
-        console.warn("[AnestesiaPro Server] Backend Firestore quota reached. Safely using disk master cache.");
-      }
+      handleFirestoreQuotaError(error, "education_resources_read");
       if (cachedFirestoreResources) {
         return cachedFirestoreResources;
       }
@@ -1040,16 +1135,19 @@ async function startServer() {
     });
   });
 
-  // Fast version check endpoint (<2ms response) for quick background checks
+  // Fast version check endpoint (<1ms response, zero disk reads once initialized) for 300+ concurrent clients
+  let cachedEducationCount: number | null = null;
   app.get("/api/education/version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
-    const list = readEducationResources();
-    const deletedIds = getDeletedIds();
-    const activeCount = list.filter((r) => r && r.id && !deletedIds.includes(r.id) && !r.id.includes("ciprofol")).length;
+    if (cachedEducationCount === null || !inMemoryEducationResources) {
+      const list = readEducationResources();
+      const deletedIds = getDeletedIds();
+      cachedEducationCount = list.filter((r) => r && r.id && !deletedIds.includes(r.id) && !r.id.includes("ciprofol")).length;
+    }
     res.json({
       success: true,
       version: educationDataVersion,
-      count: activeCount,
+      count: cachedEducationCount,
       serverTime: Date.now()
     });
   });
@@ -1090,10 +1188,12 @@ async function startServer() {
         });
         const mergedList = Array.from(map.values()).filter((r) => r && r.id && !deletedIds.includes(r.id) && !r.id.includes("ciprofol"));
         selfHealMediaFiles(mergedList);
-        writeJsonFile(educationResourcesFile, mergedList);
-        writeJsonFile(educationBackupFile, mergedList);
-        inMemoryEducationResources = mergedList;
+        const compactList = buildLightweightEducationResponse(mergedList);
+        writeJsonFile(educationResourcesFile, compactList);
+        writeJsonFile(educationBackupFile, compactList);
+        inMemoryEducationResources = compactList;
         inMemoryEducationCacheTime = Date.now();
+        cachedEducationCount = compactList.length;
       }
       hasInitialFirestoreEducationSync = true;
     } catch (e) {
@@ -1103,36 +1203,168 @@ async function startServer() {
     }
   };
 
-  // Get all shared education resources (Syncs Firestore cleanly on cold start or refresh=1)
+  // Convert multi-MB base64 strings into lightweight deterministic /uploads/ URLs for fast client boot
+  const buildLightweightEducationResponse = (items: any[]): any[] => {
+    const resolveSlideRef = (raw: string, prefix: string): string | null => {
+      if (!raw || typeof raw !== "string") return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith("data:")) {
+        if (trimmed.length > 2048) {
+          return saveDataUrlDeterministicToDisk(trimmed, prefix) || trimmed;
+        }
+        return trimmed;
+      }
+      if (trimmed.startsWith("/uploads/")) {
+        const localName = trimmed.replace(/^\/uploads\//, "").split("?")[0];
+        if (fs.existsSync(path.join(uploadsDir, localName))) {
+          return trimmed;
+        }
+        return null; // Drop nonexistent ephemeral URLs so broken frames/duplicates never multiply
+      }
+      return trimmed;
+    };
+
+    return items.map((item) => {
+      if (!item || item.photoDeleted) {
+        return { ...item, images: [], imagesData: [], fileDataUrl: "" };
+      }
+
+      const copy: any = { ...item };
+      const rawImages = Array.isArray(item.images) ? item.images : [];
+      const rawImagesData = Array.isArray(item.imagesData) ? item.imagesData : [];
+
+      const resolvedSlides: string[] = [];
+      const seenSlides = new Set<string>();
+
+      const pushUniqueSlide = (candidate: string | null) => {
+        if (!candidate) return;
+        const key = candidate.startsWith("data:")
+          ? crypto.createHash("md5").update(candidate).digest("hex")
+          : candidate;
+        if (!seenSlides.has(key)) {
+          seenSlides.add(key);
+          resolvedSlides.push(candidate);
+        }
+      };
+
+      // Prefer valid /uploads/ on disk or convert base64 data slides into deterministic /uploads/ files
+      for (const s of rawImages) {
+        pushUniqueSlide(resolveSlideRef(s, "slide"));
+      }
+      for (const d of rawImagesData) {
+        pushUniqueSlide(resolveSlideRef(d, "slide"));
+      }
+
+      if (resolvedSlides.length > 0) {
+        copy.images = resolvedSlides;
+      } else {
+        // Keep only non-dead external URLs (or single pending cloud recovery ref if backed by Firestore chunks/slides)
+        const survivingExt = rawImages.filter((u: any) => typeof u === "string" && !u.startsWith("/uploads/") && !u.startsWith("/images/"));
+        copy.images = deduplicateServerSlides(survivingExt);
+      }
+
+      // Resolve primary URL if missing or dead on disk, or convert heavy inline base64 to /uploads/
+      if (typeof copy.url === "string" && copy.url.startsWith("/uploads/")) {
+        const localName = copy.url.replace(/^\/uploads\//, "").split("?")[0];
+        if (!fs.existsSync(path.join(uploadsDir, localName))) {
+          if (copy.images?.[0]) {
+            copy.url = copy.images[0];
+          } else if (typeof item.fileDataUrl === "string" && item.fileDataUrl.startsWith("data:")) {
+            const diskUrl = saveDataUrlDeterministicToDisk(item.fileDataUrl, "media", item.fileExtension || "jpg");
+            copy.url = diskUrl || "";
+          } else if (!item.hasMediaChunks && !item.hasCarouselSlides) {
+            copy.url = "";
+          }
+        }
+      } else if (typeof copy.url === "string" && copy.url.startsWith("data:") && copy.url.length > 4096) {
+        const diskUrl = saveDataUrlDeterministicToDisk(copy.url, "media", item.fileExtension || "jpg");
+        if (diskUrl) copy.url = diskUrl;
+      } else if (!copy.url && copy.images?.[0]) {
+        copy.url = copy.images[0];
+      }
+
+      // Strip redundant multi-MB base64 payloads from the list JSON (available via /uploads/ and /:id/media)
+      copy.imagesData = [];
+      if (typeof copy.fileDataUrl === "string" && copy.fileDataUrl.startsWith("/uploads/")) {
+        const localName = copy.fileDataUrl.replace(/^\/uploads\//, "").split("?")[0];
+        if (!fs.existsSync(path.join(uploadsDir, localName))) {
+          copy.fileDataUrl = "";
+        }
+      } else if (typeof copy.fileDataUrl === "string" && copy.fileDataUrl.length > 8192) {
+        if (copy.url && copy.url.startsWith("/uploads/")) {
+          copy.fileDataUrl = "";
+        } else {
+          const diskUrl = saveDataUrlDeterministicToDisk(copy.fileDataUrl, "media", item.fileExtension || "jpg");
+          if (diskUrl) {
+            copy.url = copy.url || diskUrl;
+            copy.fileDataUrl = "";
+          }
+        }
+      }
+
+      copy.isCarousel = Boolean(copy.isCarousel || (Array.isArray(copy.images) && copy.images.length > 1));
+      if (copy.isCarousel && copy.images.length > 1) {
+        copy.fileSize = `${copy.images.length} láminas HD`;
+      }
+
+      return copy;
+    });
+  };
+
+  // Get all shared education resources (serves fast lightweight disk cache; only hits Firestore on refresh=1 or empty disk)
   app.get("/api/education/resources", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
     res.setHeader("Surrogate-Control", "no-store");
 
+    let list = readEducationResources();
     const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
-    if (!hasInitialFirestoreEducationSync || forceRefresh) {
+    if (canQueryFirestore() && (forceRefresh || (!hasInitialFirestoreEducationSync && list.length === 0))) {
       await Promise.race([
         syncFirestoreToDiskInBackground(forceRefresh),
         new Promise<void>((resolve) => setTimeout(resolve, 3500))
       ]);
+      list = readEducationResources();
     } else {
-      setTimeout(() => { syncFirestoreToDiskInBackground(false).catch(() => {}); }, 10);
+      hasInitialFirestoreEducationSync = true;
     }
 
-    let list = readEducationResources();
     const deletedIds = getDeletedIds();
     list = list.filter((r) => r && r.id && !deletedIds.includes(r.id) && !r.id.includes("ciprofol"));
+    const lightweight = buildLightweightEducationResponse(list);
 
-    return res.json({ success: true, resources: list, deletedIds, serverTime: Date.now() });
+    return res.json({ success: true, resources: lightweight, deletedIds, serverTime: Date.now() });
   });
 
-  // Lazy media recovery endpoint: restores missing /uploads/ files from Firestore media_chunks on demand
+  // Lazy media recovery endpoint: restores missing /uploads/ files & carousel slides from Firestore on demand
   app.get("/api/education/resources/:id/media", async (req, res) => {
     try {
       const { id } = req.params;
       const list = readEducationResources();
       const target = list.find((r) => r && r.id === id);
+
+      // Check existing valid disk slides first
+      if (target && Array.isArray(target.images) && target.images.length > 0) {
+        const validDiskSlides = target.images.filter((u: any) => {
+          if (typeof u !== "string") return false;
+          if (u.startsWith("/uploads/")) {
+            const localName = u.replace(/^\/uploads\//, "").split("?")[0];
+            return fs.existsSync(path.join(uploadsDir, localName));
+          }
+          return u.startsWith("data:") || u.startsWith("http");
+        });
+        if (validDiskSlides.length > 0) {
+          return res.json({
+            success: true,
+            url: validDiskSlides[0],
+            images: validDiskSlides,
+            imageCaptions: target.imageCaptions || [],
+            fileDataUrl: target.fileDataUrl || ""
+          });
+        }
+      }
 
       if (target && typeof target.url === "string" && target.url.startsWith("/uploads/")) {
         const localName = target.url.replace(/^\/uploads\//, "").split("?")[0];
@@ -1143,20 +1375,66 @@ async function startServer() {
       }
 
       if (target?.fileDataUrl && typeof target.fileDataUrl === "string" && target.fileDataUrl.startsWith("data:")) {
-        const saved = saveBase64ToDisk(target.fileDataUrl, "healed", target.fileExtension || "bin");
-        if (saved) target.url = saved;
-        return res.json({ success: true, url: saved || target.url, fileDataUrl: target.fileDataUrl });
+        const saved = saveDataUrlDeterministicToDisk(target.fileDataUrl, "media", target.fileExtension || "jpg");
+        if (saved) {
+          target.url = saved;
+          target.fileDataUrl = "";
+          inMemoryEducationResources = buildLightweightEducationResponse(list);
+          inMemoryEducationCacheTime = Date.now();
+          writeJsonFile(educationResourcesFile, inMemoryEducationResources);
+          writeJsonFile(educationBackupFile, inMemoryEducationResources);
+        }
+        return res.json({ success: true, url: saved || target.url, fileDataUrl: saved ? "" : target.fileDataUrl });
+      }
+
+      if (target?.hasCarouselSlides || target?.isCarousel) {
+        const slidesData = await loadBackendCarouselSlides(id);
+        if (slidesData && slidesData.images.length > 0) {
+          const recoveredUrls: string[] = [];
+          for (const rawSlide of slidesData.images) {
+            if (typeof rawSlide === "string" && rawSlide.startsWith("data:")) {
+              const savedSlide = saveDataUrlDeterministicToDisk(rawSlide, "slide", "jpg");
+              if (savedSlide) recoveredUrls.push(savedSlide);
+              else recoveredUrls.push(rawSlide);
+            } else if (typeof rawSlide === "string" && rawSlide.startsWith("/uploads/")) {
+              const localName = rawSlide.replace(/^\/uploads\//, "").split("?")[0];
+              if (fs.existsSync(path.join(uploadsDir, localName))) {
+                recoveredUrls.push(rawSlide);
+              }
+            } else if (typeof rawSlide === "string" && rawSlide) {
+              recoveredUrls.push(rawSlide);
+            }
+          }
+          if (recoveredUrls.length > 0) {
+            target.images = recoveredUrls;
+            target.url = recoveredUrls[0];
+            if (slidesData.captions?.length) target.imageCaptions = slidesData.captions;
+            inMemoryEducationResources = buildLightweightEducationResponse(list);
+            inMemoryEducationCacheTime = Date.now();
+            writeJsonFile(educationResourcesFile, inMemoryEducationResources);
+            writeJsonFile(educationBackupFile, inMemoryEducationResources);
+            return res.json({
+              success: true,
+              url: recoveredUrls[0],
+              images: recoveredUrls,
+              imageCaptions: target.imageCaptions || []
+            });
+          }
+        }
       }
 
       const chunksData = await loadBackendMediaChunks(id);
       if (chunksData) {
-        const saved = saveBase64ToDisk(chunksData, "healed", target?.fileExtension || "bin");
+        const saved = saveDataUrlDeterministicToDisk(chunksData, "media", target?.fileExtension || "bin");
         if (target && saved) {
           target.url = saved;
-          writeJsonFile(educationResourcesFile, list);
-          writeJsonFile(educationBackupFile, list);
+          target.fileDataUrl = "";
+          inMemoryEducationResources = buildLightweightEducationResponse(list);
+          inMemoryEducationCacheTime = Date.now();
+          writeJsonFile(educationResourcesFile, inMemoryEducationResources);
+          writeJsonFile(educationBackupFile, inMemoryEducationResources);
         }
-        return res.json({ success: true, url: saved || target?.url || chunksData, fileDataUrl: chunksData });
+        return res.json({ success: true, url: saved || target?.url || chunksData, fileDataUrl: saved ? "" : chunksData });
       }
 
       return res.status(404).json({ success: false, error: "Archivo multimedia no encontrado en servidor o nube." });
@@ -1203,6 +1481,20 @@ async function startServer() {
 
       let existingResources = readEducationResources();
       const processedResources: any[] = [];
+      const cloudBackupCandidates: any[] = [];
+
+      const filterExistingValidSlides = (slides: any[]): string[] => {
+        if (!Array.isArray(slides)) return [];
+        return slides.filter((s: any) => {
+          if (typeof s !== "string" || !s.trim()) return false;
+          const t = s.trim();
+          if (t.startsWith("/uploads/")) {
+            const localName = t.replace(/^\/uploads\//, "").split("?")[0];
+            return fs.existsSync(path.join(uploadsDir, localName));
+          }
+          return !t.startsWith("/images/");
+        });
+      };
 
       for (const item of incomingItems) {
         if (!item || !item.title) continue;
@@ -1213,9 +1505,9 @@ async function startServer() {
         let fileName = item.fileName || `${item.title.replace(/[^a-zA-Z0-9_-]/g, "_")}.${fileExtension}`;
         let videoUrl = item.videoUrl;
 
-        // 1. If fileDataUrl is present, write to disk in /public/uploads/
+        // 1. If fileDataUrl is present, write deterministically to disk in /public/uploads/
         if (item.fileDataUrl && typeof item.fileDataUrl === "string" && item.fileDataUrl.startsWith("data:")) {
-          const savedUrl = saveBase64ToDisk(item.fileDataUrl, "file", fileExtension);
+          const savedUrl = saveDataUrlDeterministicToDisk(item.fileDataUrl, "media", fileExtension);
           if (savedUrl) {
             fileUrl = savedUrl;
             if (savedUrl.endsWith(".mp4") || savedUrl.endsWith(".mov")) {
@@ -1225,9 +1517,9 @@ async function startServer() {
           }
         }
 
-        // 2. If fileUrl itself is a data URL, write to disk
+        // 2. If fileUrl itself is a data URL, write deterministically to disk
         if (fileUrl && typeof fileUrl === "string" && fileUrl.startsWith("data:")) {
-          const savedUrl = saveBase64ToDisk(fileUrl, "asset", fileExtension);
+          const savedUrl = saveDataUrlDeterministicToDisk(fileUrl, "media", fileExtension);
           if (savedUrl) {
             fileUrl = savedUrl;
             if (savedUrl.endsWith(".mp4") || savedUrl.endsWith(".mov")) {
@@ -1237,9 +1529,9 @@ async function startServer() {
           }
         }
 
-        // 3. If item has videoUrl as a data URL, write to disk
+        // 3. If item has videoUrl as a data URL, write deterministically to disk
         if (videoUrl && typeof videoUrl === "string" && videoUrl.startsWith("data:")) {
-          const savedUrl = saveBase64ToDisk(videoUrl, "video", "mp4");
+          const savedUrl = saveDataUrlDeterministicToDisk(videoUrl, "video", "mp4");
           if (savedUrl) {
             videoUrl = savedUrl;
             fileUrl = fileUrl || savedUrl;
@@ -1247,20 +1539,22 @@ async function startServer() {
           }
         }
 
-        // 4. If item has carousel images, save each image to disk in /uploads/
+        // 4. If item has carousel images, save each slide deterministically to disk in /uploads/
         let savedImages: string[] = [];
         let rawBase64Images: string[] = [];
         if (Array.isArray(item.imagesData) && item.imagesData.length > 0) {
-          rawBase64Images = item.imagesData.filter((d: any) => typeof d === "string");
+          for (const d of item.imagesData) {
+            if (typeof d === "string" && d.startsWith("data:")) {
+              rawBase64Images.push(d);
+            }
+          }
         }
         if (Array.isArray(item.images) && item.images.length > 0) {
           for (let imgIdx = 0; imgIdx < item.images.length; imgIdx++) {
             const imgData = item.images[imgIdx];
             if (typeof imgData === "string" && imgData.startsWith("data:")) {
-              if (!rawBase64Images.includes(imgData)) {
-                rawBase64Images.push(imgData);
-              }
-              const savedImg = saveBase64ToDisk(imgData, `carousel_${imgIdx}`, "jpg");
+              rawBase64Images.push(imgData);
+              const savedImg = saveDataUrlDeterministicToDisk(imgData, "slide", "jpg");
               if (savedImg) {
                 savedImages.push(savedImg);
               } else {
@@ -1271,9 +1565,15 @@ async function startServer() {
             }
           }
         }
+        if (savedImages.length === 0 && rawBase64Images.length > 0) {
+          for (const b64 of rawBase64Images) {
+            const savedImg = saveDataUrlDeterministicToDisk(b64, "slide", "jpg");
+            if (savedImg) savedImages.push(savedImg);
+          }
+        }
 
-        // Deduplicate slides to prevent duplicate 10-slide mounts
-        savedImages = deduplicateServerSlides(savedImages);
+        // Deduplicate slides cleanly
+        savedImages = filterExistingValidSlides(deduplicateServerSlides(savedImages));
         rawBase64Images = deduplicateServerSlides(rawBase64Images);
 
         const isCarouselItem = Boolean(item.isCarousel || savedImages.length > 1 || (Array.isArray(item.images) && item.images.length > 1));
@@ -1290,7 +1590,6 @@ async function startServer() {
 
         const category = isVideo ? 'reel' : (item.category || (isCarouselItem ? 'infografia' : 'pdf'));
 
-        // Critical: Retain embedded image base64 as bulletproof fallback so images NEVER break
         const preservedFileDataUrl = item.fileDataUrl || 
           (typeof item.url === "string" && item.url.startsWith("data:") ? item.url : undefined) ||
           (rawBase64Images.length > 0 ? rawBase64Images[0] : undefined);
@@ -1307,16 +1606,16 @@ async function startServer() {
           fileSize: item.fileSize || (isVideo ? "Video Clínico MP4" : (isCarouselItem ? `${savedImages.length || item.images?.length || 0} fotos` : "Archivo Clínico")),
           fileExtension: isVideo ? "mp4" : fileExtension,
           fileType: isVideo ? "video/mp4" : item.fileType,
-          fileDataUrl: preservedFileDataUrl, // Resilient fallback preserved across all devices
+          fileDataUrl: (fileUrl && String(fileUrl).startsWith("/uploads/")) ? "" : (preservedFileDataUrl || ""),
           tags: Array.isArray(item.tags) ? item.tags : ["#EducaciónContinua", "#AnestesiaPro"],
           instagramUrl: item.instagramUrl,
           videoUrl: videoUrl || (isVideo ? fileUrl : undefined),
           downloadable: item.downloadable !== false,
           isCommunity: true,
           isCustom: true,
-          images: savedImages.length > 0 ? savedImages : (Array.isArray(item.images) ? item.images : undefined),
-          imagesData: rawBase64Images.length > 0 ? rawBase64Images : (Array.isArray(item.imagesData) ? item.imagesData : undefined),
-          isCarousel: isCarouselItem,
+          images: savedImages,
+          imagesData: [],
+          isCarousel: isCarouselItem || savedImages.length > 1,
           imageCaptions: Array.isArray(item.imageCaptions) ? item.imageCaptions : undefined,
           createdAt: item.createdAt || new Date().toISOString(),
           updatedAt: new Date().toISOString()
@@ -1325,11 +1624,10 @@ async function startServer() {
         const existingIdx = existingResources.findIndex((r) => r.id === itemId);
         if (existingIdx !== -1) {
           const existingItem = existingResources[existingIdx];
-          const existingImages = Array.isArray(existingItem.images) ? existingItem.images : [];
+          const existingImages = filterExistingValidSlides(Array.isArray(existingItem.images) ? existingItem.images : []);
           const incomingImages = Array.isArray(newOrUpdated.images) ? newOrUpdated.images : [];
 
-          // Never truncate a multi-slide carousel unless photo was explicitly deleted
-          const resolvedImages = (!item.photoDeleted && existingImages.length > incomingImages.length)
+          const resolvedImages = (!item.photoDeleted && !item.replaceImages && existingImages.length > incomingImages.length)
             ? existingImages
             : incomingImages;
 
@@ -1341,20 +1639,33 @@ async function startServer() {
             ...existingItem,
             ...newOrUpdated,
             images: resolvedImages,
+            imagesData: [],
             imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
             isCarousel: Boolean(newOrUpdated.isCarousel || existingItem.isCarousel || resolvedImages.length > 1),
             url: item.photoDeleted ? "" : (newOrUpdated.url || existingItem.url || (resolvedImages.length > 0 ? resolvedImages[0] : ""))
           };
+          cloudBackupCandidates.push({
+            ...existingResources[existingIdx],
+            fileDataUrl: preservedFileDataUrl || "",
+            imagesData: rawBase64Images
+          });
         } else {
           existingResources.unshift(newOrUpdated);
+          cloudBackupCandidates.push({
+            ...newOrUpdated,
+            fileDataUrl: preservedFileDataUrl || "",
+            imagesData: rawBase64Images
+          });
         }
         processedResources.push(newOrUpdated);
       }
 
-      writeJsonFile(educationResourcesFile, existingResources);
-      writeJsonFile(educationBackupFile, existingResources);
-      inMemoryEducationResources = existingResources;
+      const compactToSave = buildLightweightEducationResponse(existingResources);
+      writeJsonFile(educationResourcesFile, compactToSave);
+      writeJsonFile(educationBackupFile, compactToSave);
+      inMemoryEducationResources = compactToSave;
       inMemoryEducationCacheTime = Date.now();
+      cachedEducationCount = compactToSave.length;
 
       // Ensure all newly processed resources have real, clean metrics initialized at 0 (strictly NO fabricated or random numbers)
       try {
@@ -1381,16 +1692,16 @@ async function startServer() {
         console.warn("[AnestesiaPro Server] Warning initializing stats for new resource:", stErr);
       }
 
-      console.log(`[AnestesiaPro Server] Successfully saved and synced ${processedResources.length} resources. Total in library: ${existingResources.length}`);
+      console.log(`[AnestesiaPro Server] Successfully saved and synced ${processedResources.length} resources. Total in library: ${compactToSave.length}`);
 
       invalidateFirestoreCache();
       broadcastEducationUpdate('create');
 
       // Await Cloud Firestore persistence (up to 6s) so cross-instance/Play Store sync is guaranteed before returning
       let cloudSynced = false;
-      if (db && processedResources.length > 0 && Date.now() > backendFirestoreQuotaExceededUntil) {
+      if (cloudBackupCandidates.length > 0 && canQueryFirestore()) {
         const cloudBackupPromise = Promise.all(
-          processedResources.map((item) => persistEducationResourceToFirestore(item))
+          cloudBackupCandidates.map((item) => persistEducationResourceToFirestore(item))
         ).then((results) => results.some(Boolean));
 
         cloudSynced = await Promise.race([
@@ -1404,7 +1715,7 @@ async function startServer() {
         cloudSynced,
         count: processedResources.length,
         uploaded: processedResources,
-        allResources: existingResources
+        allResources: compactToSave
       });
 
       // Automatically broadcast notification for all devices ONLY on explicit fresh manual upload, not on background sync
@@ -1458,27 +1769,38 @@ async function startServer() {
       const updates = req.body || {};
       let existingResources = readEducationResources();
 
-      // Process base64 fileDataUrl if present
+      const filterExistingValidSlides = (slides: any[]): string[] => {
+        if (!Array.isArray(slides)) return [];
+        return slides.filter((s: any) => {
+          if (typeof s !== "string" || !s.trim()) return false;
+          const t = s.trim();
+          if (t.startsWith("/uploads/")) {
+            const localName = t.replace(/^\/uploads\//, "").split("?")[0];
+            return fs.existsSync(path.join(uploadsDir, localName));
+          }
+          return !t.startsWith("/images/");
+        });
+      };
+
+      // Process base64 fileDataUrl deterministically if present
       let fileUrl = updates.url;
       if (updates.fileDataUrl && typeof updates.fileDataUrl === "string" && updates.fileDataUrl.startsWith("data:")) {
-        const saved = saveBase64ToDisk(updates.fileDataUrl, "file", updates.fileExtension || "jpg");
+        const saved = saveDataUrlDeterministicToDisk(updates.fileDataUrl, "media", updates.fileExtension || "jpg");
         if (saved) fileUrl = saved;
       }
 
-      // Process base64 images if present
+      // Process base64 images deterministically if present
       let savedImages: string[] = [];
       let rawBase64Images: string[] = [];
       if (Array.isArray(updates.imagesData)) {
-        rawBase64Images = updates.imagesData.filter((d: any) => typeof d === "string");
+        rawBase64Images = updates.imagesData.filter((d: any) => typeof d === "string" && d.startsWith("data:"));
       }
       if (Array.isArray(updates.images)) {
         for (let i = 0; i < updates.images.length; i++) {
           const img = updates.images[i];
           if (typeof img === "string" && img.startsWith("data:")) {
-            if (!rawBase64Images.includes(img)) {
-              rawBase64Images.push(img);
-            }
-            const saved = saveBase64ToDisk(img, `slide_${i}`, "jpg");
+            rawBase64Images.push(img);
+            const saved = saveDataUrlDeterministicToDisk(img, "slide", "jpg");
             savedImages.push(saved || img);
           } else if (typeof img === "string") {
             savedImages.push(img);
@@ -1486,10 +1808,10 @@ async function startServer() {
         }
       }
 
-      savedImages = deduplicateServerSlides(savedImages);
+      savedImages = filterExistingValidSlides(deduplicateServerSlides(savedImages));
       rawBase64Images = deduplicateServerSlides(rawBase64Images);
 
-      const isCarousel = Boolean(updates.isCarousel || savedImages.length > 1 || (Array.isArray(updates.images) && updates.images.length > 1));
+      const isCarousel = Boolean(updates.isCarousel || savedImages.length > 1);
 
       // If photo was explicitly deleted, clear media
       if (updates.photoDeleted) {
@@ -1500,10 +1822,10 @@ async function startServer() {
 
       const mergedUpdate = {
         ...updates,
-        url: updates.photoDeleted ? "" : (fileUrl || updates.url),
-        fileDataUrl: updates.photoDeleted ? "" : (updates.fileDataUrl || ""),
-        images: updates.photoDeleted ? [] : (savedImages.length > 0 ? savedImages : updates.images),
-        imagesData: updates.photoDeleted ? [] : (rawBase64Images.length > 0 ? rawBase64Images : updates.imagesData),
+        url: updates.photoDeleted ? "" : (fileUrl || updates.url || (savedImages[0] || "")),
+        fileDataUrl: updates.photoDeleted ? "" : ((fileUrl && String(fileUrl).startsWith("/uploads/")) ? "" : (updates.fileDataUrl || "")),
+        images: updates.photoDeleted ? [] : savedImages,
+        imagesData: [],
         isCarousel,
         photoDeleted: Boolean(updates.photoDeleted),
         updatedAt: new Date().toISOString()
@@ -1511,7 +1833,6 @@ async function startServer() {
 
       const idx = existingResources.findIndex((r) => r.id === id);
       if (idx === -1) {
-        // If not yet in custom list, add it as updated
         const updatedItem = {
           id,
           ...mergedUpdate,
@@ -1520,9 +1841,9 @@ async function startServer() {
         existingResources.unshift(updatedItem);
       } else {
         const existingItem = existingResources[idx];
-        const existingImages = Array.isArray(existingItem.images) ? existingItem.images : [];
+        const existingImages = filterExistingValidSlides(Array.isArray(existingItem.images) ? existingItem.images : []);
         const incomingImages = Array.isArray(mergedUpdate.images) ? mergedUpdate.images : [];
-        const resolvedImages = (!updates.photoDeleted && existingImages.length > incomingImages.length)
+        const resolvedImages = (!updates.photoDeleted && !updates.replaceImages && existingImages.length > incomingImages.length)
           ? existingImages
           : incomingImages;
 
@@ -1530,27 +1851,35 @@ async function startServer() {
           ...existingItem,
           ...mergedUpdate,
           images: updates.photoDeleted ? [] : resolvedImages,
+          imagesData: [],
           isCarousel: updates.photoDeleted ? false : Boolean(mergedUpdate.isCarousel || existingItem.isCarousel || resolvedImages.length > 1)
         };
       }
 
-      writeJsonFile(educationResourcesFile, existingResources);
-      writeJsonFile(educationBackupFile, existingResources);
-      inMemoryEducationResources = existingResources;
+      const compactToSave = buildLightweightEducationResponse(existingResources);
+      writeJsonFile(educationResourcesFile, compactToSave);
+      writeJsonFile(educationBackupFile, compactToSave);
+      inMemoryEducationResources = compactToSave;
       inMemoryEducationCacheTime = Date.now();
+      cachedEducationCount = compactToSave.length;
       invalidateFirestoreCache();
       broadcastEducationUpdate('update', id);
       console.log(`[AnestesiaPro Server] Resource updated on server: ${id}`);
 
-      const responseResource = existingResources[idx === -1 ? 0 : idx];
+      const responseResource = compactToSave.find((r) => r.id === id) || compactToSave[0];
       let cloudSynced = false;
-      if (db && Date.now() > backendFirestoreQuotaExceededUntil) {
+      if (canQueryFirestore()) {
         cloudSynced = await Promise.race([
-          persistEducationResourceToFirestore({ ...mergedUpdate, id }),
+          persistEducationResourceToFirestore({
+            ...mergedUpdate,
+            id,
+            fileDataUrl: updates.fileDataUrl || "",
+            imagesData: rawBase64Images
+          }),
           new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000))
         ]);
       }
-      res.json({ success: true, cloudSynced, resource: responseResource, allResources: existingResources });
+      res.json({ success: true, cloudSynced, resource: responseResource, allResources: compactToSave });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message || "Error al actualizar recurso" });
     }
@@ -1611,6 +1940,7 @@ async function startServer() {
       writeJsonFile(educationBackupFile, existingResources);
       inMemoryEducationResources = existingResources;
       inMemoryEducationCacheTime = Date.now();
+      cachedEducationCount = existingResources.length;
 
       invalidateFirestoreCache();
       broadcastEducationUpdate('delete', id);
@@ -1632,7 +1962,7 @@ async function startServer() {
 
       // Delete from Cloud Firestore asynchronously in the background
       setImmediate(async () => {
-        if (db && Date.now() > backendFirestoreQuotaExceededUntil) {
+        if (canQueryFirestore()) {
           try {
             const docRef = doc(db, "education_resources", id);
             await deleteDoc(docRef);
@@ -1650,9 +1980,7 @@ async function startServer() {
             }
             console.log(`[AnestesiaPro Server] Successfully deleted from Cloud Firestore: ${id}`);
           } catch (fbDelErr: any) {
-            if (fbDelErr?.message?.includes('Quota') || fbDelErr?.code === 'resource-exhausted') {
-              backendFirestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
-            }
+            handleFirestoreQuotaError(fbDelErr, `delete_education_${id}`);
           }
         }
       });
@@ -1825,14 +2153,14 @@ async function startServer() {
       writeJsonFile(notificationsFile, currentNotifs);
       writeJsonFile(notificationsBackupFile, currentNotifs);
 
-      if (db) {
+      if (canQueryFirestore()) {
         try {
           const cleanNotif = sanitizeForFirestore(newNotif);
           setDoc(doc(db, "notifications", newNotif.id), cleanNotif).catch(e => {
-            console.warn("[AnestesiaPro Server] Async error saving notification to Firestore:", e);
+            handleFirestoreQuotaError(e, "notification_write");
           });
         } catch (fbErr) {
-          console.warn("[AnestesiaPro Server] Error queuing notification to Firestore:", fbErr);
+          handleFirestoreQuotaError(fbErr, "notification_write");
         }
       }
 
@@ -1841,29 +2169,6 @@ async function startServer() {
       res.status(500).json({ error: err?.message || "Error saving notification" });
     }
   });
-
-  // ==========================================
-  // FIRESTORE QUOTA GUARD & READ CACHE
-  // ==========================================
-  let firestoreQuotaBackoffUntil = 0;
-  let lastCloudUsersFetchAt = 0;
-  let lastCloudEventsFetchAt = 0;
-  let lastCloudStatsFetchAt = 0;
-
-  const canQueryFirestore = (): boolean => {
-    return Boolean(db) && Date.now() >= firestoreQuotaBackoffUntil;
-  };
-
-  const handleFirestoreQuotaError = (err: any, context: string) => {
-    const msg = String(err?.message || err || "").toLowerCase();
-    const code = String(err?.code || "").toLowerCase();
-    if (msg.includes("quota") || msg.includes("resource-exhausted") || code.includes("resource-exhausted")) {
-      firestoreQuotaBackoffUntil = Date.now() + 10 * 60 * 1000;
-      console.warn(`[AnestesiaPro Server] Firestore quota reached during ${context}; pausing cloud reads for 10 min and serving local persistent store.`);
-    } else {
-      console.warn(`[AnestesiaPro Server] Firestore ${context} notice:`, err?.message || err);
-    }
-  };
 
   // ==========================================
   // PUSH NOTIFICATIONS API (MOBILE & DESKTOP)
@@ -2150,7 +2455,13 @@ async function startServer() {
       writeJsonFile(pushSubscriptionsFile, subs);
       writeJsonFile(pushSubscriptionsBackupFile, subs);
 
-      if (canQueryFirestore()) {
+      const pushChanged =
+        !existing ||
+        existing.userEmail !== resolvedEmail ||
+        existing.userName !== resolvedName ||
+        (existing.subscription?.endpoint || "") !== (newEntry.subscription?.endpoint || "");
+
+      if (pushChanged && canQueryFirestore()) {
         try {
           const subId = newEntry.id || `sub_${Date.now()}`;
           const subDoc = doc(db, "push_subscriptions", subId);
@@ -2307,10 +2618,18 @@ async function startServer() {
   // STATS API
   // ==========================================
 
-  const saveStats = async (stats: any): Promise<void> => {
+  let lastStatsFirestoreWriteAt = 0;
+  const STATS_FIRESTORE_DEBOUNCE_MS = 3 * 60 * 1000; // Write global_stats to Firestore at most once every 3 minutes
+
+  const saveStats = async (stats: any, forceCloud: boolean = false): Promise<void> => {
     writeJsonFile(statsFile, stats);
     writeJsonFile(statsBackupFile, stats);
-    if (db) {
+    const now = Date.now();
+    if (!forceCloud && (now - lastStatsFirestoreWriteAt < STATS_FIRESTORE_DEBOUNCE_MS)) {
+      return;
+    }
+    if (canQueryFirestore()) {
+      lastStatsFirestoreWriteAt = now;
       try {
         const statsRef = doc(db, "app_meta", "global_stats");
         const sanitized = sanitizeForFirestore({
@@ -2322,14 +2641,14 @@ async function startServer() {
           new Promise((resolve) => setTimeout(resolve, 2500))
         ]);
       } catch (e) {
-        console.warn("[AnestesiaPro Server] Error syncing stats to cloud:", e);
+        handleFirestoreQuotaError(e, "save_stats");
       }
     }
   };
 
   // Load and merge stats from Firestore on backend startup
   async function syncStatsFromCloudOnStartup() {
-    if (!db) return;
+    if (!canQueryFirestore()) return;
     try {
       console.log("[AnestesiaPro Server] Syncing and merging stats with Cloud Firestore on startup...");
       const statsRef = doc(db, "app_meta", "global_stats");
@@ -2377,36 +2696,33 @@ async function startServer() {
           }
         }
 
-        // Save back locally and upload back to Firestore (self-heal)
+        // Save back locally without redundant cloud overwrite if unchanged
         writeJsonFile(statsFile, merged);
         writeJsonFile(statsBackupFile, merged);
-        await setDoc(statsRef, {
-          ...merged,
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
-        console.log("[AnestesiaPro Server] Global stats self-healed and synchronized successfully from cloud.");
+        lastStatsFirestoreWriteAt = Date.now();
+        console.log("[AnestesiaPro Server] Global stats synchronized cleanly from cloud.");
       } else {
-        // If no cloud stats exist, initialize them with current local stats
         const currentLocal = getCleanStats();
         await setDoc(statsRef, {
           ...currentLocal,
           updatedAt: new Date().toISOString()
         });
+        lastStatsFirestoreWriteAt = Date.now();
         console.log("[AnestesiaPro Server] Initialized new global stats record in Cloud Firestore.");
       }
     } catch (err) {
-      console.warn("[AnestesiaPro Server] Error syncing cloud stats on startup:", err);
+      handleFirestoreQuotaError(err, "startup_stats_sync");
     }
   }
 
   // Sync push subscriptions from Firestore on startup if local disk is empty
   async function syncPushSubscriptionsFromCloudOnStartup() {
-    if (!db) return;
+    if (!canQueryFirestore()) return;
     try {
       const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
       if (subs.length === 0) {
         const colRef = collection(db, "push_subscriptions");
-        const snap = await getDocs(colRef);
+        const snap = await getDocs(query(colRef, limit(50)));
         if (!snap.empty) {
           const cloudSubs: any[] = [];
           snap.forEach(d => {
@@ -2421,20 +2737,16 @@ async function startServer() {
         }
       }
     } catch (err) {
-      console.warn("[AnestesiaPro Server] Notice syncing push subscriptions from Firestore:", err);
+      handleFirestoreQuotaError(err, "startup_push_sync");
     }
   }
 
   // Trigger global stats & push subscriptions sync on background immediately after initialization
   if (db) {
     setTimeout(() => {
-      syncStatsFromCloudOnStartup().catch(err => {
-        console.warn("[AnestesiaPro Server] Background startup stats sync failed:", err);
-      });
-      syncPushSubscriptionsFromCloudOnStartup().catch(err => {
-        console.warn("[AnestesiaPro Server] Background startup push sync failed:", err);
-      });
-    }, 1000);
+      syncStatsFromCloudOnStartup().catch(() => {});
+      syncPushSubscriptionsFromCloudOnStartup().catch(() => {});
+    }, 1500);
   }
 
   const getCleanStats = () => {
@@ -2502,8 +2814,8 @@ async function startServer() {
 
   const handleGetStats = async (_req: express.Request, res: express.Response) => {
     const localStats = getCleanStats();
-    // Periodically merge fresh Firestore stats (5-min TTL + quota backoff guard)
-    if (canQueryFirestore() && Date.now() - lastCloudStatsFetchAt > 300000) {
+    // Periodically merge fresh Firestore stats (60-min TTL + quota backoff guard -> <= 24 reads/day at any user scale)
+    if (canQueryFirestore() && Date.now() - lastCloudStatsFetchAt > 3600000) {
       lastCloudStatsFetchAt = Date.now();
       try {
         const snap: any = await Promise.race([
@@ -2683,11 +2995,11 @@ async function startServer() {
       currentEvents.unshift(installEvt);
       if (currentEvents.length > 300) currentEvents.length = 300;
       writeJsonFile(adminEventsFile, currentEvents);
-      if (db) {
+      if (canQueryFirestore()) {
         await Promise.race([
           setDoc(doc(db, "eventos_anestesiapro", installEvt.id), installEvt),
           new Promise((resolve) => setTimeout(resolve, 2000))
-        ]).catch(() => {});
+        ]).catch((e) => handleFirestoreQuotaError(e, "install_event_write"));
       }
 
       // Send instant Web Push notification directly to Dr. Carlos Leal's registered devices
@@ -2846,7 +3158,7 @@ async function startServer() {
       writeJsonFile(adminEventsFile, events);
       lastCloudEventsFetchAt = 0;
 
-      if (canQueryFirestore()) {
+      if (newEvent.type === "registration" && canQueryFirestore()) {
         await Promise.race([
           setDoc(doc(db, "eventos_anestesiapro", newEvent.id), newEvent),
           new Promise((resolve) => setTimeout(resolve, 2000))
@@ -2967,7 +3279,18 @@ async function startServer() {
     const validUsers = rawUsers.filter(u => {
       if (!u || !u.fullName || String(u.fullName).trim().length < 3) return false;
       const lowerName = String(u.fullName).toLowerCase().trim();
-      if (lowerName === 'colega visitante' || lowerName === 'colega anónimo' || lowerName === 'visitante' || lowerName.includes('usuario de prueba')) {
+      const lowerEmail = String(u.email || '').toLowerCase().trim();
+      if (
+        lowerName === 'colega visitante' ||
+        lowerName === 'colega anónimo' ||
+        lowerName === 'colega anonimo' ||
+        lowerName === 'visitante' ||
+        lowerName === 'dr(a). anestesiólogo' ||
+        lowerName === 'dr(a). anestesiologo' ||
+        lowerEmail.startsWith('medico_anonimo@') ||
+        lowerEmail.startsWith('visitante@') ||
+        lowerName.includes('usuario de prueba')
+      ) {
         return false;
       }
       return !isDeleted(u);
@@ -3140,6 +3463,8 @@ async function startServer() {
         n === 'visitante' ||
         n === 'médico' ||
         n === 'medico' ||
+        n === 'dr(a). anestesiólogo' ||
+        n === 'dr(a). anestesiologo' ||
         n.includes('usuario de prueba') ||
         n.includes('prueba cloud') ||
         n.includes('test verification')
@@ -3294,7 +3619,7 @@ async function startServer() {
       }
 
       const forceCloud = String(req.query.forceCloud || '').toLowerCase() === 'true';
-      const pageLimit = Math.min(Math.max(Number(req.query.limit) || 100, 20), 250);
+      const pageLimit = Math.min(Math.max(Number(req.query.limit) || 300, 20), 500);
       let users = readRegisteredUsers();
 
       // Merge local disk registration traces without touching Firestore
@@ -3320,9 +3645,9 @@ async function startServer() {
       let cloudStatus: 'cloud' | 'server_cache' | 'quota_limited' = 'server_cache';
       let cloudTotalCount = 0;
 
-      if (Date.now() < firestoreQuotaBackoffUntil) {
+      if (Date.now() < firestoreQuotaBackoffUntil && !forceCloud) {
         cloudStatus = 'quota_limited';
-      } else if (canQueryFirestore() && (forceCloud || Date.now() - lastCloudUsersFetchAt > 180000)) {
+      } else if (Boolean(db) && (forceCloud || Date.now() - lastCloudUsersFetchAt > 600000)) {
         lastCloudUsersFetchAt = Date.now();
         try {
           const firestoreList: any[] = [];
@@ -3662,14 +3987,16 @@ async function startServer() {
       writeJsonFile(registeredUsersFile, consolidatedUsers);
       writeJsonFile(registeredUsersBackupFile, consolidatedUsers);
 
-      // Migrate consolidated users into canonical registered_users ONLY (prevent 3x write quota burn)
+      // Migrate consolidated users into canonical registered_users ONLY (compact without base64 bloat)
       if (canQueryFirestore()) {
         const syncPromises: Promise<any>[] = [];
         for (const u of consolidatedUsers) {
           if (u && u.id) {
-            const cleanUser = sanitizeForFirestore(u);
+            const cleanUser = sanitizeUserForFirestore(u);
             syncPromises.push(
-              setDoc(doc(db, "registered_users", u.id), cleanUser, { merge: true }).catch(() => {})
+              setDoc(doc(db, "registered_users", u.id), cleanUser, { merge: true }).catch((e) => {
+                handleFirestoreQuotaError(e, "deep_rescue_write");
+              })
             );
           }
         }
@@ -4052,6 +4379,16 @@ async function startServer() {
                     expiresAt: 'Plan Estándar Gratuito'
                   })));
 
+      // Offload raw base64 digital signature/stamp to /uploads/ so disk & Firestore stay ultra-compact
+      let safeDigitalSig = data.digitalSignatureUrl || existingUser?.digitalSignatureUrl;
+      if (typeof safeDigitalSig === "string" && safeDigitalSig.startsWith("data:image/")) {
+        safeDigitalSig = saveDataUrlDeterministicToDisk(safeDigitalSig, "sig") || safeDigitalSig;
+      }
+      let safeDigitalStamp = data.digitalStampUrl || existingUser?.digitalStampUrl;
+      if (typeof safeDigitalStamp === "string" && safeDigitalStamp.startsWith("data:image/")) {
+        safeDigitalStamp = saveDataUrlDeterministicToDisk(safeDigitalStamp, "stamp") || safeDigitalStamp;
+      }
+
       const updatedUser = {
         ...(existingUser || {}),
         ...data,
@@ -4066,8 +4403,8 @@ async function startServer() {
         medicalLicenseNumber: (data.medicalLicenseNumber || "").trim() || existingUser?.medicalLicenseNumber || "",
         collegeRegistration: (data.collegeRegistration || "").trim() || existingUser?.collegeRegistration || "",
         subspecialty: (data.subspecialty || "").trim() || existingUser?.subspecialty || "",
-        digitalSignatureUrl: data.digitalSignatureUrl || existingUser?.digitalSignatureUrl,
-        digitalStampUrl: data.digitalStampUrl || existingUser?.digitalStampUrl,
+        digitalSignatureUrl: safeDigitalSig,
+        digitalStampUrl: safeDigitalStamp,
         autoSendConfig: data.autoSendConfig || existingUser?.autoSendConfig,
         device: data.device || existingUser?.device || (data.platform === 'android' ? 'Smartphone Android 📱' : 'Dispositivo Web'),
         installSource: data.installSource || existingUser?.installSource || 'web',
@@ -4117,13 +4454,30 @@ async function startServer() {
         }
       }
 
-      // Reset read caches (never clear quota backoff) and write ONLY to canonical registered_users
-      lastCloudUsersFetchAt = 0;
-      lastCloudEventsFetchAt = 0;
-      let firestorePersisted = false;
-      if (canQueryFirestore()) {
+      const prevActiveMs = existingUser?.lastActiveAt ? new Date(existingUser.lastActiveAt).getTime() : 0;
+      const profileCoreChanged =
+        !existingUser ||
+        existingUser.fullName !== updatedUser.fullName ||
+        existingUser.email !== updatedUser.email ||
+        existingUser.idNumber !== updatedUser.idNumber ||
+        existingUser.phone !== updatedUser.phone ||
+        existingUser.specialty !== updatedUser.specialty ||
+        existingUser.workplace !== updatedUser.workplace ||
+        existingUser.country !== updatedUser.country ||
+        existingUser.digitalSignatureUrl !== updatedUser.digitalSignatureUrl ||
+        existingUser.digitalStampUrl !== updatedUser.digitalStampUrl ||
+        existingUser.elitePlan?.status !== updatedUser.elitePlan?.status ||
+        (Date.now() - prevActiveMs > 7 * 24 * 60 * 60 * 1000);
+
+      // Reset read caches ONLY on real change and write compact user record to canonical registered_users
+      if (profileCoreChanged) {
+        lastCloudUsersFetchAt = 0;
+        lastCloudEventsFetchAt = 0;
+      }
+      let firestorePersisted = !profileCoreChanged;
+      if (profileCoreChanged && canQueryFirestore()) {
         try {
-          const sanitized = sanitizeForFirestore(updatedUser);
+          const sanitized = sanitizeUserForFirestore(updatedUser);
           await Promise.race([
             setDoc(doc(db, "registered_users", userId), sanitized, { merge: true }).then(() => {
               firestorePersisted = true;
@@ -4186,14 +4540,13 @@ async function startServer() {
         writeJsonFile(notificationsFile, notifs.slice(0, 100));
         writeJsonFile(notificationsBackupFile, notifs.slice(0, 100));
 
-        if (db) {
+        if (canQueryFirestore()) {
           const cleanEvent = sanitizeForFirestore(regEvent);
           const cleanNotif = sanitizeForFirestore(regNotif);
           await Promise.race([
             Promise.allSettled([
               setDoc(doc(db, "eventos_anestesiapro", regEvent.id), cleanEvent),
-              setDoc(doc(db, "notifications", regNotif.id), cleanNotif, { merge: true }),
-              setDoc(doc(db, "notificaciones_anestesiapro", regNotif.id), cleanNotif, { merge: true })
+              setDoc(doc(db, "notifications", regNotif.id), cleanNotif, { merge: true })
             ]),
             new Promise((resolve) => setTimeout(resolve, 2500))
           ]).catch((e) => handleFirestoreQuotaError(e, "register_event_write"));
@@ -4266,7 +4619,7 @@ async function startServer() {
 
       if (canQueryFirestore()) {
         try {
-          const sanitizedPlan = sanitizeForFirestore({
+          const sanitizedPlan = sanitizeUserForFirestore({
             ...users[idx],
             elitePlan: users[idx].elitePlan,
             lastActiveAt: users[idx].lastActiveAt
@@ -4333,13 +4686,13 @@ async function startServer() {
       }
 
       // Delete from canonical + legacy Firestore user collections & store tombstone
-      if (db) {
+      if (canQueryFirestore()) {
         Promise.allSettled([
           deleteDoc(doc(db, "registered_users", id)),
           deleteDoc(doc(db, "medicos_registrados", id)),
           deleteDoc(doc(db, "usuarios_anestesiapro", id)),
           setDoc(doc(db, "app_meta", "deleted_users"), { ids: newDeleted, updatedAt: new Date().toISOString() }, { merge: true })
-        ]).catch(() => {});
+        ]).catch((e) => handleFirestoreQuotaError(e, "user_delete"));
       }
 
       return res.json({ success: true, remaining: users.length });
@@ -4379,22 +4732,55 @@ async function startServer() {
       let users = readRegisteredUsers();
       let user = findMatchingUser(users);
 
-      // Query canonical Firestore (targeted where email == first, else bounded limit) with 3-min cache
-      if (canQueryFirestore() && (!user || forceCloud || Date.now() - lastCloudUsersFetchAt > 180000)) {
-        lastCloudUsersFetchAt = Date.now();
+      // Targeted Firestore lookup (1 read unit by doc ID or email); avoid 120-doc scans unless forceCloud=true
+      if (canQueryFirestore() && (!user || forceCloud)) {
         try {
           const firestoreList: any[] = [];
           const colRef = collection(db, "registered_users");
-          const snap = clean.includes("@")
-            ? await getDocs(query(colRef, where("email", "==", clean), limit(1)))
-            : await getDocs(query(colRef, limit(120)));
+          const rawDecoded = decodeURIComponent(identifier).trim();
 
-          if (snap && !snap.empty) {
-            snap.forEach((d: any) => {
-              const data = d.data();
-              if (data) firestoreList.push({ ...data, id: data.id || d.id });
-            });
+          if (rawDecoded.startsWith("usr_")) {
+            const directSnap = await getDoc(doc(db, "registered_users", rawDecoded));
+            if (directSnap.exists()) {
+              firestoreList.push({ ...directSnap.data(), id: directSnap.data()?.id || directSnap.id });
+            }
+          } else if (clean.includes("@")) {
+            const snap = await getDocs(query(colRef, where("email", "==", clean), limit(1)));
+            if (snap && !snap.empty) {
+              snap.forEach((d: any) => {
+                const data = d.data();
+                if (data) firestoreList.push({ ...data, id: data.id || d.id });
+              });
+            }
+          } else if (cleanDigits.length >= 6) {
+            // Targeted idNumber lookup (1 read unit instead of scanning 80 docs)
+            const snapByCedula = await getDocs(query(colRef, where("idNumber", "==", rawDecoded.toUpperCase()), limit(1)));
+            if (snapByCedula && !snapByCedula.empty) {
+              snapByCedula.forEach((d: any) => {
+                const data = d.data();
+                if (data) firestoreList.push({ ...data, id: data.id || d.id });
+              });
+            } else if (forceCloud && Date.now() - lastCloudUsersFetchAt > 600000) {
+              lastCloudUsersFetchAt = Date.now();
+              const snap = await getDocs(query(colRef, limit(50)));
+              if (snap && !snap.empty) {
+                snap.forEach((d: any) => {
+                  const data = d.data();
+                  if (data) firestoreList.push({ ...data, id: data.id || d.id });
+                });
+              }
+            }
+          } else if (forceCloud && Date.now() - lastCloudUsersFetchAt > 600000) {
+            lastCloudUsersFetchAt = Date.now();
+            const snap = await getDocs(query(colRef, limit(50)));
+            if (snap && !snap.empty) {
+              snap.forEach((d: any) => {
+                const data = d.data();
+                if (data) firestoreList.push({ ...data, id: data.id || d.id });
+              });
+            }
           }
+
           if (firestoreList.length > 0) {
             users = deduplicateUserRecords([...users, ...firestoreList]);
             writeJsonFile(registeredUsersFile, users);
@@ -4407,9 +4793,9 @@ async function startServer() {
       }
 
       if (user) {
-        return res.json({ success: true, exists: true, user });
+        return res.json({ success: true, exists: true, user, cloudChecked: true });
       }
-      return res.json({ success: true, exists: false });
+      return res.json({ success: true, exists: false, cloudChecked: canQueryFirestore() });
     } catch (e: any) {
       return res.status(500).json({ success: false, error: e?.message });
     }
@@ -4419,19 +4805,37 @@ async function startServer() {
     if (!isStrictAdminPin(req)) {
       return res.status(403).json({ success: false, error: "Acceso denegado. PIN de administrador requerido." });
     }
-    if (!db) {
-      return res.json({ success: false, error: "Firestore no está inicializado en el servidor." });
+    const cachedUsers = readRegisteredUsers().map((u: any) => {
+      const { digitalSignatureUrl, digitalStampUrl, ...rest } = u || {};
+      return rest;
+    });
+    if (!canQueryFirestore()) {
+      return res.json({
+        success: true,
+        source: "server_cache_quota_protected",
+        count: cachedUsers.length,
+        users: cachedUsers
+      });
     }
     try {
       const colRef = collection(db, "registered_users");
       const snap = await getDocs(query(colRef, limit(100)));
       const list: any[] = [];
       snap.forEach(d => {
-        list.push({ id: d.id, ...d.data() });
+        const data = d.data() || {};
+        const { digitalSignatureUrl, digitalStampUrl, ...rest } = data as any;
+        list.push({ id: d.id, ...rest });
       });
-      return res.json({ success: true, count: list.length, users: list });
+      return res.json({ success: true, source: "firestore", count: list.length, users: list });
     } catch (e: any) {
-      return res.json({ success: false, error: e?.message });
+      handleFirestoreQuotaError(e, "debug_all_firestore_users");
+      return res.json({
+        success: true,
+        source: "server_cache_fallback",
+        warning: e?.message,
+        count: cachedUsers.length,
+        users: cachedUsers
+      });
     }
   });
 
@@ -5278,7 +5682,7 @@ ${chunk.text}
   // ==========================================
   // APP BUILD VERSION & INSTANT ROLLOUT CHECK
   // ==========================================
-  const APP_BUILD_VERSION = "2026.12.16-edu-sync-v4";
+  const APP_BUILD_VERSION = "2026.12.17-perf-quota-v7";
   app.get("/api/app-version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
@@ -5288,7 +5692,8 @@ ${chunk.text}
       version: APP_BUILD_VERSION,
       features: [
         "Preanestesia Básica: Firma digital y sello digitalizado en PDF",
-        "Educación Continua: Evaluación Clínica en Tiempo Real con monitor y calificación"
+        "Educación Continua: Evaluación Clínica en Tiempo Real con monitor y calificación",
+        "Optimizador PWA: Carga ultra rápida y auto-recuperación de caché"
       ]
     });
   });
@@ -5321,6 +5726,49 @@ ${chunk.text}
     next();
   });
 
+  const distPath = path.join(process.cwd(), "dist");
+
+  // Intercept missing or stale JavaScript chunks so older cached HTML files never crash with HTML syntax errors
+  app.get("/assets/:file", (req, res, next) => {
+    const fileName = req.params.file;
+    const targetFile = path.join(distPath, "assets", fileName);
+    if (fs.existsSync(targetFile)) {
+      return next();
+    }
+    if (fileName.endsWith(".js")) {
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+      return res.send(`
+        console.warn("[AnestesiaPro] Fragmento JS desactualizado detectado (${req.path}). Limpiando versión previa y sincronizando...");
+        try {
+          if ('caches' in window) {
+            caches.keys().then(function(keys) {
+              return Promise.all(keys.map(function(k) { return caches.delete(k); }));
+            }).then(function() {
+              if ('serviceWorker' in navigator) {
+                return navigator.serviceWorker.getRegistrations().then(function(regs) {
+                  return Promise.all(regs.map(function(r) { return r.unregister(); }));
+                });
+              }
+            }).finally(function() {
+              window.location.reload();
+            });
+          } else {
+            window.location.reload();
+          }
+        } catch (e) {
+          window.location.reload();
+        }
+      `);
+    }
+    if (fileName.endsWith(".css")) {
+      res.setHeader("Content-Type", "text/css; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+      return res.send("/* Stale stylesheet placeholder */");
+    }
+    next();
+  });
+
   // Vite middleware for development vs static in production
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
@@ -5330,8 +5778,6 @@ ${chunk.text}
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
-
     app.use(express.static(distPath, {
       setHeaders: (res, filePath) => {
         if (
@@ -5346,6 +5792,7 @@ ${chunk.text}
         }
       }
     }));
+
     app.get("*", (_req, res) => {
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
       res.setHeader("Pragma", "no-cache");
@@ -5353,6 +5800,7 @@ ${chunk.text}
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
+
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`[AnestesiaPro Server] Running on http://0.0.0.0:${PORT}`);

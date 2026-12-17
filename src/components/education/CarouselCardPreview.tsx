@@ -10,22 +10,6 @@ interface CarouselCardPreviewProps {
 export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resource, onOpen }) => {
   const images = React.useMemo(() => {
     if (resource.photoDeleted) return [];
-    if (resource.id === 'res-carousel-1794310939986-8d4hg') {
-      const aiPlates = [
-        '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
-        '/uploads/1794310939541_Placa_2_calcular_tendencias_4x5.jpg',
-        '/uploads/1794310939542_Placa_3_1_anticipacion_hemo_4x5.jpg',
-        '/uploads/1794310939543_Placa_4_2_precision_farmaco_4x5.jpg',
-        '/uploads/1794310939544_Placa_5_1_resolver_el_impre_4x5.jpg',
-        '/uploads/1794310939545_Placa_6_2_juicio_clinico_b_4x5.jpg',
-        '/uploads/1794310939546_Placa_7_ventajas_vs_desvent_4x5.jpg',
-        '/uploads/1794310939547_Placa_8_los_algoritmos_no_so_4x5.jpg',
-        '/uploads/1794310939548_Placa_9_amenaza_o_evolucion_4x5.jpg'
-      ];
-      if (!resource.images || resource.images.length < 9) {
-        return aiPlates;
-      }
-    }
     const list: string[] = [];
     const count = Math.max(
       Array.isArray(resource.images) ? resource.images.length : 0,
@@ -42,7 +26,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
       }
       if (list.length > 0) return list;
     }
-    if (resource.fileDataUrl && !resource.fileDataUrl.startsWith('data:application/pdf')) {
+    if (resource.fileDataUrl && !resource.fileDataUrl.startsWith('data:application/pdf') && resource.fileDataUrl.startsWith('data:image/')) {
       return [resource.fileDataUrl];
     }
     if (resource.url && (
@@ -53,15 +37,23 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
       return [resource.url];
     }
     return [];
-  }, [resource.id, resource.photoDeleted, resource.updatedAt, resource.url, resource.fileDataUrl, resource.images?.length, resource.imagesData?.length]);
+  }, [resource.id, resource.photoDeleted, resource.updatedAt, resource.url, resource.fileDataUrl, resource.images, resource.imagesData]);
   
   const [currentIndex, setCurrentIndex] = useState(0);
   const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
+  const [brokenSlides, setBrokenSlides] = useState<Record<number, boolean>>({});
+
+  React.useEffect(() => {
+    setCurrentIndex(0);
+    setBrokenSlides({});
+  }, [resource.id, images.length]);
 
   if (images.length === 0) return null;
 
   const total = images.length;
-  const currentImg = images[currentIndex] || images[0];
+  const safeIndex = Math.min(currentIndex, total - 1);
+  const currentImg = images[safeIndex] || images[0];
+  const isCurrentBroken = Boolean(brokenSlides[safeIndex]);
 
   const handlePrev = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -86,32 +78,44 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
       {/* Main Image Viewport - Designed specifically so plates/slides are viewed 100% complete without cropping */}
       <div className="relative h-60 sm:h-64 w-full overflow-hidden bg-slate-950 flex items-center justify-center cursor-pointer">
         {/* Ambient blurred backdrop for letterboxed plates */}
-        {currentImg && (
+        {currentImg && !isCurrentBroken && (
           <img
             src={currentImg}
             alt=""
             aria-hidden="true"
             className="absolute inset-0 w-full h-full object-cover blur-xl opacity-25 scale-110 pointer-events-none"
+            onError={(e) => { e.currentTarget.style.display = 'none'; }}
           />
         )}
 
-        {/* Foreground sharp clinical plate/slide */}
-        <img 
-          key={currentIndex}
-          src={currentImg} 
-          alt={`Lámina ${currentIndex + 1} - ${resource.title}`} 
-          className={`relative z-10 w-full h-full ${fitMode === 'contain' ? 'object-contain p-1' : 'object-cover'} transition-transform duration-300 group-hover/carousel:scale-[1.01]`} 
-          loading="eager"
-          referrerPolicy="no-referrer"
-          onError={(e) => {
-            const dataFb = (resource.imagesData && resource.imagesData[currentIndex] && resource.imagesData[currentIndex].startsWith('data:'))
-              ? resource.imagesData[currentIndex]
-              : ((resource.fileDataUrl && resource.fileDataUrl.startsWith('data:')) ? resource.fileDataUrl : null);
-            if (dataFb && e.currentTarget.src !== dataFb) {
-              e.currentTarget.src = dataFb;
-            }
-          }}
-        />
+        {isCurrentBroken ? (
+          <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 py-4 space-y-2">
+            <Layers className="w-8 h-8 text-rose-400/80" />
+            <p className="text-xs font-bold text-slate-200 line-clamp-2">{resource.title}</p>
+            <p className="text-[11px] text-slate-400">
+              Lámina {safeIndex + 1} de {total} • Toca para abrir visor o reintentar carga
+            </p>
+          </div>
+        ) : (
+          <img 
+            key={`${resource.id}-${safeIndex}`}
+            src={currentImg} 
+            alt={`Lámina ${safeIndex + 1} - ${resource.title}`} 
+            className={`relative z-10 w-full h-full ${fitMode === 'contain' ? 'object-contain p-1' : 'object-cover'} transition-transform duration-300 group-hover/carousel:scale-[1.01]`} 
+            loading="eager"
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              const dataFb = (resource.imagesData && resource.imagesData[safeIndex] && resource.imagesData[safeIndex].startsWith('data:'))
+                ? resource.imagesData[safeIndex]
+                : ((resource.fileDataUrl && resource.fileDataUrl.startsWith('data:image/')) ? resource.fileDataUrl : null);
+              if (dataFb && e.currentTarget.src !== dataFb) {
+                e.currentTarget.src = dataFb;
+                return;
+              }
+              setBrokenSlides(prev => ({ ...prev, [safeIndex]: true }));
+            }}
+          />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-black/30 pointer-events-none z-10" />
 
         {/* Top-Right: Fit Mode Toggle (Doctor preference: Placa Entera vs Llenar) */}
@@ -131,7 +135,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
 
           <div className="bg-slate-950/90 backdrop-blur-md text-white text-[10px] font-black px-2.5 py-1 rounded-lg border border-white/20 shadow flex items-center gap-1 pointer-events-none">
             <Layers className="w-3 h-3 text-rose-400" />
-            <span>{currentIndex + 1} / {total}</span>
+            <span>{safeIndex + 1} / {total}</span>
           </div>
         </div>
 
@@ -174,7 +178,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
               <span 
                 key={idx}
                 className={`h-1.5 rounded-full transition-all ${
-                  idx === currentIndex ? 'w-4 bg-rose-400 shadow-sm shadow-rose-400/80' : 'w-1.5 bg-white/50'
+                  idx === safeIndex ? 'w-4 bg-rose-400 shadow-sm shadow-rose-400/80' : 'w-1.5 bg-white/50'
                 }`}
               />
             ))}
@@ -193,14 +197,23 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
               key={i}
               type="button"
               onClick={(e) => handleThumbClick(e, i)}
-              className={`w-7 h-7 rounded-md overflow-hidden border shrink-0 transition-all cursor-pointer ${
-                i === currentIndex 
+              className={`w-7 h-7 rounded-md overflow-hidden border shrink-0 transition-all cursor-pointer bg-slate-800 flex items-center justify-center ${
+                i === safeIndex 
                   ? 'border-rose-400 ring-2 ring-rose-400/50 scale-105' 
                   : 'border-slate-700 opacity-60 hover:opacity-100'
               }`}
               title={`Ver foto ${i + 1}`}
             >
-              <img src={imgUrl} alt={`Miniatura ${i + 1}`} className="w-full h-full object-cover" />
+              {brokenSlides[i] ? (
+                <span className="text-[9px] font-black text-slate-400">{i + 1}</span>
+              ) : (
+                <img
+                  src={imgUrl}
+                  alt={`Miniatura ${i + 1}`}
+                  className="w-full h-full object-cover"
+                  onError={() => setBrokenSlides(prev => ({ ...prev, [i]: true }))}
+                />
+              )}
             </button>
           ))}
         </div>
