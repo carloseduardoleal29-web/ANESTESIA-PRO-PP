@@ -52,12 +52,12 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="AnestesiaPro: Suite clínica de anestesiología con evaluación preanestésica digital con informe PDF, vía aérea difícil (VORTEX), calculadoras de inducción por peso, vademécum y protocolos actualizados. 100% gratuita y funcional sin internet." />
-    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png?v=2026" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png?v=2026" />
-    <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2026" />
-    <link rel="icon" type="image/jpeg" href="/app_logo.jpg?v=2026" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2026" />
-    <link rel="manifest" href="manifest.json?v=2026" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png?v=2026" />
+    <link rel="icon" type="image/png" sizes="512x512" href="./pwa-512x512.png?v=2026" />
+    <link rel="icon" type="image/x-icon" href="./favicon.ico?v=2026" />
+    <link rel="icon" type="image/jpeg" href="./app_logo.jpg?v=2026" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=2026" />
+    <link rel="manifest" href="./manifest.json?v=2026" />
     
     <!-- Open Graph / Facebook / WhatsApp Preview Meta Tags -->
     <meta property="og:type" content="website" />
@@ -140,33 +140,26 @@
           }, 150);
         };
 
-        // Watchdog: If not mounted within 4.5s, reveal self-healing UI
+        // Watchdog: Give reasonable time for script loading, only show rescue if truly stuck
         var apTimer = setTimeout(function() {
           if (!window.__ANESTESIAPRO_MOUNTED__) {
             var panel = document.getElementById('ap-rescue-panel');
             if (panel) panel.style.display = 'block';
             var txt = document.getElementById('ap-loader-text');
-            if (txt) txt.innerText = 'Sincronizando suite clínica con el dispositivo...';
+            if (txt) txt.innerText = 'Inicializando suite clínica...';
           }
-        }, 4500);
+        }, 10000);
 
-        // Instant failover if top-level script error triggers before React mounts
-        window.addEventListener('error', function(evt) {
-          if (!window.__ANESTESIAPRO_MOUNTED__) {
+        var mountCheck = setInterval(function() {
+          if (window.__ANESTESIAPRO_MOUNTED__) {
             clearTimeout(apTimer);
+            clearInterval(mountCheck);
             var panel = document.getElementById('ap-rescue-panel');
-            if (panel) panel.style.display = 'block';
+            if (panel) panel.style.display = 'none';
           }
-        });
-
-        window.addEventListener('unhandledrejection', function() {
-          if (!window.__ANESTESIAPRO_MOUNTED__) {
-            var panel = document.getElementById('ap-rescue-panel');
-            if (panel) panel.style.display = 'block';
-          }
-        });
+        }, 200);
       })();
     </script>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="es" translate="no" class="dark notranslate">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="google" content="notranslate" />
+    <script>
+      // Filter benign Vite websocket disconnection logs in AI Studio preview environment
+      (function() {
+        const origErr = console.error;
+        console.error = function(...args) {
+          if (typeof args[0] === 'string' && (args[0].includes('[vite] failed to connect to websocket') || args[0].includes('vite-plugin-pwa:dev-ready'))) {
+            return;
+          }
+          origErr.apply(console, args);
+        };
+      })();
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- Auto-Framing & Mobile Viewport Engine: Guarantees 100% pixel-perfect framing without requiring desktop-mode toggle -->
+    <script>
+      (function() {
+        function autoFrameDevice() {
+          var viewportMeta = document.querySelector('meta[name="viewport"]');
+          var targetConfig = 'width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content';
+          if (viewportMeta && viewportMeta.getAttribute('content') !== targetConfig) {
+            viewportMeta.setAttribute('content', targetConfig);
+          }
+          if (document.documentElement) {
+            document.documentElement.style.overflowX = 'hidden';
+            document.documentElement.style.width = '100%';
+            document.documentElement.style.maxWidth = '100%';
+          }
+          if (document.body) {
+            document.body.style.overflowX = 'hidden';
+            document.body.style.width = '100%';
+            document.body.style.maxWidth = '100%';
+          }
+        }
+        autoFrameDevice();
+        window.addEventListener('resize', autoFrameDevice, { passive: true });
+        window.addEventListener('orientationchange', function() {
+          setTimeout(function() {
+            autoFrameDevice();
+            window.scrollTo(0, 0);
+          }, 150);
+        }, { passive: true });
+        document.addEventListener('DOMContentLoaded', autoFrameDevice);
+      })();
+    </script>
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="description" content="AnestesiaPro: Suite clínica de anestesiología con evaluación preanestésica digital con informe PDF, vía aérea difícil (VORTEX), calculadoras de inducción por peso, vademécum y protocolos actualizados. 100% gratuita y funcional sin internet." />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png?v=2026" />
+    <link rel="icon" type="image/png" sizes="512x512" href="./pwa-512x512.png?v=2026" />
+    <link rel="icon" type="image/x-icon" href="./assets/favicon-gr7nJJ2n.ico?v=2026" />
+    <link rel="icon" type="image/jpeg" href="./app_logo.jpg?v=2026" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=2026" />
+    <link rel="manifest" href="./assets/manifest-BDjtLR9p.json?v=2026" />
+    
+    <!-- Open Graph / Facebook / WhatsApp Preview Meta Tags -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AnestesiaPro" />
+    <meta property="og:url" content="https://anestesiapro.ai.studio" />
+    <meta property="og:title" content="AnestesiaPro - Suite Anestésica Clínica (Dr. Carlos Leal)" />
+    <meta property="og:description" content="Aplicación clínica para anestesiólogos y residentes: evaluación preanestésica digital con informe en PDF, calculadoras de inducción, escalas de vía aérea (VORTEX, Mallampati, Cormack) y protocolos actualizados. Funciona 100% offline." />
+    <meta property="og:image" content="https://anestesiapro.ai.studio/og_banner.jpg?v=6" />
+    <meta property="og:image:secure_url" content="https://anestesiapro.ai.studio/og_banner.jpg?v=6" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Logo Oficial AnestesiaPro - Dr. Carlos Leal" />
+
+    <!-- Twitter Card Meta Tags -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="AnestesiaPro - Suite Anestésica Clínica" />
+    <meta name="twitter:description" content="Aplicación clínica para anestesiólogos y residentes: evaluación preanestésica, calculadoras de dosis, vía aérea y protocolos 100% offline." />
+    <meta name="twitter:image" content="https://anestesiapro.ai.studio/og_banner.jpg?v=6" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Allura&family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Great+Vibes&family=Homemade+Apple&family=Pacifico&family=Parisienne&family=Pinyon+Script&family=Playball&family=Sacramento&family=Satisfy&display=swap" rel="stylesheet" />
+
+    <title>AnestesiaPro - Suite Anestésica Clínica</title>
+    <script type="module" crossorigin src="./assets/index-CrFFN0Bf.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/vendor-react-D6x-8AiM.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-firebase-C6pyHdRD.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-icons-Do0Z42MS.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-pdf-6RX3B4DO.js">
+    <link rel="modulepreload" crossorigin href="./assets/module-preanesthesia-Dy2kaSm3.js">
+    <link rel="modulepreload" crossorigin href="./assets/data-clinical-bank-BmQAd85h.js">
+    <link rel="modulepreload" crossorigin href="./assets/module-elitelab-BZR4c8Fr.js">
+    <link rel="modulepreload" crossorigin href="./assets/module-education-BP0tzuWY.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-rGlcTlwk.css">
+  </head>
+  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-cyan-500 selection:text-slate-950">
+    <div id="root">
+      <div id="ap-boot-loader" style="min-height: 100vh; background-color: #020617; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: system-ui, -apple-system, sans-serif; color: #f8fafc; text-align: center; padding: 20px;">
+        <div style="width: 72px; height: 72px; border-radius: 20px; background: linear-gradient(135deg, #0284c7, #06b6d4); padding: 2px; box-shadow: 0 10px 25px -5px rgba(6, 182, 212, 0.4); margin-bottom: 16px; display: flex; align-items: center; justify-content: center;">
+          <div style="background-color: #0f172a; width: 100%; height: 100%; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 32px;">
+            🩺
+          </div>
+        </div>
+        <h1 style="font-size: 20px; font-weight: 800; margin: 0 0 6px 0; color: #ffffff;">AnestesiaPro</h1>
+        <p id="ap-loader-text" style="font-size: 13px; color: #94a3b8; margin: 0 0 20px 0;">Cargando suite clínica y protocolos offline...</p>
+        <div id="ap-loader-spinner" style="width: 36px; height: 36px; border: 3px solid rgba(6, 182, 212, 0.2); border-top-color: #06b6d4; border-radius: 50%; animation: ap-spin 0.8s linear infinite;"></div>
+
+        <!-- Failsafe Rescue Container (Activo si la carga se demora o hay error en scripts en navegador) -->
+        <div id="ap-rescue-panel" style="display: none; margin-top: 24px; max-width: 380px; width: 100%; background: #0f172a; border: 1.5px solid #06b6d4; border-radius: 20px; padding: 20px; box-shadow: 0 15px 30px rgba(0,0,0,0.6); text-align: center;">
+          <div style="font-size: 14px; font-weight: 800; color: #38bdf8; margin-bottom: 6px;">⚡ Auto-Recuperación de AnestesiaPro</div>
+          <p id="ap-rescue-msg" style="font-size: 12px; color: #cbd5e1; margin: 0 0 16px 0; line-height: 1.45;">
+            El navegador tiene una versión anterior en memoria o se demoró la conexión. Pulsa abajo para iniciar la aplicación limpia de inmediato.
+          </p>
+          <button id="ap-rescue-btn" onclick="window.apForceCleanAndRestart()" style="width: 100%; padding: 13px; background: linear-gradient(135deg, #06b6d4, #2563eb); color: #020617; font-weight: 900; font-size: 13px; border: none; border-radius: 12px; cursor: pointer; box-shadow: 0 4px 14px rgba(6, 182, 212, 0.4);">
+            🩺 Iniciar y Restaurar Ahora
+          </button>
+        </div>
+
+        <style>
+          @keyframes ap-spin { to { transform: rotate(360deg); } }
+        </style>
+      </div>
+    </div>
+
+    <!-- Watchdog & Bulletproof Recovery Script -->
+    <script>
+      (function() {
+        window.__ANESTESIAPRO_MOUNTED__ = false;
+
+        window.apForceCleanAndRestart = function() {
+          try {
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker.getRegistrations().then(function(regs) {
+                regs.forEach(function(r) { r.unregister(); });
+              });
+            }
+            if ('caches' in window) {
+              caches.keys().then(function(keys) {
+                keys.forEach(function(k) { caches.delete(k); });
+              });
+            }
+            sessionStorage.clear();
+            localStorage.removeItem('anestesiapro_active_tab');
+          } catch (e) {
+            console.warn('Clean error:', e);
+          }
+          setTimeout(function() {
+            window.location.href = window.location.origin + window.location.pathname + '?reload=' + Date.now();
+          }, 150);
+        };
+
+        // Watchdog: Give reasonable time for script loading, only show rescue if truly stuck
+        var apTimer = setTimeout(function() {
+          if (!window.__ANESTESIAPRO_MOUNTED__) {
+            var panel = document.getElementById('ap-rescue-panel');
+            if (panel) panel.style.display = 'block';
+            var txt = document.getElementById('ap-loader-text');
+            if (txt) txt.innerText = 'Inicializando suite clínica...';
+          }
+        }, 10000);
+
+        var mountCheck = setInterval(function() {
+          if (window.__ANESTESIAPRO_MOUNTED__) {
+            clearTimeout(apTimer);
+            clearInterval(mountCheck);
+            var panel = document.getElementById('ap-rescue-panel');
+            if (panel) panel.style.display = 'none';
+          }
+        }, 200);
+      })();
+    </script>
+  </body>
+</html>

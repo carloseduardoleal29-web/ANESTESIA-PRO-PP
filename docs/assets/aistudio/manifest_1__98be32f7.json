@@ -1,0 +1,12 @@
+{
+  "background_color": "#ffffff",
+  "display": "standalone",
+  "name": "ANESTESIA PRO",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "ANESTESIAPRO",
+  "start_url": "/",
+  "theme_color": "#ffffff",
+  "description": "Suite clínica integral para anestesiología y quirófano: evaluación preanestésica, calculadoras de dosis, escalas y protocolos 100% funcional offline.",
+  "id": "/"
+}

@@ -109,7 +109,10 @@ export function registerSW() {
     });
 
     const registerNativeSW = () => {
-      navigator.serviceWorker.register('/sw-push.js', { scope: '/', updateViaCache: 'none' })
+      const pathname = window.location.pathname || '/';
+      const basePath = pathname.endsWith('/') ? pathname : pathname.substring(0, pathname.lastIndexOf('/') + 1);
+      const swPath = `${basePath}sw-push.js`;
+      navigator.serviceWorker.register(swPath, { scope: basePath, updateViaCache: 'none' })
         .then((registration) => {
           console.log('[AnestesiaPro SW] Service Worker registrado exitosamente:', registration.scope);
 

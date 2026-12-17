@@ -1,0 +1,115 @@
+{
+  "id": "./",
+  "short_name": "ANESTESIAPRO",
+  "name": "ANESTESIA PRO",
+  "description": "Suite clínica integral para anestesiología y quirófano: evaluación preanestésica, calculadoras de dosis, escalas y protocolos 100% funcional offline.",
+  "icons": [
+    {
+      "src": "./pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "start_url": "./",
+  "scope": "./",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "display": "standalone",
+  "orientation": "any",
+  "lang": "es",
+  "dir": "ltr",
+  "categories": ["medical", "health", "education"],
+  "shortcuts": [
+    {
+      "name": "Calculadoras de Quirófano",
+      "short_name": "Calculadoras",
+      "description": "Dosis de inducción, TIVA, gasometría y pediatría",
+      "url": "/?tab=calculadora&source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-calc-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Vía Aérea & ISR",
+      "short_name": "Vía Aérea",
+      "description": "Mallampati, Cormack, Patil, EGRI y algoritmo ISR",
+      "url": "/?tab=viaAerea&source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-airway-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Evaluación Preanestésica",
+      "short_name": "Preanestesia",
+      "description": "Consulta preoperatoria con informe oficial PDF",
+      "url": "/?tab=preanestesia&source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-preanesthesia-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Preeclampsia & Eclampsia",
+      "short_name": "Preeclampsia",
+      "description": "Clasificación ACOG/FIGO y esquema Zuspan MgSO4",
+      "url": "/?tab=educacion&recurso=preeclampsia&subtab=calculadora&source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-preeclampsia-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Vademécum Anestésico",
+      "short_name": "Vademécum",
+      "description": "Dosis, reversores específicos y toxicidad de anestésicos",
+      "url": "/?tab=vademecum&source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-vademecum-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Índice de Shock & PTM",
+      "short_name": "Shock 1:1:1",
+      "description": "Estratificación de choque y protocolo de transfusión masiva",
+      "url": "/?tab=indiceShock&source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/shortcut-shock-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

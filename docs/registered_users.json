@@ -1,0 +1,26 @@
+[
+  {
+    "id": "usr_carlos_leal_admin",
+    "fullName": "Dr. Carlos Eduardo Leal",
+    "idNumber": "V-15.489.288",
+    "email": "carloseduardoleal29@gmail.com",
+    "country": "🇻🇪 Venezuela",
+    "specialty": "Médico Especialista en Anestesiología y Reanimación",
+    "subspecialty": "Anestesiología Cardiovascular y TIVA",
+    "workplace": "Maracay, Edo. Aragua",
+    "phone": "+584243291438",
+    "medicalLicenseNumber": "MPPS-84920",
+    "collegeRegistration": "CM-4521",
+    "role": "admin",
+    "isAdmin": true,
+    "device": "Smartphone / Web (Autor y Fundador)",
+    "registeredAt": "2026-10-01T00:00:00.000Z",
+    "lastActiveAt": "2026-10-15T16:49:35.627Z",
+    "elitePlan": {
+      "status": "active",
+      "planType": "lifetime",
+      "activatedAt": "2026-10-01T00:00:00.000Z",
+      "expiresAt": "Permanente (Autor y Fundador)"
+    }
+  }
+]

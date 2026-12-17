@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="192" height="192" viewBox="0 0 192 192" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg_airway" x1="0" y1="0" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#312e81" />
+      <stop offset="50%" stop-color="#090d16" />
+      <stop offset="100%" stop-color="#1e1b4b" />
+    </linearGradient>
+    <linearGradient id="border_airway" x1="0" y1="0" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818cf8" />
+      <stop offset="50%" stop-color="#334155" />
+      <stop offset="100%" stop-color="#818cf8" />
+    </linearGradient>
+    <filter id="glow_airway" x="0" y="0" width="192" height="192" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+  </defs>
+
+  <!-- Background Base (Safe Squircle for Maskable Icons) -->
+  <rect x="6" y="6" width="180" height="180" rx="42" fill="url(#bg_airway)"/>
+  <rect x="6" y="6" width="180" height="180" rx="42" stroke="url(#border_airway)" stroke-width="3"/>
+
+  <!-- Top App Brand Pill -->
+  <rect x="52" y="16" width="88" height="16" rx="8" fill="#0f172a" fill-opacity="0.8" stroke="#818cf8" stroke-width="1.2"/>
+  <text x="96" y="27.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8" font-weight="900" fill="#818cf8" text-anchor="middle" letter-spacing="1">ANESTESIAPRO</text>
+
+  <!-- Central Medical Graphic -->
+  <g filter="url(#glow_airway)">
+    
+      <!-- Lungs & Airway Tube -->
+      <path d="M96 44 V90 M96 74 L80 94 M96 74 L112 94" stroke="#818cf8" stroke-width="6" stroke-linecap="round"/>
+      <!-- Left Lung -->
+      <path d="M78 94 C60 94 52 110 52 124 C52 138 64 142 78 142 C88 142 92 136 92 126 Z" fill="#818cf8" fill-opacity="0.25" stroke="#818cf8" stroke-width="4"/>
+      <!-- Right Lung -->
+      <path d="M114 94 C132 94 140 110 140 124 C140 138 128 142 114 142 C104 142 100 136 100 126 Z" fill="#818cf8" fill-opacity="0.25" stroke="#818cf8" stroke-width="4"/>
+    
+  </g>
+
+  <!-- Bottom Badge Pill -->
+  <rect x="36" y="152" width="120" height="22" rx="11" fill="#0b1329" stroke="#818cf8" stroke-width="1.8"/>
+  <text x="96" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="900" fill="#ffffff" text-anchor="middle" letter-spacing="0.5">VÍA AÉREA</text>
+</svg>

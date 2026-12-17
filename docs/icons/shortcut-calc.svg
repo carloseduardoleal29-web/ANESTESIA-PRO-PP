@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="192" height="192" viewBox="0 0 192 192" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg_calc" x1="0" y1="0" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#064e3b" />
+      <stop offset="50%" stop-color="#090d16" />
+      <stop offset="100%" stop-color="#022c22" />
+    </linearGradient>
+    <linearGradient id="border_calc" x1="0" y1="0" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="50%" stop-color="#334155" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+    <filter id="glow_calc" x="0" y="0" width="192" height="192" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+  </defs>
+
+  <!-- Background Base (Safe Squircle for Maskable Icons) -->
+  <rect x="6" y="6" width="180" height="180" rx="42" fill="url(#bg_calc)"/>
+  <rect x="6" y="6" width="180" height="180" rx="42" stroke="url(#border_calc)" stroke-width="3"/>
+
+  <!-- Top App Brand Pill -->
+  <rect x="52" y="16" width="88" height="16" rx="8" fill="#0f172a" fill-opacity="0.8" stroke="#10b981" stroke-width="1.2"/>
+  <text x="96" y="27.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="8" font-weight="900" fill="#10b981" text-anchor="middle" letter-spacing="1">ANESTESIAPRO</text>
+
+  <!-- Central Medical Graphic -->
+  <g filter="url(#glow_calc)">
+    
+      <!-- Calculator / Stethoscope Grid -->
+      <rect x="54" y="44" width="84" height="96" rx="14" fill="#0f172a" stroke="#10b981" stroke-width="4"/>
+      <rect x="66" y="56" width="60" height="24" rx="6" fill="#10b981" fill-opacity="0.2" stroke="#10b981" stroke-width="2"/>
+      <circle cx="76" cy="94" r="6" fill="#34d399"/>
+      <circle cx="96" cy="94" r="6" fill="#34d399"/>
+      <circle cx="116" cy="94" r="6" fill="#34d399"/>
+      <circle cx="76" cy="114" r="6" fill="#34d399"/>
+      <circle cx="96" cy="114" r="6" fill="#34d399"/>
+      <circle cx="116" cy="114" r="6" fill="#f59e0b"/>
+    
+  </g>
+
+  <!-- Bottom Badge Pill -->
+  <rect x="36" y="152" width="120" height="22" rx="11" fill="#0b1329" stroke="#10b981" stroke-width="1.8"/>
+  <text x="96" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" font-weight="900" fill="#ffffff" text-anchor="middle" letter-spacing="0.5">CALC</text>
+</svg>
