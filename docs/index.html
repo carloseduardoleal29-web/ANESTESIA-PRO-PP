@@ -19,21 +19,30 @@
     <!-- Subpath Asset Auto-Resolver: Automatically routes all images to correct subpaths on GitHub Pages -->
     <script>
       (function() {
-        function fixImageSrc(img) {
-          if (!img) return;
-          var src = img.getAttribute('src');
-          if (!src || src.startsWith('data:') || src.startsWith('blob:') || src.startsWith('http://') || src.startsWith('https://')) return;
+        function resolveSubpathUrl(src) {
+          if (!src || src.startsWith('data:') || src.startsWith('blob:') || src.startsWith('http://') || src.startsWith('https://')) return src;
           var pathname = window.location.pathname || '/';
           var basePath = pathname.endsWith('/') ? pathname : pathname.substring(0, pathname.lastIndexOf('/') + 1);
-          if (basePath === '/') return;
+          if (basePath === '/') return src;
           if (src.startsWith('/') && !src.startsWith(basePath)) {
-            img.src = basePath + src.slice(1);
+            return basePath + src.slice(1);
           } else if (src.startsWith('./')) {
-            img.src = basePath + src.slice(2);
+            return basePath + src.slice(2);
+          }
+          return src;
+        }
+
+        function fixImageSrc(img) {
+          if (!img || !img.getAttribute) return;
+          var rawSrc = img.getAttribute('src');
+          if (!rawSrc) return;
+          var resolved = resolveSubpathUrl(rawSrc);
+          if (resolved && resolved !== rawSrc) {
+            img.setAttribute('src', resolved);
           }
         }
 
-        // Intercept any image load error and repair the URL with the active base path
+        // Intercept image load error once and repair URL with active base path if needed
         window.addEventListener('error', function(e) {
           var el = e.target;
           if (el && el.tagName === 'IMG' && !el.dataset.retried) {
@@ -42,7 +51,7 @@
           }
         }, true);
 
-        // Proactively fix all image elements as they are created in the DOM
+        // Fix newly added IMG nodes once (without observing attribute changes that fight React VDOM)
         try {
           var observer = new MutationObserver(function(mutations) {
             for (var i = 0; i < mutations.length; i++) {
@@ -50,22 +59,20 @@
               if (m.type === 'childList') {
                 for (var j = 0; j < m.addedNodes.length; j++) {
                   var node = m.addedNodes[j];
-                  if (node.nodeType === 1) {
+                  if (node && node.nodeType === 1) {
                     if (node.tagName === 'IMG') fixImageSrc(node);
                     var imgs = node.querySelectorAll ? node.querySelectorAll('img') : [];
                     for (var k = 0; k < imgs.length; k++) fixImageSrc(imgs[k]);
                   }
                 }
-              } else if (m.type === 'attributes' && m.attributeName === 'src' && m.target.tagName === 'IMG') {
-                fixImageSrc(m.target);
               }
             }
           });
           if (document.documentElement) {
-            observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+            observer.observe(document.documentElement, { childList: true, subtree: true });
           } else {
             document.addEventListener('DOMContentLoaded', function() {
-              observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+              observer.observe(document.documentElement, { childList: true, subtree: true });
             });
           }
         } catch (e) {}
@@ -138,42 +145,58 @@
     <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Allura&family=Caveat:wght@600;700&family=Dancing+Script:wght@600;700&family=Great+Vibes&family=Homemade+Apple&family=Pacifico&family=Parisienne&family=Pinyon+Script&family=Playball&family=Sacramento&family=Satisfy&display=swap" rel="stylesheet" />
 
     <title>AnestesiaPro - Suite Anestésica Clínica</title>
-    <script type="module" crossorigin src="./assets/index-CHJqIHYD.js"></script>
+    <script type="module" crossorigin src="./assets/index-BaOSQtmR.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/vendor-react-D6x-8AiM.js">
     <link rel="modulepreload" crossorigin href="./assets/vendor-firebase-C6pyHdRD.js">
     <link rel="modulepreload" crossorigin href="./assets/vendor-icons-Do0Z42MS.js">
     <link rel="modulepreload" crossorigin href="./assets/vendor-pdf-6RX3B4DO.js">
-    <link rel="modulepreload" crossorigin href="./assets/module-preanesthesia-DTk7fX1P.js">
+    <link rel="modulepreload" crossorigin href="./assets/module-preanesthesia-HlQ3iBl6.js">
     <link rel="modulepreload" crossorigin href="./assets/data-clinical-bank-BmQAd85h.js">
-    <link rel="modulepreload" crossorigin href="./assets/module-elitelab-Fg_p9Ncw.js">
-    <link rel="modulepreload" crossorigin href="./assets/module-education-CC3DzNpW.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-M4_yODOd.css">
+    <link rel="modulepreload" crossorigin href="./assets/module-elitelab-De_2yH9u.js">
+    <link rel="modulepreload" crossorigin href="./assets/module-education-biJTjF7T.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-jkwjv75N.css">
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased selection:bg-cyan-500 selection:text-slate-950">
     <div id="root">
-      <div id="ap-boot-loader" style="min-height: 100vh; background-color: #020617; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: system-ui, -apple-system, sans-serif; color: #f8fafc; text-align: center; padding: 20px;">
-        <div style="width: 72px; height: 72px; border-radius: 20px; background: linear-gradient(135deg, #0284c7, #06b6d4); padding: 2px; box-shadow: 0 10px 25px -5px rgba(6, 182, 212, 0.4); margin-bottom: 16px; display: flex; align-items: center; justify-content: center;">
-          <div style="background-color: #0f172a; width: 100%; height: 100%; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 32px;">
-            🩺
+      <div id="ap-boot-loader" style="min-height: 100vh; background: radial-gradient(circle at 50% 35%, #0b253a 0%, #020617 70%); display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: system-ui, -apple-system, sans-serif; color: #f8fafc; text-align: center; padding: 24px; overflow: hidden;">
+        <div style="position: relative; width: 88px; height: 88px; border-radius: 26px; background: linear-gradient(135deg, #06b6d4, #2563eb); padding: 2px; box-shadow: 0 0 40px rgba(6, 182, 212, 0.35); margin-bottom: 20px; display: flex; align-items: center; justify-content: center; animation: ap-pulse-glow 1.8s ease-in-out infinite;">
+          <div style="background-color: #071124; width: 100%; height: 100%; border-radius: 24px; display: flex; align-items: center; justify-content: center; overflow: hidden;">
+            <svg viewBox="0 0 64 64" width="54" height="54" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M4 34 H16 L22 14 L30 50 L38 22 L43 34 H60" stroke="#22d3ee" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="140" stroke-dashoffset="140" style="animation: ap-ecg-draw 1.4s ease-in-out infinite;" />
+            </svg>
           </div>
         </div>
-        <h1 style="font-size: 20px; font-weight: 800; margin: 0 0 6px 0; color: #ffffff;">AnestesiaPro</h1>
-        <p id="ap-loader-text" style="font-size: 13px; color: #94a3b8; margin: 0 0 20px 0;">Cargando suite clínica y protocolos offline...</p>
-        <div id="ap-loader-spinner" style="width: 36px; height: 36px; border: 3px solid rgba(6, 182, 212, 0.2); border-top-color: #06b6d4; border-radius: 50%; animation: ap-spin 0.8s linear infinite;"></div>
+        <h1 style="font-size: 22px; font-weight: 900; letter-spacing: 0.04em; margin: 0 0 6px 0; background: linear-gradient(90deg, #ffffff, #67e8f9); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">ANESTESIA PRO</h1>
+        <p id="ap-loader-text" style="font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #38bdf8; margin: 0 0 18px 0; opacity: 0.9;">Suite Clínica Anestesiológica</p>
+        <div id="ap-loader-spinner" style="width: 140px; height: 3px; background: rgba(56, 189, 248, 0.15); border-radius: 999px; overflow: hidden;">
+          <div style="width: 45%; height: 100%; background: linear-gradient(90deg, transparent, #22d3ee, transparent); animation: ap-bar-slide 1.1s ease-in-out infinite;"></div>
+        </div>
 
         <!-- Failsafe Rescue Container (Activo si la carga se demora o hay error en scripts en navegador) -->
         <div id="ap-rescue-panel" style="display: none; margin-top: 24px; max-width: 380px; width: 100%; background: #0f172a; border: 1.5px solid #06b6d4; border-radius: 20px; padding: 20px; box-shadow: 0 15px 30px rgba(0,0,0,0.6); text-align: center;">
           <div style="font-size: 14px; font-weight: 800; color: #38bdf8; margin-bottom: 6px;">⚡ Auto-Recuperación de AnestesiaPro</div>
           <p id="ap-rescue-msg" style="font-size: 12px; color: #cbd5e1; margin: 0 0 16px 0; line-height: 1.45;">
-            El navegador tiene una versión anterior en memoria o se demoró la conexión. Pulsa abajo para iniciar la aplicación limpia de inmediato.
+            La conexión tardó más de lo normal. Pulsa abajo para iniciar la aplicación al instante.
           </p>
           <button id="ap-rescue-btn" onclick="window.apForceCleanAndRestart()" style="width: 100%; padding: 13px; background: linear-gradient(135deg, #06b6d4, #2563eb); color: #020617; font-weight: 900; font-size: 13px; border: none; border-radius: 12px; cursor: pointer; box-shadow: 0 4px 14px rgba(6, 182, 212, 0.4);">
-            🩺 Iniciar y Restaurar Ahora
+            🩺 Iniciar Ahora
           </button>
         </div>
 
         <style>
-          @keyframes ap-spin { to { transform: rotate(360deg); } }
+          @keyframes ap-ecg-draw {
+            0% { stroke-dashoffset: 140; opacity: 0.4; }
+            50% { stroke-dashoffset: 0; opacity: 1; }
+            100% { stroke-dashoffset: -140; opacity: 0.4; }
+          }
+          @keyframes ap-pulse-glow {
+            0%, 100% { transform: scale(1); box-shadow: 0 0 28px rgba(6, 182, 212, 0.3); }
+            50% { transform: scale(1.04); box-shadow: 0 0 46px rgba(6, 182, 212, 0.55); }
+          }
+          @keyframes ap-bar-slide {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(260%); }
+          }
         </style>
       </div>
     </div>

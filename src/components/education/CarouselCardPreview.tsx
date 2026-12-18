@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { EducationalResource } from '../../types';
 import { ChevronLeft, ChevronRight, Layers, Eye, Sparkles, Maximize2 } from 'lucide-react';
+import { resolveAssetUrl } from '../../lib/logoData';
 
 interface CarouselCardPreviewProps {
   resource: EducationalResource;
@@ -21,7 +22,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
         const normalUrl = resource.images?.[i];
         const item = (dataUrl && dataUrl.startsWith('data:')) ? dataUrl : (normalUrl || dataUrl);
         if (item && typeof item === 'string' && item.trim().length > 0 && !item.startsWith('/images/')) {
-          list.push(item);
+          list.push(resolveAssetUrl(item));
         }
       }
       if (list.length > 0) return list;
@@ -32,9 +33,11 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
     if (resource.url && (
       resource.url.startsWith('/uploads/') ||
       resource.url.startsWith('data:image/') ||
-      resource.url.startsWith('blob:')
+      resource.url.startsWith('blob:') ||
+      resource.url.startsWith('http://') ||
+      resource.url.startsWith('https://')
     )) {
-      return [resource.url];
+      return [resolveAssetUrl(resource.url)];
     }
     return [];
   }, [resource.id, resource.photoDeleted, resource.updatedAt, resource.url, resource.fileDataUrl, resource.images, resource.imagesData]);
@@ -48,7 +51,34 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
     setBrokenSlides({});
   }, [resource.id, images.length]);
 
-  if (images.length === 0) return null;
+  if (images.length === 0) {
+    if (!resource.photoDeleted && (resource.isCarousel || resource.hasCarouselSlides)) {
+      const slideCount = resource.imageCaptions?.length || 0;
+      return (
+        <div
+          onClick={onOpen}
+          className="rounded-2xl overflow-hidden border border-indigo-500/40 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-4 cursor-pointer shadow-md hover:border-cyan-400 transition-all flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center shrink-0 text-rose-300">
+              <Layers className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-[10px] font-black uppercase tracking-wider text-rose-300 block">
+                Álbum Clínico {slideCount > 0 ? `• ${slideCount} Láminas HD` : ''}
+              </span>
+              <p className="text-xs font-bold text-white truncate">{resource.title}</p>
+            </div>
+          </div>
+          <span className="shrink-0 text-[11px] font-black text-cyan-300 bg-cyan-950/90 border border-cyan-500/40 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+            <Eye className="w-3.5 h-3.5" />
+            <span>Abrir</span>
+          </span>
+        </div>
+      );
+    }
+    return null;
+  }
 
   const total = images.length;
   const safeIndex = Math.min(currentIndex, total - 1);
@@ -89,11 +119,11 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
         )}
 
         {isCurrentBroken ? (
-          <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 py-4 space-y-2">
-            <Layers className="w-8 h-8 text-rose-400/80" />
-            <p className="text-xs font-bold text-slate-200 line-clamp-2">{resource.title}</p>
-            <p className="text-[11px] text-slate-400">
-              Lámina {safeIndex + 1} de {total} • Toca para abrir visor o reintentar carga
+          <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 py-4 space-y-2 bg-gradient-to-br from-slate-900 via-indigo-950/80 to-slate-900 w-full h-full">
+            <Layers className="w-8 h-8 text-cyan-400" />
+            <p className="text-xs font-bold text-white line-clamp-2">{resource.title}</p>
+            <p className="text-[11px] text-cyan-200/90 font-medium">
+              Lámina {safeIndex + 1} de {total} • Toca para abrir en el visor clínico
             </p>
           </div>
         ) : (
@@ -105,12 +135,16 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
             loading="eager"
             referrerPolicy="no-referrer"
             onError={(e) => {
-              const dataFb = (resource.imagesData && resource.imagesData[safeIndex] && resource.imagesData[safeIndex].startsWith('data:'))
-                ? resource.imagesData[safeIndex]
-                : ((resource.fileDataUrl && resource.fileDataUrl.startsWith('data:image/')) ? resource.fileDataUrl : null);
-              if (dataFb && e.currentTarget.src !== dataFb) {
-                e.currentTarget.src = dataFb;
-                return;
+              const imgEl = e.currentTarget;
+              if (!imgEl.dataset.fbTried) {
+                imgEl.dataset.fbTried = '1';
+                const dataFb = (resource.imagesData && resource.imagesData[safeIndex] && resource.imagesData[safeIndex].startsWith('data:'))
+                  ? resource.imagesData[safeIndex]
+                  : ((resource.fileDataUrl && resource.fileDataUrl.startsWith('data:image/')) ? resource.fileDataUrl : null);
+                if (dataFb && imgEl.src !== dataFb) {
+                  imgEl.src = dataFb;
+                  return;
+                }
               }
               setBrokenSlides(prev => ({ ...prev, [safeIndex]: true }));
             }}

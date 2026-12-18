@@ -86,7 +86,7 @@ export function FloatingRegistrationPrompt() {
       setRegistered(isReg);
       if (isReg && !isPreviewMode) {
         setNudgeToast(null);
-      } else if (!isReg && !wasDismissedRecently()) {
+      } else if (!isReg && !wasDismissedRecently() && (typeof window === 'undefined' || window.innerWidth >= 640)) {
         autoOpenTimer = setTimeout(() => {
           if (!isUserRegistered()) {
             setIsMinimized(false);
@@ -219,27 +219,27 @@ export function FloatingRegistrationPrompt() {
 
       {/* Minimized state: Glowing, animated floating button */}
       {isMinimized ? (
-        <aside aria-label="Aviso de registro y carnet digital" className="fixed bottom-20 right-3 sm:bottom-6 sm:right-6 z-40 animate-bounce-subtle">
+        <aside aria-label="Aviso de registro y carnet digital" className="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 pb-[env(safe-area-inset-bottom)] z-40">
           <button
             onClick={() => {
               setIsMinimized(false);
               handleOpenRegistration();
             }}
-            className="group relative min-h-[44px] flex items-center gap-2 bg-gradient-to-r from-slate-950 via-cyan-950 to-blue-950 text-cyan-200 border-2 border-amber-400 hover:border-amber-300 px-4 py-2.5 rounded-full shadow-2xl shadow-amber-500/30 cursor-pointer animate-glow-pulse active:scale-95 transition-all text-xs font-black ring-2 ring-amber-400/40"
+            className="group relative min-h-[38px] sm:min-h-[44px] flex items-center gap-1.5 sm:gap-2 bg-gradient-to-r from-slate-950 via-cyan-950 to-blue-950 text-cyan-200 border-2 border-amber-400 hover:border-amber-300 px-3 py-1.5 sm:px-4 sm:py-2.5 rounded-full shadow-2xl shadow-amber-500/30 cursor-pointer active:scale-95 transition-all text-[11px] sm:text-xs font-black ring-2 ring-amber-400/40"
             title={t('floatRegisterBtn')}
           >
             <span className="absolute inset-0 w-1/2 h-full bg-gradient-to-r from-transparent via-amber-300/30 to-transparent transform -skew-x-12 animate-shimmer-slide pointer-events-none rounded-full"></span>
 
-            <span className="relative flex h-2.5 w-2.5">
+            <span className="relative flex h-2 w-2 sm:h-2.5 sm:w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-300"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 sm:h-2.5 sm:w-2.5 bg-amber-300"></span>
             </span>
 
-            <span className="text-base leading-none">🪪</span>
+            <span className="text-sm sm:text-base leading-none">🪪</span>
             <span className="font-black tracking-tight text-white group-hover:text-amber-300 flex items-center gap-1">
               <span>{t('floatRegisterBtn')}</span>
             </span>
-            <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded-full uppercase tracking-tighter shadow-sm">
+            <span className="bg-amber-400 text-slate-950 text-[9px] sm:text-[10px] font-black px-1.5 py-0.5 rounded-full uppercase tracking-tighter shadow-sm">
               GRATIS
             </span>
 
@@ -252,7 +252,7 @@ export function FloatingRegistrationPrompt() {
         </aside>
       ) : (
         /* Expanded banner card: Play Store compliant & non-blocking */
-        <aside aria-label="Aviso de registro y carnet digital" className={`fixed bottom-20 left-3 right-3 sm:left-auto sm:right-6 sm:bottom-6 z-40 sm:max-w-md animate-fade-in ${showPulseAnimation ? 'ring-4 ring-amber-400 animate-pulse rounded-3xl' : ''}`}>
+        <aside aria-label="Aviso de registro y carnet digital" className={`fixed bottom-3 left-3 right-3 sm:left-auto sm:right-6 sm:bottom-6 pb-[env(safe-area-inset-bottom)] z-40 sm:max-w-md animate-fade-in ${showPulseAnimation ? 'ring-4 ring-amber-400 animate-pulse rounded-3xl' : ''}`}>
           <div className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-[#0a192f] to-indigo-950 border-2 border-cyan-400/80 rounded-3xl p-4 sm:p-5 shadow-2xl shadow-cyan-950/90 ring-1 ring-cyan-500/50 backdrop-blur-xl">
             <div className="absolute top-0 right-0 -mt-8 -mr-8 w-36 h-36 bg-cyan-500/20 rounded-full blur-2xl pointer-events-none"></div>
             <div className="absolute bottom-0 left-0 -mb-8 -ml-8 w-36 h-36 bg-indigo-500/20 rounded-full blur-2xl pointer-events-none"></div>

@@ -1,3 +1,6 @@
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
+import { resolveAssetUrl } from './logoData';
+
 export interface AppStats {
   visits: number;
   uniqueDevices?: number;
@@ -459,6 +462,11 @@ export async function syncGlobalVisit(): Promise<AppStats> {
     }
   }
 
+  if (isStaticHostingEnvironment()) {
+    const updatedLocal = admin ? local : { ...local, visits: local.visits + 1 };
+    return saveLocalCache(updatedLocal);
+  }
+
   try {
     const res = await fetch(resolveAppUrl('/api/stats/visit'), {
       method: 'POST',
@@ -573,6 +581,10 @@ export async function recordAppInstall(): Promise<AppStats> {
     }
   }
 
+  if (isStaticHostingEnvironment()) {
+    return local;
+  }
+
   try {
     const res = await fetch(resolveAppUrl('/api/stats/install'), {
       method: 'POST',
@@ -609,6 +621,9 @@ export async function recordAppInstall(): Promise<AppStats> {
 
 export async function getGlobalStats(): Promise<AppStats> {
   let current = getLocalCache();
+  if (isStaticHostingEnvironment()) {
+    return current;
+  }
   try {
     const res = await fetch(resolveAppUrl('/api/stats'));
     const data = await res.json();
@@ -643,6 +658,10 @@ export async function recordGlobalDownload(resourceId?: string): Promise<AppStat
     );
   }
 
+  if (isStaticHostingEnvironment()) {
+    return local;
+  }
+
   try {
     const res = await fetch(resolveAppUrl('/api/stats/download'), {
       method: 'POST',
@@ -674,6 +693,10 @@ export async function recordResourceView(resourceId: string): Promise<AppStats> 
     local.itemViews = local.itemViews || {};
     local.itemViews[resourceId] = (local.itemViews[resourceId] || 0) + 1;
     saveLocalCache(local);
+  }
+
+  if (isStaticHostingEnvironment()) {
+    return local;
   }
 
   try {
@@ -801,14 +824,25 @@ export async function recordCalculatorUsage(
 
 // Notifications Sync
 export async function getNotifications(): Promise<AppNotification[]> {
-  try {
-    const res = await fetch(resolveAppUrl('/api/notifications'));
-    const data = await res.json();
-    if (data.success && Array.isArray(data.notifications)) {
-      return data.notifications;
+  if (isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAssetUrl('notifications.json'));
+      if (res.ok) {
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : (Array.isArray(data?.notifications) ? data.notifications : []);
+        if (list.length > 0) return list;
+      }
+    } catch {}
+  } else {
+    try {
+      const res = await fetch(resolveAppUrl('/api/notifications'));
+      const data = await res.json();
+      if (data.success && Array.isArray(data.notifications)) {
+        return data.notifications;
+      }
+    } catch (e) {
+      console.warn('Error fetching notifications:', e);
     }
-  } catch (e) {
-    console.warn('Error fetching notifications:', e);
   }
 
   // Local fallback notifications
@@ -1300,6 +1334,8 @@ export async function logAdminActivity(
     console.error('Error caching admin event:', e);
   }
 
+  if (isStaticHostingEnvironment()) return;
+
   // Send to backend
   try {
     await fetch(resolveAppUrl('/api/admin/events'), {
@@ -1313,15 +1349,17 @@ export async function logAdminActivity(
 }
 
 export async function getAdminActivityEvents(): Promise<AdminActivityEvent[]> {
-  try {
-    const res = await fetch(resolveAppUrl('/api/admin/events'));
-    const data = await res.json();
-    if (data.success && Array.isArray(data.events)) {
-      localStorage.setItem('anestesiapro_admin_events_cache', JSON.stringify(data.events));
-      return data.events;
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAppUrl('/api/admin/events'));
+      const data = await res.json();
+      if (data.success && Array.isArray(data.events)) {
+        localStorage.setItem('anestesiapro_admin_events_cache', JSON.stringify(data.events));
+        return data.events;
+      }
+    } catch (e) {
+      console.warn('Error fetching admin events:', e);
     }
-  } catch (e) {
-    console.warn('Error fetching admin events:', e);
   }
 
   try {
@@ -1349,19 +1387,21 @@ export function recordSectionVisit(tab: string): void {
     }
   } catch (e) {}
 
-  // Sync visit to server API asynchronously
-  try {
-    fetch(resolveAppUrl('/api/stats/visit'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        visitedModule: tab,
-        skipMetrics: admin,
-        device: detectDevice(),
-        location: detectLocation()
-      })
-    }).catch(() => {});
-  } catch (e) {}
+  // Sync visit to server API asynchronously (only on Express backend)
+  if (!isStaticHostingEnvironment()) {
+    try {
+      fetch(resolveAppUrl('/api/stats/visit'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visitedModule: tab,
+          skipMetrics: admin,
+          device: detectDevice(),
+          location: detectLocation()
+        })
+      }).catch(() => {});
+    } catch (e) {}
+  }
 
   const titles: Record<string, { title: string; detail: string }> = {
     inicio: { title: '🏠 Visita: Pantalla de Inicio', detail: 'Navegación general en el menú principal y módulos' },

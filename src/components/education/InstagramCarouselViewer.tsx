@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { broadcastPushNotification } from '../../lib/pushNotificationService';
 import { deduplicateCarouselSlides, ensureResourceMediaLoaded } from '../../lib/educationStorage';
+import { resolveAssetUrl } from '../../lib/logoData';
 
 interface InstagramCarouselViewerProps {
   resource: EducationalResource;
@@ -43,7 +44,7 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
   // Extract all images for the carousel with resilient pairing and automatic deduplication
   const images: string[] = React.useMemo(() => {
     if (recoveredSlides && recoveredSlides.length > 0) {
-      return deduplicateCarouselSlides(recoveredSlides);
+      return deduplicateCarouselSlides(recoveredSlides).map(u => resolveAssetUrl(u));
     }
     const count = Math.max(
       Array.isArray(resource.images) ? resource.images.length : 0,
@@ -56,7 +57,7 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
         const normalUrl = resource.images?.[i];
         const item = (dataUrl && dataUrl.startsWith('data:')) ? dataUrl : (normalUrl || dataUrl);
         if (item && typeof item === 'string' && item.trim().length > 0 && !item.startsWith('/images/')) {
-          list.push(item);
+          list.push(resolveAssetUrl(item));
         }
       }
       if (list.length > 0) return deduplicateCarouselSlides(list);
@@ -71,7 +72,7 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
       resource.url.startsWith('/uploads/') ||
       resource.url.match(/\.(jpg|jpeg|png|webp|gif|svg)$/i)
     )) {
-      return [resource.url];
+      return [resolveAssetUrl(resource.url)];
     }
     return [];
   }, [resource.id, resource.updatedAt, resource.url, resource.fileDataUrl, resource.images, resource.imagesData, recoveredSlides]);
@@ -554,12 +555,13 @@ export const InstagramCarouselViewer: React.FC<InstagramCarouselViewerProps> = (
           onClick={() => setIsLightboxOpen(true)}
         >
           {/* Ambient blurred backdrop so letterbox margins blend beautifully with the plate */}
-          {images[currentIndex] && (
+          {images[currentIndex] && !failedImages[currentIndex] && (
             <img
               src={images[currentIndex]}
               alt=""
               aria-hidden="true"
               className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-20 scale-110 pointer-events-none"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
             />
           )}
 

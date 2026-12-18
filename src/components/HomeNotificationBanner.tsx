@@ -3,6 +3,8 @@ import { ArrowRight, X, MessageCircle, Zap, Layers, Sparkles } from 'lucide-reac
 import { getCanonicalAppOrigin, AppNotification } from '../lib/statsService';
 import { getDeletedResourceIds } from '../lib/educationStorage';
 import { useTranslation } from '../lib/i18nService';
+import { resolveAssetUrl } from '../lib/logoData';
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
 
 interface HomeNotificationBannerProps {
   onOpenResource: (resourceId: string) => void;
@@ -15,18 +17,29 @@ export const HomeNotificationBanner: React.FC<HomeNotificationBannerProps> = ({ 
 
   const fetchNotification = useCallback(async () => {
     try {
-      const res = await fetch(`/api/notifications?t=${Date.now()}`, {
+      const targetUrl = isStaticHostingEnvironment()
+        ? `${resolveAssetUrl('notifications.json')}?t=${Date.now()}`
+        : `/api/notifications?t=${Date.now()}`;
+      const res = await fetch(targetUrl, {
         cache: 'no-store',
         headers: {
           'Cache-Control': 'no-cache, no-store, must-revalidate',
           'Pragma': 'no-cache'
         }
       });
-      const data = await res.json();
-      if (data.success && Array.isArray(data.notifications) && data.notifications.length > 0) {
+      if (!res.ok) {
+        setActiveNotification(null);
+        setIsVisible(false);
+        return;
+      }
+      const rawData = await res.json();
+      const notifList: AppNotification[] = Array.isArray(rawData)
+        ? rawData
+        : (rawData?.success && Array.isArray(rawData.notifications) ? rawData.notifications : []);
+      if (notifList.length > 0) {
         const deletedIds = getDeletedResourceIds();
         // Find the most recent notification that hasn't been dismissed and isn't for a deleted resource
-        const unread = data.notifications.find((n: AppNotification) => {
+        const unread = notifList.find((n: AppNotification) => {
           if (!n || !n.id) return false;
           if (n.resourceId && deletedIds.includes(n.resourceId)) return false;
           if (n.resourceId === 'test-item-1' || n.id.includes('test-item-1')) return false;

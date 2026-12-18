@@ -891,17 +891,17 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
       )}
 
       {/* MAIN HEADER */}
-      <header className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white px-3 sm:px-4 py-2.5 sm:py-3.5 md:px-6 shadow-md border-b border-indigo-800/40 w-full overflow-hidden">
-        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3 w-full">
+      <header className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white px-2.5 sm:px-4 py-2 sm:py-3.5 md:px-6 shadow-md border-b border-indigo-800/40 w-full overflow-hidden">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-3 w-full">
           <div 
             onClick={handleSecretLogoClick}
-            className="flex items-center gap-2.5 sm:gap-3 text-center sm:text-left cursor-pointer select-none group/logo"
+            className="flex items-center gap-2 sm:gap-3 text-center sm:text-left cursor-pointer select-none group/logo max-w-full"
             title="Dr. Carlos Leal • AnestesiaPro"
           >
             {/* Animated Logo Container with Vital Glow Halo and Cardiac Heartbeat Pulse */}
             <div className="relative shrink-0 flex items-center justify-center">
               {/* Outer Vital Halo Aura */}
-              <div className="absolute -inset-1.5 bg-gradient-to-r from-cyan-400 via-sky-300 to-blue-500 rounded-2xl opacity-60 blur-[4px] animate-vital-glow pointer-events-none" />
+              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-400 via-sky-300 to-blue-500 rounded-2xl opacity-60 blur-[4px] animate-vital-glow pointer-events-none" />
 
               {/* White Shield Container with Cardiac Heartbeat Animation */}
               <div className="relative p-1 bg-white rounded-2xl shadow-xl border-2 border-cyan-300/90 flex items-center justify-center overflow-hidden transition-all group-hover/logo:scale-105 animate-cardiac-logo shadow-cyan-500/40">
@@ -910,13 +910,13 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 <img
                   src={LOGO_SHIELD_BASE64}
                   alt="AnestesiaPro Logo"
-                  className="w-10 h-10 sm:w-13 sm:h-13 object-contain rounded-xl relative z-10 transition-transform group-hover/logo:scale-102"
+                  className="w-9 h-9 sm:w-13 sm:h-13 object-contain rounded-xl relative z-10 transition-transform group-hover/logo:scale-102"
                 />
               </div>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 flex-wrap">
-                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white flex items-center gap-1.5">
+                <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-white flex items-center gap-1.5">
                   Anestesia<span className="text-cyan-300">Pro</span>
                 </h1>
                 <span className="bg-cyan-500/20 text-cyan-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-cyan-400/30 uppercase tracking-wider flex items-center gap-1">
@@ -927,7 +927,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   v2.5
                 </span>
                 {/* ANIMATED GOLDEN ÉLITE BADGE WITH MOVING CROWN */}
-                <span className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-amber-300 shadow-lg shadow-amber-500/30 flex items-center gap-1 uppercase tracking-wider animate-pulse">
+                <span className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-[10px] font-black px-2 sm:px-2.5 py-0.5 rounded-full border border-amber-300 shadow-lg shadow-amber-500/30 flex items-center gap-1 uppercase tracking-wider animate-pulse">
                   <Crown className="w-3 h-3 text-slate-950 fill-current" />
                   <span className="tracking-wider">ÉLITE</span>
                 </span>
@@ -953,7 +953,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     setStatsPinError(false);
                     setShowStatsModal(true);
                   }}
-                  className="min-h-[40px] relative flex items-center gap-1.5 bg-gradient-to-r from-slate-950 via-cyan-950 to-slate-950 hover:bg-slate-900 text-cyan-300 hover:text-cyan-200 border border-cyan-400/60 text-xs font-black px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-cyan-500/30 shrink-0"
+                  className="min-h-[36px] sm:min-h-[40px] relative flex items-center gap-1.5 bg-gradient-to-r from-slate-950 via-cyan-950 to-slate-950 hover:bg-slate-900 text-cyan-300 hover:text-cyan-200 border border-cyan-400/60 text-xs font-black px-2.5 py-1 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-cyan-500/30"
                   title="Panel Privado del Autor (Dr. Carlos Leal)"
                 >
                   <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
@@ -974,7 +974,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts', { detail: { key: 'preanesthesia' } }));
                 }}
-                className="min-h-[40px] relative flex items-center gap-1.5 bg-gradient-to-r from-emerald-950 via-teal-950 to-slate-950 hover:from-emerald-900 hover:to-teal-900 text-emerald-300 hover:text-white border border-emerald-500/70 text-xs font-black px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-emerald-500/30 shrink-0"
+                className="min-h-[36px] sm:min-h-[40px] relative flex items-center gap-1.5 bg-gradient-to-r from-emerald-950 via-teal-950 to-slate-950 hover:from-emerald-900 hover:to-teal-900 text-emerald-300 hover:text-white border border-emerald-500/70 text-xs font-black px-2.5 py-1 sm:px-3 sm:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 ring-1 ring-emerald-500/30"
                 title={t('headerShortcutsBtn')}
               >
                 <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -1025,10 +1025,10 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     onClick={() => {
                       window.dispatchEvent(new CustomEvent('anestesiapro_open_user_registration'));
                     }}
-                    className="min-h-[40px] flex items-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-amber-300 active:scale-95 shrink-0"
+                    className="min-h-[36px] sm:min-h-[40px] flex items-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-amber-300 active:scale-95"
                     title={fullGreeting}
                   >
-                    <span className="text-base leading-none">👨‍⚕️</span>
+                    <span className="text-sm sm:text-base leading-none">👨‍⚕️</span>
                     <span className="hidden sm:inline font-black tracking-tight">{fullGreeting}</span>
                     <span className="sm:hidden font-black tracking-tight">{shortGreeting}</span>
                   </button>
@@ -1038,35 +1038,35 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               {/* COMPARTIR CON COLEGAS / REDES BUTTON */}
               <button
                 onClick={() => setShowShareModal(true)}
-                className="min-h-[40px] flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/90 to-teal-700/90 hover:from-emerald-500 hover:to-teal-600 text-emerald-100 hover:text-white font-bold text-xs px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-emerald-400/40 active:scale-95 shrink-0"
+                className="min-h-[36px] sm:min-h-[40px] flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/90 to-teal-700/90 hover:from-emerald-500 hover:to-teal-600 text-emerald-100 hover:text-white font-bold text-xs px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-emerald-400/40 active:scale-95"
                 title={t('headerShare')}
               >
-                <Share2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-300 shrink-0" />
                 <span className="hidden sm:inline">{t('headerShare')}</span>
               </button>
 
               {/* BOTÓN ACTUALIZAR APP / SINCRONIZAR VERSIÓN */}
               <button
                 onClick={() => forceAppUpdate()}
-                className="min-h-[40px] flex items-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 text-xs font-bold px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 shrink-0"
+                className="min-h-[36px] sm:min-h-[40px] flex items-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 text-xs font-bold px-2.5 sm:px-3 rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
                 title={t('headerUpdate')}
               >
-                <RefreshCw className="w-4 h-4 text-amber-400 shrink-0 hover:rotate-180 transition-transform duration-500" />
+                <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0 hover:rotate-180 transition-transform duration-500" />
                 <span className="hidden lg:inline">{t('headerUpdate')}</span>
               </button>
 
               {/* INSTALL, LANGUAGE & THEME CLUSTER */}
-              <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-center">
+              <div className="flex items-center gap-1.5 flex-wrap justify-center max-w-full">
                 <button
                   onClick={handleInstallClick}
-                  className={`min-h-[40px] flex items-center gap-1.5 font-bold text-xs px-2.5 sm:px-3.5 rounded-xl shadow-md transition-all cursor-pointer border active:scale-95 shrink-0 ${
+                  className={`min-h-[36px] sm:min-h-[40px] flex items-center gap-1.5 font-bold text-xs px-2.5 sm:px-3.5 rounded-xl shadow-md transition-all cursor-pointer border active:scale-95 ${
                     !isInstalledApp
                       ? 'bg-gradient-to-r from-cyan-600 via-teal-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white border-cyan-300/60 shadow-cyan-900/40 ring-1 ring-cyan-400/40'
                       : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white border-cyan-300/30'
                   }`}
                   title={t('headerInstallApp')}
                 >
-                  <Download className="w-4 h-4 text-cyan-100 shrink-0" />
+                  <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-100 shrink-0" />
                   <span className="hidden sm:inline">{t('headerInstallApp')}</span>
                   <span className="sm:hidden">{t('headerInstallShort')}</span>
                 </button>
@@ -1076,7 +1076,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   role="group"
                   aria-label={t('headerLangTooltip')}
                   title={t('headerLangTooltip')}
-                  className="notranslate min-h-[40px] flex items-center bg-slate-950/85 border border-cyan-500/35 rounded-xl p-0.5 shadow-md shrink-0"
+                  className="notranslate min-h-[36px] sm:min-h-[40px] flex items-center bg-slate-950/85 border border-cyan-500/35 rounded-xl p-0.5 shadow-md"
                 >
                   {SUPPORTED_LANGUAGES.map((opt) => {
                     const isSelected = lang === opt.code;
@@ -1086,7 +1086,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                         type="button"
                         onClick={() => setLanguage(opt.code)}
                         aria-pressed={isSelected}
-                        className={`min-h-[34px] px-2 sm:px-2.5 rounded-lg text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                        className={`min-h-[30px] sm:min-h-[34px] px-1.5 sm:px-2.5 rounded-lg text-[11px] font-black transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                           isSelected
                             ? 'bg-cyan-400 text-slate-950 shadow-sm'
                             : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
@@ -1103,20 +1103,20 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 {/* Theme Switcher Button */}
                 <button
                   onClick={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_theme_modal'))}
-                  className="min-h-[40px] px-3 flex items-center justify-center gap-1.5 bg-slate-800/90 hover:bg-slate-700 text-cyan-300 rounded-xl border border-cyan-500/30 transition-all active:scale-95 text-xs font-bold shadow-md cursor-pointer"
+                  className="min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3 flex items-center justify-center gap-1.5 bg-slate-800/90 hover:bg-slate-700 text-cyan-300 rounded-xl border border-cyan-500/30 transition-all active:scale-95 text-xs font-bold shadow-md cursor-pointer"
                   title={t('headerThemes')}
                 >
-                  <Palette className="w-4 h-4 text-cyan-300" />
+                  <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300" />
                   <span className="hidden sm:inline">{t('headerThemes')}</span>
                 </button>
 
                 {/* Developer Logo next to Install */}
                 <button
                   onClick={() => setShowDeveloperModal(true)}
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center bg-slate-800/80 hover:bg-slate-700 rounded-xl border border-sky-400/30 transition-all active:scale-95 group/dev"
+                  className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center bg-slate-800/80 hover:bg-slate-700 rounded-xl border border-sky-400/30 transition-all active:scale-95 group/dev"
                   title="Dr. Carlos Leal • C.E. LEAL studio"
                 >
-                  <CeLealStudioLogo variant="icon" className="w-6 h-6 sm:w-7 sm:h-7 transition-transform group-hover/dev:scale-110" />
+                  <CeLealStudioLogo variant="icon" className="w-5 h-5 sm:w-7 sm:h-7 transition-transform group-hover/dev:scale-110" />
                 </button>
               </div>
             </div>

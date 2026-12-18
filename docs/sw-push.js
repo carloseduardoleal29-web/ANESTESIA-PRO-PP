@@ -1,9 +1,20 @@
-// Professional Native Push & Auto-Updating PWA Service Worker for AnestesiaPro
-const CACHE_NAME = 'anestesiapro-pwa-v2026.12.17-perf-quota-v7';
+// Professional Native Push & Instant Cache-First PWA Service Worker for AnestesiaPro
+const CACHE_NAME = 'anestesiapro-pwa-v2026.12.18-cache-first-v9';
+const CORE_SHELL_URLS = [
+  './',
+  './index.html',
+  './manifest.json?v=2026',
+  './pwa-192x192.png?v=2026',
+  './pwa-512x512.png?v=2026',
+  './app_logo.jpg?v=2026'
+];
 
-
-self.addEventListener('install', () => {
-  self.skipWaiting();
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(CORE_SHELL_URLS).catch(() => {}))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('message', (event) => {
@@ -23,16 +34,10 @@ self.addEventListener('activate', (event) => {
         );
       })
       .then(() => self.clients.claim())
-      .then(async () => {
-        const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        for (const client of allClients) {
-          client.postMessage({ type: 'AP_SW_ACTIVATED', version: CACHE_NAME });
-        }
-      })
   );
 });
 
-// Network-first with offline fallback fetch handler
+// Cache-First / Stale-While-Revalidate with strict 200-OK & anti-429 guard
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = event.request.url;
@@ -45,41 +50,69 @@ self.addEventListener('fetch', (event) => {
     url.includes('/sw-push.js') ||
     url.includes('/sw.js') ||
     url.includes('/manifest.json') ||
+    url.includes('/.well-known/') ||
     url.includes('/@vite/') ||
     url.includes('/@react-refresh')
   ) {
     return;
   }
 
-  // Navigation requests: always fetch freshest index from network when online (no-store)
+  // Navigation requests: serve cached shell IMMEDIATELY (0ms network wait), refresh silently in background
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request, { cache: 'no-store' })
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return networkResponse;
-        })
-        .catch(() => caches.match(event.request).then((res) => res || caches.match('./index.html') || caches.match('./')))
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cachedPage =
+          (await cache.match('./index.html')) ||
+          (await cache.match('./')) ||
+          (await cache.match(event.request));
+
+        const networkUpdate = fetch(event.request)
+          .then(async (networkResponse) => {
+            if (networkResponse && networkResponse.ok && networkResponse.status === 200) {
+              const clone = networkResponse.clone();
+              const textPreview = await networkResponse.clone().text().catch(() => '');
+              if (textPreview.includes('AnestesiaPro') && !textPreview.includes('Rate limit exceeded')) {
+                await cache.put('./index.html', clone);
+              }
+            }
+            return networkResponse;
+          })
+          .catch(() => null);
+
+        if (cachedPage) {
+          event.waitUntil(networkUpdate);
+          return cachedPage;
+        }
+
+        const fresh = await networkUpdate;
+        if (fresh && fresh.ok && fresh.status === 200) {
+          return fresh;
+        }
+        return fresh || new Response('Sin conexión y sin caché previa.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      })()
     );
     return;
   }
 
-  // Static assets: Network-first with cache fallback
+  // Static assets (JS, CSS, PNG, SVG, JPG, WOFF2): Cache-First to eliminate repeated server hits
   event.respondWith(
-    fetch(event.request)
-      .then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cachedAsset = await cache.match(event.request);
+      if (cachedAsset) {
+        return cachedAsset;
+      }
+      try {
+        const networkResponse = await fetch(event.request);
+        if (networkResponse && networkResponse.ok && networkResponse.status === 200 && networkResponse.type === 'basic') {
+          await cache.put(event.request, networkResponse.clone());
         }
         return networkResponse;
-      })
-      .catch(() => caches.match(event.request))
+      } catch (err) {
+        return cachedAsset || Response.error();
+      }
+    })()
   );
 });
 

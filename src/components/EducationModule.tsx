@@ -33,7 +33,7 @@ import {
   deleteCloudResource,
   saveCloudNotification 
 } from '../lib/cloudEducationService';
-import { forceAppUpdate } from '../registerServiceWorker';
+import { forceAppUpdate, isStaticHostingEnvironment } from '../registerServiceWorker';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
 import { ResourceShareStrip } from './education/ResourceShareStrip';
 import { useTranslation } from '../lib/i18nService';
@@ -5472,6 +5472,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
   const [manageSearchQuery, setManageSearchQuery] = useState('');
   const [resourceToEdit, setResourceToEdit] = useState<EducationalResource | null>(null);
   const [carouselSlideIndex, setCarouselSlideIndex] = useState<number>(0);
+  const [brokenSingleImages, setBrokenSingleImages] = useState<Record<string, boolean>>({});
   const [editSlides, setEditSlides] = useState<Array<{ id: string; url: string; file?: File; caption?: string; dataUrl?: string }>>([]);
   const [activeEditSlideIndex, setActiveEditSlideIndex] = useState<number>(0);
   const [editTitle, setEditTitle] = useState('');
@@ -5730,7 +5731,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     }
   };
 
-  // Helper to extract photo URL of a resource (only user-uploaded photos)
+  // Helper to extract photo URL of a resource (only user-uploaded photos), resolved for active subpath
   const getResourcePhoto = (res: EducationalResource): string | null => {
     if (res.photoDeleted) return null;
     if (Array.isArray(res.images) && res.images.length === 0 && (!res.url || res.url === '') && (!res.fileDataUrl || res.fileDataUrl === '')) {
@@ -5746,7 +5747,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         !firstImg.startsWith('/images/') &&
         (firstImg.startsWith('/uploads/') || firstImg.startsWith('data:image/') || firstImg.startsWith('blob:') || firstImg.startsWith('http://') || firstImg.startsWith('https://'))
       ) {
-        return firstImg;
+        return resolveAssetUrl(firstImg);
       }
     }
 
@@ -5760,7 +5761,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         res.url.startsWith('http://') ||
         res.url.startsWith('https://'))
       ) {
-        return res.url;
+        return resolveAssetUrl(res.url);
       }
     }
 
@@ -6941,57 +6942,58 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     };
     window.addEventListener('anestesiapro_education_synced', handleExternalSync);
 
-    // Real-time sync is handled via Express SSE (/api/education/stream) and lightweight version polling below
-    // so visitors never trigger redundant Firestore full-collection onSnapshot reads.
-
-    // Instant Real-Time SSE Stream: receives instant push whenever Dr. Carlos creates, edits, or deletes a resource
+    // Real-time sync is handled via Express SSE (/api/education/stream) and lightweight version polling ONLY on Express hosts.
+    // On static hosts (GitHub Pages, Vercel, Cloudflare), disable SSE and polling to avoid 404 storms & rate limits.
     let eventSource: EventSource | null = null;
-    try {
-      if (typeof window !== 'undefined' && 'EventSource' in window) {
-        eventSource = new EventSource(resolveAppUrl('/api/education/stream'));
-        eventSource.onmessage = (event) => {
-          try {
-            const data = JSON.parse(event.data);
-            if (data && data.type !== 'connected') {
-              console.log('[AnestesiaPro Real-Time] SSE update received:', data);
-              initServerAndSync(true);
-            }
-          } catch (e) {}
-        };
-        eventSource.onerror = () => {
-          try { eventSource?.close(); } catch (e) {}
-        };
-      }
-    } catch (e) {
-      console.warn('[AnestesiaPro] SSE connection notice:', e);
-    }
+    let versionInterval: ReturnType<typeof setInterval> | null = null;
 
-    // High-speed lightweight version poll (every 6 seconds): verifies version metadata (<150 bytes)
-    let lastKnownVersion = 0;
-    const versionInterval = setInterval(async () => {
+    if (!isStaticHostingEnvironment()) {
       try {
-        const vUrl = resolveAppUrl(`/api/education/version?t=${Date.now()}`);
-        const vRes = await fetch(vUrl, { cache: 'no-store' });
-        if (vRes.ok) {
-          const vData = await vRes.json();
-          if (vData.success && vData.version) {
-            if (lastKnownVersion !== 0 && vData.version !== lastKnownVersion) {
-              lastKnownVersion = vData.version;
-              initServerAndSync(true);
-            } else if (lastKnownVersion === 0) {
-              lastKnownVersion = vData.version;
+        if (typeof window !== 'undefined' && 'EventSource' in window) {
+          eventSource = new EventSource(resolveAppUrl('/api/education/stream'));
+          eventSource.onmessage = (event) => {
+            try {
+              const data = JSON.parse(event.data);
+              if (data && data.type !== 'connected') {
+                console.log('[AnestesiaPro Real-Time] SSE update received:', data);
+                initServerAndSync(true);
+              }
+            } catch (e) {}
+          };
+          eventSource.onerror = () => {
+            try { eventSource?.close(); } catch (e) {}
+          };
+        }
+      } catch (e) {
+        console.warn('[AnestesiaPro] SSE connection notice:', e);
+      }
+
+      let lastKnownVersion = 0;
+      versionInterval = setInterval(async () => {
+        try {
+          const vUrl = resolveAppUrl(`/api/education/version?t=${Date.now()}`);
+          const vRes = await fetch(vUrl, { cache: 'no-store' });
+          if (vRes.ok) {
+            const vData = await vRes.json();
+            if (vData.success && vData.version) {
+              if (lastKnownVersion !== 0 && vData.version !== lastKnownVersion) {
+                lastKnownVersion = vData.version;
+                initServerAndSync(true);
+              } else if (lastKnownVersion === 0) {
+                lastKnownVersion = vData.version;
+              }
             }
           }
-        }
-      } catch (e) {}
-    }, 6000);
+        } catch (e) {}
+      }, 6000);
+    }
 
     return () => {
       isMounted = false;
       window.removeEventListener('focus', handleFocusSync);
       window.removeEventListener('visibilitychange', handleFocusSync);
       window.removeEventListener('anestesiapro_education_synced', handleExternalSync);
-      clearInterval(versionInterval);
+      if (versionInterval) clearInterval(versionInterval);
       if (eventSource) {
         try { eventSource.close(); } catch (e) {}
       }
@@ -8409,48 +8411,72 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                           </div>
                         ) : cardPhoto ? (
                           <div className="space-y-1.5">
-                            <div 
-                              className="rounded-2xl overflow-hidden border border-slate-800 h-60 sm:h-64 relative group/img cursor-pointer bg-slate-950 shadow-sm hover:shadow-md hover:border-cyan-400 transition-all flex items-center justify-center"
-                              onClick={() => {
-                                setCarouselSlideIndex(0);
-                                openResourceModal(res);
-                              }}
-                            >
-                              {/* Ambient blurred backdrop for letterboxed clinical plates */}
-                              <img 
-                                src={cardPhoto} 
-                                alt="" 
-                                aria-hidden="true"
-                                className="absolute inset-0 w-full h-full object-cover blur-xl opacity-25 scale-110 pointer-events-none"
-                              />
-
-                              <img 
-                                src={cardPhoto} 
-                                alt={res.title} 
-                                referrerPolicy="no-referrer"
-                                className="relative z-10 w-full h-full object-contain p-1 bg-transparent group-hover/img:scale-[1.01] transition-transform duration-300"
-                                onError={(e) => {
-                                  const fallback = (res.imagesData && res.imagesData[0]) || 
-                                                   (res.fileDataUrl && !res.fileDataUrl.startsWith('data:application/pdf') ? res.fileDataUrl : null) || 
-                                                   (res.images && res.images[0]);
-                                  if (fallback && typeof fallback === 'string' && !fallback.startsWith('/images/') && e.currentTarget.src !== fallback) {
-                                    e.currentTarget.src = fallback;
-                                  }
+                            {brokenSingleImages[res.id] ? (
+                              <div
+                                onClick={() => {
+                                  setCarouselSlideIndex(0);
+                                  openResourceModal(res);
                                 }}
-                              />
-
-                              {res.images && res.images.length > 1 && (
-                                <div className="absolute top-2.5 right-2.5 bg-slate-950/85 text-amber-300 font-black text-[10px] px-2.5 py-1 rounded-full border border-amber-500/40 flex items-center gap-1 shadow-lg backdrop-blur-xs z-20">
-                                  <Layers className="w-3 h-3 text-amber-400" />
-                                  <span>Álbum: {res.images.length} fotos</span>
+                                className="rounded-2xl overflow-hidden border border-cyan-500/35 p-4 cursor-pointer bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 shadow-sm hover:border-cyan-400 transition-all flex items-center justify-between gap-3"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center shrink-0 text-cyan-300">
+                                    <ImageIcon className="w-5 h-5" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <span className="text-[10px] font-black uppercase tracking-wider text-cyan-300 block">
+                                      Infografía Clínica HD
+                                    </span>
+                                    <p className="text-xs font-bold text-white truncate">{res.title}</p>
+                                  </div>
                                 </div>
-                              )}
-
-                              <div className="absolute inset-0 bg-slate-950/70 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs gap-1.5 backdrop-blur-[1px] z-20">
-                                <Eye className="w-4 h-4 text-cyan-400" />
-                                <span>Ver placa completa en alta definición</span>
+                                <span className="shrink-0 text-[11px] font-black text-cyan-300 bg-cyan-950/90 border border-cyan-500/40 px-2.5 py-1 rounded-lg flex items-center gap-1">
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Ver</span>
+                                </span>
                               </div>
-                            </div>
+                            ) : (
+                              <div 
+                                className="rounded-2xl overflow-hidden border border-slate-800 h-60 sm:h-64 relative group/img cursor-pointer bg-slate-900 shadow-sm hover:shadow-md hover:border-cyan-400 transition-all flex items-center justify-center"
+                                onClick={() => {
+                                  setCarouselSlideIndex(0);
+                                  openResourceModal(res);
+                                }}
+                              >
+                                <img 
+                                  src={cardPhoto} 
+                                  alt={res.title} 
+                                  referrerPolicy="no-referrer"
+                                  className="relative z-10 w-full h-full object-contain p-1 bg-transparent group-hover/img:scale-[1.01] transition-transform duration-300"
+                                  onError={(e) => {
+                                    const imgEl = e.currentTarget;
+                                    if (!imgEl.dataset.fbTried) {
+                                      imgEl.dataset.fbTried = '1';
+                                      const fallback = (res.imagesData && res.imagesData[0] && res.imagesData[0].startsWith('data:'))
+                                        ? res.imagesData[0]
+                                        : (res.fileDataUrl && res.fileDataUrl.startsWith('data:image/') ? res.fileDataUrl : null);
+                                      if (fallback && imgEl.src !== fallback) {
+                                        imgEl.src = fallback;
+                                        return;
+                                      }
+                                    }
+                                    setBrokenSingleImages((prev) => (prev[res.id] ? prev : { ...prev, [res.id]: true }));
+                                  }}
+                                />
+
+                                {res.images && res.images.length > 1 && (
+                                  <div className="absolute top-2.5 right-2.5 bg-slate-950/85 text-amber-300 font-black text-[10px] px-2.5 py-1 rounded-full border border-amber-500/40 flex items-center gap-1 shadow-lg backdrop-blur-xs z-20">
+                                    <Layers className="w-3 h-3 text-amber-400" />
+                                    <span>Álbum: {res.images.length} fotos</span>
+                                  </div>
+                                )}
+
+                                <div className="absolute inset-0 bg-slate-950/70 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs gap-1.5 backdrop-blur-[1px] z-20">
+                                  <Eye className="w-4 h-4 text-cyan-400" />
+                                  <span>Ver placa completa en alta definición</span>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         ) : null}
 
@@ -8961,13 +8987,13 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                       className="rounded-2xl overflow-hidden border border-rose-500/30 bg-slate-950 relative group/video cursor-pointer shadow-md hover:border-rose-400 transition-all space-y-0"
                       onClick={() => setSelectedResource(res)}
                     >
-                      <div className="relative w-full aspect-video bg-black flex items-center justify-center overflow-hidden">
+                      <div className="relative w-full aspect-video bg-slate-950 flex items-center justify-center overflow-hidden">
                         <video
-                          src={res.videoUrl || res.url || res.fileDataUrl}
+                          src={resolveAssetUrl(res.videoUrl || res.url || res.fileDataUrl || '')}
                           preload="metadata"
                           playsInline
                           muted
-                          className="w-full h-full object-contain bg-black pointer-events-none"
+                          className="w-full h-full object-contain bg-slate-950 pointer-events-none"
                         />
                         {/* Video Overlay with Play Button & Badges */}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent flex flex-col justify-between p-3">
@@ -9701,7 +9727,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                           controls
                           autoPlay={isPlayingReel}
                           playsInline
-                          src={selectedResource.videoUrl || selectedResource.url || selectedResource.fileDataUrl}
+                          src={resolveAssetUrl(selectedResource.videoUrl || selectedResource.url || selectedResource.fileDataUrl || '')}
                           onError={() => setVideoPlaybackError(true)}
                           className="w-full h-full object-contain rounded-2xl bg-black"
                         >
@@ -9827,13 +9853,13 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                 /* 4. HIGH-DEFINITION IMAGE / INFOGRAPHIC / CAROUSEL VIEWER */
                 <div className="space-y-5 max-w-4xl mx-auto">
                   {(() => {
-                    const allImages: string[] = (selectedResource.images && selectedResource.images.length > 0)
+                    const allImages: string[] = ((selectedResource.images && selectedResource.images.length > 0)
                       ? selectedResource.images
-                      : (selectedResource.url ? [selectedResource.url] : (selectedResource.fileDataUrl ? [selectedResource.fileDataUrl] : []));
+                      : (selectedResource.url ? [selectedResource.url] : (selectedResource.fileDataUrl ? [selectedResource.fileDataUrl] : []))).map(u => resolveAssetUrl(u));
 
                     const hasMultiple = allImages.length > 1;
                     const safeIndex = Math.min(Math.max(0, carouselSlideIndex), Math.max(0, allImages.length - 1));
-                    const activeImg = allImages[safeIndex] || allImages[0] || selectedResource.url || selectedResource.fileDataUrl;
+                    const activeImg = allImages[safeIndex] || allImages[0] || resolveAssetUrl(selectedResource.url || selectedResource.fileDataUrl || '');
 
                     return (
                       <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl p-3 sm:p-5 space-y-4">
@@ -9996,7 +10022,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                   <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4">
                     <audio
                       controls
-                      src={selectedResource.url || selectedResource.fileDataUrl}
+                      src={resolveAssetUrl(selectedResource.url || selectedResource.fileDataUrl || '')}
                       className="w-full"
                     >
                       Tu navegador no soporta el reproductor de audio HTML5.
@@ -10033,7 +10059,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     <div className="flex items-center gap-2">
                       {selectedResource.url && (
                         <a
-                          href={selectedResource.url}
+                          href={resolveAssetUrl(selectedResource.url)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
@@ -10067,7 +10093,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                   {selectedResource.url && selectedResource.url.split('?')[0].toLowerCase().endsWith('.pdf') ? (
                     <div className="w-full h-[650px] md:h-[800px] bg-slate-900 border-b border-slate-800 relative">
                       <iframe
-                        src={selectedResource.url}
+                        src={resolveAssetUrl(selectedResource.url)}
                         className="w-full h-full border-0"
                         title={selectedResource.title}
                       />
@@ -10186,7 +10212,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                         </button>
                         {selectedResource.url && (
                           <a
-                            href={selectedResource.url}
+                            href={resolveAssetUrl(selectedResource.url)}
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={() => recordDownload(selectedResource.id)}
@@ -10233,7 +10259,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
 
                   <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                     <a
-                      href={selectedResource.url}
+                      href={resolveAssetUrl(selectedResource.url)}
                       download={selectedResource.fileName || `${selectedResource.title}.pdf`}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -10245,7 +10271,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     </a>
 
                     <a
-                      href={selectedResource.url}
+                      href={resolveAssetUrl(selectedResource.url)}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => recordDownload(selectedResource.id)}
@@ -10272,7 +10298,7 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     </div>
                   </div>
                   <a
-                    href={selectedResource.url}
+                    href={resolveAssetUrl(selectedResource.url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => recordDownload(selectedResource.id)}

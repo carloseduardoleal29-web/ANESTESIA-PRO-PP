@@ -30,8 +30,21 @@ function safeReloadOnceForVersion(targetVersion: string): void {
 const VERSION_CHECK_COOLDOWN_MS = 60 * 1000;
 let lastVersionCheckAt = 0;
 
+export function isStaticHostingEnvironment(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = (window.location.hostname || '').toLowerCase();
+  return (
+    host.endsWith('.github.io') ||
+    host.endsWith('.web.app') ||
+    host.endsWith('.firebaseapp.com') ||
+    host.endsWith('.pages.dev') ||
+    host.endsWith('.vercel.app') ||
+    host.endsWith('.netlify.app')
+  );
+}
+
 export async function checkServerAppVersion(force = false): Promise<void> {
-  if (typeof window === 'undefined' || !navigator.onLine) return;
+  if (typeof window === 'undefined' || !navigator.onLine || isStaticHostingEnvironment()) return;
   const now = Date.now();
   if (!force && now - lastVersionCheckAt < VERSION_CHECK_COOLDOWN_MS) return;
   lastVersionCheckAt = now;
@@ -67,16 +80,18 @@ export function registerSW() {
     return;
   }
 
-  // Always check server version on startup (delayed) and throttled reconnect/visibility
-  try {
-    setTimeout(() => { checkServerAppVersion(true); }, 2500);
-    window.addEventListener('online', () => { checkServerAppVersion(false); });
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        checkServerAppVersion(false);
-      }
-    });
-  } catch {}
+  // Only poll /api/app-version when running on an Express backend server
+  if (!isStaticHostingEnvironment()) {
+    try {
+      setTimeout(() => { checkServerAppVersion(true); }, 2500);
+      window.addEventListener('online', () => { checkServerAppVersion(false); });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          checkServerAppVersion(false);
+        }
+      });
+    } catch {}
+  }
 
   if (!('serviceWorker' in navigator)) {
     return;
@@ -95,16 +110,7 @@ export function registerSW() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!refreshing) {
         refreshing = true;
-        console.log('[AnestesiaPro SW] Nuevo Service Worker activado. Recargando para actualizar recursos...');
-        safeReloadOnceForVersion(`sw-${APP_BUILD_VERSION}`);
-      }
-    });
-
-    navigator.serviceWorker.addEventListener('message', async (event) => {
-      if (event.data?.type === 'AP_SW_ACTIVATED' && !refreshing) {
-        refreshing = true;
-        await clearAppCachesOnly();
-        safeReloadOnceForVersion(String(event.data.version || APP_BUILD_VERSION));
+        console.log('[AnestesiaPro SW] Nuevo Service Worker activado.');
       }
     });
 
@@ -112,26 +118,16 @@ export function registerSW() {
       const pathname = window.location.pathname || '/';
       const basePath = pathname.endsWith('/') ? pathname : pathname.substring(0, pathname.lastIndexOf('/') + 1);
       const swPath = `${basePath}sw-push.js`;
-      navigator.serviceWorker.register(swPath, { scope: basePath, updateViaCache: 'none' })
+      navigator.serviceWorker.register(swPath, { scope: basePath, updateViaCache: 'defaults' })
         .then((registration) => {
           console.log('[AnestesiaPro SW] Service Worker registrado exitosamente:', registration.scope);
-
-          if (navigator.onLine) {
-            registration.update().catch(() => {});
-          }
 
           setInterval(() => {
             if (navigator.onLine) {
               registration.update().catch(() => {});
               checkServerAppVersion();
             }
-          }, 3 * 60 * 1000);
-
-          document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible' && navigator.onLine) {
-              registration.update().catch(() => {});
-            }
-          });
+          }, 30 * 60 * 1000);
 
           registration.onupdatefound = () => {
             const installingWorker = registration.installing;

@@ -5,6 +5,8 @@
  */
 
 import { INITIAL_RESOURCES } from '../data/initialEducationResources';
+import { resolveAssetUrl } from './logoData';
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
 import { 
   type CloudResourceRecord,
   getCloudResources, 
@@ -746,18 +748,18 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
     (!Array.isArray(resource.images) || resource.images.length === 0)
   );
 
-  // Check if /uploads/ file exists on server disk
+  // Check if /uploads/ file exists on server/static host (resolved against active subpath)
   let diskFileExists = false;
   if (isUploadsUrl) {
     try {
-      const headRes = await fetch(resource.url, { method: 'HEAD', cache: 'no-store' });
+      const headRes = await fetch(resolveAssetUrl(resource.url), { method: 'HEAD', cache: 'no-store' });
       diskFileExists = headRes.ok;
     } catch {
       diskFileExists = false;
     }
   } else if (typeof firstCarouselSlide === 'string' && firstCarouselSlide.startsWith('/uploads/')) {
     try {
-      const headRes = await fetch(firstCarouselSlide, { method: 'HEAD', cache: 'no-store' });
+      const headRes = await fetch(resolveAssetUrl(firstCarouselSlide), { method: 'HEAD', cache: 'no-store' });
       diskFileExists = headRes.ok;
     } catch {
       diskFileExists = false;
@@ -768,8 +770,8 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
     return resource;
   }
 
-  // Try backend recovery endpoint (restores /uploads/ & carousel_slides from Firestore)
-  if (isUploadsUrl || resource.hasMediaChunks || needsCarouselRecovery || !hasInlineData) {
+  // Try backend recovery endpoint ONLY when running on Express server (not static hosting)
+  if (!isStaticHostingEnvironment() && (isUploadsUrl || resource.hasMediaChunks || needsCarouselRecovery || !hasInlineData)) {
     try {
       const mediaRes = await fetch(`/api/education/resources/${encodeURIComponent(resource.id)}/media`, {
         cache: 'no-store'
@@ -788,8 +790,10 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
         }
       }
     } catch {}
+  }
 
-    // Direct Firestore carousel_slides fallback
+  // Direct Firestore carousel_slides fallback
+  if (needsCarouselRecovery || isStaticHostingEnvironment()) {
     if (needsCarouselRecovery) {
       const slidesData = await loadCarouselSlides(resource.id).catch(() => null);
       if (slidesData && slidesData.images.length > 0) {
@@ -823,6 +827,7 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
 export async function fetchServerResources(forceCloud = false): Promise<{ resources: any[]; deletedIds: string[] }> {
   const mergedMap = new Map<string, any>();
   const combinedDeleted = new Set<string>();
+  const isStaticHost = isStaticHostingEnvironment();
 
   const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
     Promise.race([
@@ -830,8 +835,9 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
       new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))
     ]);
 
-  // Strategy 1: Dynamic API endpoint (fastest, pre-aggregated with server-side Firestore cache)
+  // Strategy 1: Dynamic API endpoint (only when not on static hosting)
   const fetchApi = async (): Promise<{ resources: any[]; deletedIds?: string[] } | null> => {
+    if (isStaticHost) return null;
     try {
       const url = `/api/education/resources?t=${Date.now()}${forceCloud ? '&refresh=1' : ''}`;
       const res = await fetch(url, {
@@ -851,7 +857,7 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
     return null;
   };
 
-  // Strategy 2: Direct Cloud Firestore with 3.5s timeout safeguard
+  // Strategy 2: Direct Cloud Firestore with timeout safeguard (uses 30m internal cache unless forceCloud)
   const fetchCloud = async (): Promise<{ resources: CloudResourceRecord[]; deletedIds: string[] } | null> => {
     try {
       return await getCloudResources(forceCloud);
@@ -861,10 +867,10 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
     }
   };
 
-  // Strategy 3: Direct static JSON fallback
+  // Strategy 3: Direct static JSON fallback resolved against active subpath
   const fetchStatic = async (): Promise<{ resources?: any[]; deletedIds?: string[] } | null> => {
     try {
-      const staticRes = await fetch(`/education_resources.json?t=${Date.now()}`, {
+      const staticRes = await fetch(`${resolveAssetUrl('education_resources.json')}?t=${Date.now()}`, {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
       });
@@ -872,7 +878,7 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
         const staticData = await staticRes.json();
         let deleted: string[] = [];
         try {
-          const delRes = await fetch(`/deleted_resource_ids.json?t=${Date.now()}`, { cache: 'no-store' });
+          const delRes = await fetch(`${resolveAssetUrl('deleted_resource_ids.json')}?t=${Date.now()}`, { cache: 'no-store' });
           if (delRes.ok) {
             const delData = await delRes.json();
             if (Array.isArray(delData)) deleted = delData;
@@ -884,12 +890,13 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
     return null;
   };
 
-  // Try fast lightweight Express API first; ONLY fall back to static JSON or Firestore if API failed/empty
   let apiValue: { resources: any[]; deletedIds?: string[] } | null = null;
   let staticValue: { resources?: any[]; deletedIds?: string[] } | null = null;
   let cloudFallback: { resources: CloudResourceRecord[]; deletedIds: string[] } | null = null;
 
-  apiValue = await withTimeout(fetchApi(), forceCloud ? 5000 : 3500, null);
+  if (!isStaticHost) {
+    apiValue = await withTimeout(fetchApi(), forceCloud ? 5000 : 3500, null);
+  }
   const apiHasResources = Boolean(
     apiValue &&
     Array.isArray(apiValue.resources) &&
@@ -897,16 +904,14 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
   );
 
   if (!apiHasResources) {
-    staticValue = await withTimeout(fetchStatic(), 3500, null);
-    const staticHasResources = Boolean(
-      staticValue &&
-      Array.isArray(staticValue.resources) &&
-      staticValue.resources.length > 0
-    );
-    // Only allow direct client-side Firestore catalog scan on explicit manual forceCloud refresh
-    if (!staticHasResources && forceCloud) {
-      cloudFallback = await withTimeout(fetchCloud(), 3500, null);
-    }
+    // On static hosts (GitHub Pages, Vercel, Cloudflare), load static JSON AND Firestore in parallel
+    // so Firestore carousel slides and media hydrate cleanly while static JSON provides instant catalog!
+    const [statRes, cloudRes] = await Promise.all([
+      withTimeout(fetchStatic(), 3500, null),
+      withTimeout(fetchCloud(), 4500, null)
+    ]);
+    staticValue = statRes;
+    cloudFallback = cloudRes;
   }
 
   const protectedSet = new Set<string>(PROTECTED_RESOURCE_IDS);
@@ -939,6 +944,7 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
             mergedMap.set(sanitized.id, {
               ...sanitized,
               ...existing,
+              url: existing.url || sanitized.url || (resolvedImages[0] || ''),
               images: resolvedImages,
               imagesData: (existing.imagesData && existing.imagesData.length > 0) ? existing.imagesData : sanitized.imagesData,
               imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
@@ -1017,30 +1023,33 @@ export async function syncEducationResourcesWithServer(isAdmin: boolean = false,
 
     if (isAdmin && localToPush.length > 0) {
       const unsyncedCloudItems: any[] = [];
+      const isStaticHost = isStaticHostingEnvironment();
       for (const singleItem of localToPush) {
         let itemCloudSynced = false;
-        try {
-          const itemPayload = { ...singleItem };
-          delete itemPayload.pendingUpload;
-          const pushRes = await fetch('/api/education/resources', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-author-pin': '2534',
-              'x-client-app': 'anestesiapro'
-            },
-            body: JSON.stringify({
-              resources: [itemPayload],
-              isSync: true
-            })
-          });
-          if (pushRes.ok) {
-            singleItem.pendingUpload = false;
-            const pushData = await pushRes.json().catch(() => null);
-            itemCloudSynced = Boolean(pushData?.cloudSynced);
+        if (!isStaticHost) {
+          try {
+            const itemPayload = { ...singleItem };
+            delete itemPayload.pendingUpload;
+            const pushRes = await fetch('/api/education/resources', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-author-pin': '2534',
+                'x-client-app': 'anestesiapro'
+              },
+              body: JSON.stringify({
+                resources: [itemPayload],
+                isSync: true
+              })
+            });
+            if (pushRes.ok) {
+              singleItem.pendingUpload = false;
+              const pushData = await pushRes.json().catch(() => null);
+              itemCloudSynced = Boolean(pushData?.cloudSynced);
+            }
+          } catch (pushErr) {
+            console.warn('[EducationStorage] Auto background sync push notice for item:', singleItem.id, pushErr);
           }
-        } catch (pushErr) {
-          console.warn('[EducationStorage] Auto background sync push notice for item:', singleItem.id, pushErr);
         }
         if (!itemCloudSynced) {
           unsyncedCloudItems.push(singleItem);

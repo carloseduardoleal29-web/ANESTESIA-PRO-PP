@@ -312,37 +312,38 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
       />
 
       {/* Hero Header */}
-      <div className="bg-gradient-to-br from-blue-900 via-indigo-900 to-slate-900 border border-blue-800 rounded-3xl p-6 md:p-8 shadow-xl relative overflow-hidden text-white">
-        <div className="absolute top-0 right-0 p-8 opacity-10 pointer-events-none">
-          <Stethoscope className="w-64 h-64 text-cyan-300" />
+      <div className="bg-gradient-to-br from-blue-900 via-indigo-900 to-slate-900 border border-blue-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 md:p-8 shadow-xl relative overflow-hidden text-white">
+        <div className="absolute top-0 right-0 p-3 sm:p-8 opacity-10 pointer-events-none">
+          <Stethoscope className="w-32 h-32 sm:w-64 sm:h-64 text-cyan-300" />
         </div>
 
-        <div className="relative z-10 max-w-2xl space-y-3">
+        <div className="relative z-10 max-w-2xl space-y-2.5 sm:space-y-3">
           <div className="flex items-center gap-3">
             <div className="relative shrink-0 flex items-center justify-center">
-              <div className="absolute -inset-1.5 bg-gradient-to-r from-cyan-400 via-sky-300 to-blue-500 rounded-2xl opacity-60 blur-[4px] animate-vital-glow pointer-events-none" />
-              <div className="relative p-1.5 bg-white rounded-2xl border-2 border-cyan-300 shadow-xl overflow-hidden flex items-center justify-center animate-cardiac-logo shadow-cyan-500/40">
+              <div className="absolute -inset-1 sm:-inset-1.5 bg-gradient-to-r from-cyan-400 via-sky-300 to-blue-500 rounded-2xl opacity-60 blur-[4px] animate-vital-glow pointer-events-none" />
+              <div className="relative p-1 sm:p-1.5 bg-white rounded-2xl border-2 border-cyan-300 shadow-xl overflow-hidden flex items-center justify-center animate-cardiac-logo shadow-cyan-500/40">
                 <div className="absolute inset-0 w-[200%] h-full bg-gradient-to-r from-transparent via-cyan-100/60 to-transparent pointer-events-none animate-specular-sweep" />
                 <img
                   src={LOGO_SHIELD_BASE64}
                   alt="AnestesiaPro Logo"
-                  className="w-13 h-13 sm:w-16 sm:h-16 object-contain rounded-xl relative z-10"
+                  className="w-11 h-11 sm:w-16 sm:h-16 object-contain rounded-xl relative z-10"
                   onError={(e) => {
                     e.currentTarget.src = LOGO_FALLBACK_SVG;
                   }}
                 />
               </div>
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="bg-cyan-500/20 text-cyan-200 border border-cyan-400/30 text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-300" /> {t('homeTagEvidence')}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <span className="bg-cyan-500/20 text-cyan-200 border border-cyan-400/30 text-[10px] sm:text-xs font-black px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full uppercase tracking-wider flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-300 shrink-0" />
+                  <span className="truncate">{t('homeTagEvidence')}</span>
                 </span>
-                <span className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs font-black px-3 py-1 rounded-full shadow-md flex items-center gap-1">
-                  <Crown className="w-3.5 h-3.5 fill-current text-slate-950" /> {t('homeTagElite')}
+                <span className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-[10px] sm:text-xs font-black px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-md flex items-center gap-1">
+                  <Crown className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current text-slate-950 shrink-0" /> {t('homeTagElite')}
                 </span>
               </div>
-              <h2 className="text-2xl md:text-3xl font-black text-white tracking-tight mt-1">
+              <h2 className="text-xl sm:text-2xl md:text-3xl font-black text-white tracking-tight mt-1 break-words">
                 Anestesia<span className="text-cyan-300">Pro</span> &bull; Suite
               </h2>
             </div>
@@ -352,12 +353,12 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
             {t('homeHeroSubtitle')}
           </p>
 
-          <div className="pt-2 flex flex-wrap gap-2 text-[11px] text-blue-100">
-            <span className="flex items-center gap-1.5 bg-emerald-950/70 text-emerald-300 px-3 py-1.5 rounded-xl border border-emerald-700/60 font-bold shadow-sm">
-              <Zap className="w-3.5 h-3.5 text-emerald-400 fill-current" /> {t('homeTagOffline')}
+          <div className="pt-1 sm:pt-2 flex flex-wrap gap-1.5 sm:gap-2 text-[11px] text-blue-100">
+            <span className="flex items-center gap-1.5 bg-emerald-950/70 text-emerald-300 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-emerald-700/60 font-bold shadow-sm">
+              <Zap className="w-3.5 h-3.5 text-emerald-400 fill-current shrink-0" /> {t('homeTagOffline')}
             </span>
-            <span className="flex items-center gap-1.5 bg-amber-950/70 text-amber-300 px-3 py-1.5 rounded-xl border border-amber-500/50 font-bold shadow-sm">
-              <Crown className="w-3.5 h-3.5 text-amber-400" /> {t('homeTagElite')}
+            <span className="flex items-center gap-1.5 bg-amber-950/70 text-amber-300 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border border-amber-500/50 font-bold shadow-sm">
+              <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" /> {t('homeTagElite')}
             </span>
           </div>
         </div>

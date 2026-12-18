@@ -14,7 +14,7 @@ import { OfflineIndicator } from './components/OfflinePWAControls';
 import { GlobalNotificationBanner } from './components/GlobalNotificationBanner';
 import { ViewportFramingAssistant } from './components/ViewportFramingAssistant';
 import { AnimatedBanner } from './components/AnimatedBanner';
-import { forceAppUpdate } from './registerServiceWorker';
+import { forceAppUpdate, isStaticHostingEnvironment } from './registerServiceWorker';
 import { syncEducationResourcesWithServer } from './lib/educationStorage';
 import { recordSectionVisit, syncGlobalVisit } from './lib/statsService';
 import { lockViewportFraming } from './lib/viewportManager';
@@ -41,6 +41,7 @@ import { isUserEliteActive, isUserRegistered, autoRestoreRegistrationAsync, flus
 import { EliteAccessGate } from './components/EliteAccessGate';
 import { ModuleErrorBoundary } from './components/ErrorBoundary';
 import { useTranslation } from './lib/i18nService';
+import { WelcomeSplash } from './components/WelcomeSplash';
 
 export default function App() {
   const { t } = useTranslation();
@@ -376,6 +377,7 @@ export default function App() {
     };
 
     const checkVersionAndSyncIfNeeded = async () => {
+      if (isStaticHostingEnvironment()) return;
       const now = Date.now();
       if (now - lastGlobalSync < 45000) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -770,6 +772,9 @@ export default function App() {
 
       {/* Persistent Offline & Quirófano Status Indicator */}
       <OfflineIndicator />
+
+      {/* Ultra-short animated ECG welcome entrance (once per session) */}
+      <WelcomeSplash />
     </div>
   );
 }
