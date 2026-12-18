@@ -62,7 +62,7 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResponse;
         })
-        .catch(() => caches.match(event.request).then((res) => res || caches.match('/index.html')))
+        .catch(() => caches.match(event.request).then((res) => res || caches.match('./index.html') || caches.match('./')))
     );
     return;
   }

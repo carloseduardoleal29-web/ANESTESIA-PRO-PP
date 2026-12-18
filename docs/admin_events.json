@@ -1,5 +1,491 @@
 [
   {
+    "userName": "Carlos eduardo leal",
+    "userCountry": "🇻🇪 Venezuela",
+    "userEmail": "carloseduradoleal29@gmail.com",
+    "id": "evt-client-usr_1797591696283_usi9a-1797591696536",
+    "userSpecialty": "Médico Especialista en Anestesiología y Reanimación",
+    "device": "Computadora PC (Windows) 💻",
+    "userRegisteredAt": "2026-12-18T11:01:36.283Z",
+    "timeMs": 1797591696536,
+    "location": "🇻🇪 Venezuela",
+    "isRegistered": true,
+    "title": "👤 ¡NUEVO COLEGA REGISTRADO: Carlos eduardo leal!",
+    "type": "registration",
+    "detail": "Dr(a). Carlos eduardo leal • Médico Especialista en Anestesiología y Reanimación • 🇻🇪 Venezuela • Fuente: web • Correo: carloseduradoleal29@gmail.com • Tel: 04243291438",
+    "userPhone": "04243291438",
+    "userId": "usr_1797591696283_usi9a",
+    "timestamp": "2026-12-18T11:01:36.283Z"
+  },
+  {
+    "id": "evt-user-1797531413809",
+    "detail": "Dr(a). Daniela Maria Tovar Pernalete • Médico Residente de Anestesiología (R1 / R2 / R3) • 🇻🇪 Venezuela • C.I: V-24171935 • Correo: daniela.pernalete93@gmail.com • Tel: +584243305800 • Dispositivo: Smartphone Android 📱 • Registro: 14/12/2026, 1:00:20 p. m.",
+    "userRegisteredAt": "2026-12-14T17:00:20.783Z",
+    "isRegistered": true,
+    "userId": "usr_1797267620780_x11bg",
+    "userName": "Daniela Maria Tovar Pernalete",
+    "userEmail": "daniela.pernalete93@gmail.com",
+    "timestamp": "2026-12-14T17:00:20.783Z",
+    "userCountry": "🇻🇪 Venezuela",
+    "userPhone": "+584243305800",
+    "type": "registration",
+    "userSpecialty": "Médico Residente de Anestesiología (R1 / R2 / R3)",
+    "timeMs": 1797531413809,
+    "device": "Smartphone Android 📱",
+    "location": "🇻🇪 Venezuela",
+    "title": "👤 ¡NUEVO COLEGA REGISTRADO: Daniela Maria Tovar Pernalete!"
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "type": "explore",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-17T10:03:30.601Z",
+    "id": "evt-1797501810601-pnz2",
+    "timeMs": 1797501810601,
+    "detail": "Navegación general en el menú principal y módulos",
+    "title": "🏠 Visita: Pantalla de Inicio"
+  },
+  {
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "id": "evt-1797501810564-e5m3",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797501810564,
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
+    "type": "visit",
+    "timestamp": "2026-12-17T10:03:30.564Z",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "type": "explore",
+    "id": "evt-1797501678090-2pm7",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-17T10:01:18.090Z",
+    "detail": "Navegación general en el menú principal y módulos",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797501678090
+  },
+  {
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "id": "evt-1797501678043-7xik",
+    "type": "visit",
+    "timestamp": "2026-12-17T10:01:18.043Z",
+    "timeMs": 1797501678043,
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "detail": "Navegación general en el menú principal y módulos",
+    "id": "evt-1797418685965-q27w",
+    "timeMs": 1797418685965,
+    "type": "explore",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-16T10:58:05.965Z",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "timestamp": "2026-12-16T10:38:26.231Z",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "type": "explore",
+    "title": "🎓 Visita: Educación Médica Continua",
+    "timeMs": 1797417506231,
+    "id": "evt-1797417506231-mnvt",
+    "detail": "Lectura de guías clínicas y protocolos actualizados"
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "detail": "Instalación sin registro médico aún — Visitante en Computadora PC (Windows) 💻 (🇻🇪 Venezuela). Aún no ha completado su Carnet Digital. Total acumulado: 213 instalaciones activas.",
+    "type": "install",
+    "id": "evt-install-1797417495321",
+    "timestamp": "2026-12-16T10:38:15.321Z",
+    "timeMs": 1797417495322,
+    "isRegistered": false,
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📲 ¡NUEVA INSTALACIÓN (Visitante aún sin registro)!"
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "type": "explore",
+    "timestamp": "2026-12-16T10:38:15.216Z",
+    "id": "evt-1797417495216-98v4",
+    "timeMs": 1797417495216,
+    "location": "🇻🇪 Venezuela",
+    "detail": "Navegación general en el menú principal y módulos",
+    "title": "🏠 Visita: Pantalla de Inicio"
+  },
+  {
+    "title": "🩺 Sesión Clínica Iniciada",
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1797417495192-vd92",
+    "timestamp": "2026-12-16T10:38:15.192Z",
+    "location": "🇻🇪 Venezuela",
+    "detail": "Un anestesiólogo ingresó a consultar la aplicación (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "type": "visit",
+    "timeMs": 1797417495192
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-16T10:38:15.182Z",
+    "title": "🎉 ¡NUEVA INSTALACIÓN (Visitante aún sin registro)!",
+    "detail": "Instalación sin registro médico aún — Visitante en Computadora PC (Windows) 💻 (🇻🇪 Venezuela). Aún no ha completado su Carnet Digital. Total acumulado: 1 instalaciones.",
+    "id": "evt-1797417495182-5zcq",
+    "isRegistered": false,
+    "type": "install",
+    "device": "Computadora PC (Windows) 💻",
+    "timeMs": 1797417495182
+  },
+  {
+    "id": "evt-1797415577344-mbe6",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-16T10:06:17.344Z",
+    "type": "explore",
+    "timeMs": 1797415577344,
+    "detail": "Navegación general en el menú principal y módulos",
+    "title": "🏠 Visita: Pantalla de Inicio"
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "type": "explore",
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797334534030-a81e",
+    "timestamp": "2026-12-15T11:35:34.030Z",
+    "timeMs": 1797334534030,
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "detail": "Navegación general en el menú principal y módulos"
+  },
+  {
+    "timeMs": 1797334301579,
+    "id": "evt-1797334301579-4fpu",
+    "timestamp": "2026-12-15T11:31:41.579Z",
+    "detail": "Recurso: res-evaluacion-preanestesica (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "type": "download",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "timeMs": 1797334301568,
+    "type": "explore",
+    "id": "evt-1797334301568-rsmv",
+    "timestamp": "2026-12-15T11:31:41.568Z",
+    "detail": "Informe preanestésico digital generado",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📋 Generación: Ficha Preanestésica PDF",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "type": "download",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-15T11:31:18.879Z",
+    "id": "evt-1797334278879-mhmu",
+    "detail": "Recurso: res-evaluacion-preanestesica (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timeMs": 1797334278879,
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "title": "📋 Generación: Ficha Preanestésica PDF",
+    "detail": "Informe preanestésico digital generado",
+    "timestamp": "2026-12-15T11:31:18.873Z",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797334278873,
+    "type": "explore",
+    "id": "evt-1797334278873-mb6t",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "id": "evt-1797334265308-pi5h",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "timestamp": "2026-12-15T11:31:05.308Z",
+    "device": "Computadora PC (Windows) 💻",
+    "detail": "Recurso: res-evaluacion-preanestesica (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "type": "download",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797334265308
+  },
+  {
+    "type": "explore",
+    "detail": "Informe preanestésico digital generado",
+    "timestamp": "2026-12-15T11:31:05.299Z",
+    "title": "📋 Generación: Ficha Preanestésica PDF",
+    "timeMs": 1797334265299,
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797334265299-rv4h",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "timestamp": "2026-12-15T11:30:51.442Z",
+    "type": "download",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "device": "Computadora PC (Windows) 💻",
+    "detail": "Recurso: res-evaluacion-preanestesica (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timeMs": 1797334251442,
+    "id": "evt-1797334251442-5yoc",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "title": "📋 Generación: Ficha Preanestésica PDF",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-15T11:30:51.434Z",
+    "type": "explore",
+    "id": "evt-1797334251434-qm1w",
+    "detail": "Informe preanestésico digital generado",
+    "timeMs": 1797334251434
+  },
+  {
+    "id": "evt-1797334192301-uapg",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "detail": "Recurso: res-evaluacion-preanestesica (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timeMs": 1797334192301,
+    "timestamp": "2026-12-15T11:29:52.301Z",
+    "device": "Computadora PC (Windows) 💻",
+    "type": "download",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "timestamp": "2026-12-15T11:29:52.295Z",
+    "title": "📋 Generación: Ficha Preanestésica PDF",
+    "device": "Computadora PC (Windows) 💻",
+    "type": "explore",
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797334192295-5m6z",
+    "detail": "Informe preanestésico digital generado",
+    "timeMs": 1797334192295
+  },
+  {
+    "timestamp": "2026-12-15T11:29:21.777Z",
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1797334161777-88xo",
+    "type": "download",
+    "timeMs": 1797334161777,
+    "location": "🇻🇪 Venezuela",
+    "detail": "Recurso: res-modulo-preanestesia-consultado (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "title": "📥 Descarga / Consulta de Recurso"
+  },
+  {
+    "id": "evt-1797334161764-9ufs",
+    "timeMs": 1797334161764,
+    "timestamp": "2026-12-15T11:29:21.764Z",
+    "detail": "Un usuario ingresó a evaluar pacientes prequirúrgicos",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📋 Consulta: Módulo Preanestesia",
+    "type": "explore",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-15T11:27:09.824Z",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "id": "evt-1797334029824-qp0x",
+    "timeMs": 1797334029824,
+    "type": "explore",
+    "detail": "Navegación general en el menú principal y módulos"
+  },
+  {
+    "id": "evt-1797333748840-amzu",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "device": "Computadora PC (Windows) 💻",
+    "detail": "Navegación general en el menú principal y módulos",
+    "timestamp": "2026-12-15T11:22:28.840Z",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797333748840,
+    "type": "explore"
+  },
+  {
+    "timeMs": 1797333703876,
+    "timestamp": "2026-12-15T11:21:43.876Z",
+    "detail": "Recurso: res-evaluacion-preanestesica (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "id": "evt-1797333703876-3ndz",
+    "type": "download",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "title": "📋 Generación: Ficha Preanestésica PDF",
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1797333703870-veko",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-15T11:21:43.870Z",
+    "type": "explore",
+    "detail": "Informe preanestésico digital generado",
+    "timeMs": 1797333703870
+  },
+  {
+    "type": "download",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797333533961-5cjs",
+    "device": "Computadora PC (Windows) 💻",
+    "detail": "Recurso: res-modulo-preanestesia-consultado (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timestamp": "2026-12-15T11:18:53.962Z",
+    "timeMs": 1797333533962
+  },
+  {
+    "timeMs": 1797333533950,
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797333533950-lg1q",
+    "detail": "Un usuario ingresó a evaluar pacientes prequirúrgicos",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-15T11:18:53.950Z",
+    "title": "📋 Consulta: Módulo Preanestesia",
+    "type": "explore"
+  },
+  {
+    "timestamp": "2026-12-15T11:17:55.098Z",
+    "type": "download",
+    "detail": "Recurso: 🔬 Revisión de Borrador: Preeclampsia, Eclampsia & Complicaciones (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timeMs": 1797333475098,
+    "title": "📥 Descarga / Consulta de Recurso",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1797333475098-lkab"
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "detail": "Recurso: res-indice-de-shock (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timestamp": "2026-12-15T11:17:44.372Z",
+    "timeMs": 1797333464372,
+    "id": "evt-1797333464372-pfbp",
+    "type": "download",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "timeMs": 1797333464363,
+    "detail": "Evaluación de Índice de Shock & Reanimación",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-15T11:17:44.363Z",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "🧮 Uso: Calculadora Índice de Shock",
+    "type": "explore",
+    "id": "evt-1797333464362-34n4"
+  },
+  {
+    "userPhone": "+584243213440",
+    "isRegistered": true,
+    "id": "evt-user-1797333310626",
+    "timestamp": "2026-10-06T23:28:26.534Z",
+    "userSpecialty": "Médico Especialista en Anestesiología y Reanimación",
+    "timeMs": 1797333310626,
+    "userName": "Dra. Katiusca Rojas",
+    "device": "Dispositivo Web",
+    "detail": "Dr(a). Dra. Katiusca Rojas • Médico Especialista en Anestesiología y Reanimación • 🇻🇪 Venezuela • C.I: +584243213440 • Correo: katiuscarojas.kr@gmail.com • Tel: +584243213440 • Dispositivo: Dispositivo Web • Registro: 6/10/2026, 7:28:26 p. m.",
+    "userRegisteredAt": "2026-10-06T23:28:26.534Z",
+    "userEmail": "katiuscarojas.kr@gmail.com",
+    "userId": "usr_1791329306534_p3eoz",
+    "type": "registration",
+    "title": "👤 ¡NUEVO COLEGA REGISTRADO: Dra. Katiusca Rojas!",
+    "location": "🇻🇪 Venezuela",
+    "userCountry": "🇻🇪 Venezuela"
+  },
+  {
+    "detail": "Navegación general en el menú principal y módulos",
+    "location": "🇻🇪 Venezuela",
+    "type": "explore",
+    "timeMs": 1797333252049,
+    "timestamp": "2026-12-15T11:14:12.049Z",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1797333252049-i0yn"
+  },
+  {
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timestamp": "2026-12-14T22:38:25.809Z",
+    "id": "evt-1797287905809-hmxj",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "type": "explore",
+    "detail": "Navegación general en el menú principal y módulos",
+    "timeMs": 1797287905809
+  },
+  {
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
+    "timestamp": "2026-12-14T22:38:25.737Z",
+    "id": "evt-1797287905737-w26m",
+    "device": "Computadora PC (Windows) 💻",
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "type": "visit",
+    "timeMs": 1797287905737,
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "device": "Smartphone Android 📱",
+    "location": "🇻🇪 Venezuela / Latinoamérica",
+    "timestamp": "2026-12-14T20:26:09.414Z",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timeMs": 1797279969414,
+    "type": "explore",
+    "id": "evt-1797279969414-o8sz",
+    "detail": "Navegación general en el menú principal y módulos"
+  },
+  {
+    "detail": "Un anestesiólogo ingresó a consultar la aplicación (Smartphone Android 📱 • 🇻🇪 Venezuela / Latinoamérica)",
+    "title": "🩺 Sesión Clínica Iniciada",
+    "timestamp": "2026-12-14T20:26:09.326Z",
+    "timeMs": 1797279969326,
+    "id": "evt-1797279969326-a2zc",
+    "location": "🇻🇪 Venezuela / Latinoamérica",
+    "type": "visit",
+    "device": "Smartphone Android 📱"
+  },
+  {
+    "device": "Smartphone Android 📱",
+    "id": "evt-1797274201960-wcds",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timeMs": 1797274201960,
+    "timestamp": "2026-12-14T18:50:01.960Z",
+    "type": "explore",
+    "location": "🇻🇪 Venezuela",
+    "detail": "Navegación general en el menú principal y módulos"
+  },
+  {
+    "id": "evt-1797274201884-dwjm",
+    "timeMs": 1797274201884,
+    "location": "🇻🇪 Venezuela",
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Smartphone Android 📱 • 🇻🇪 Venezuela)",
+    "device": "Smartphone Android 📱",
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
+    "type": "visit",
+    "timestamp": "2026-12-14T18:50:01.884Z"
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "device": "Smartphone Android 📱",
+    "timestamp": "2026-12-14T16:47:40.739Z",
+    "id": "evt-1797266860739-48rl",
+    "type": "visit",
+    "timeMs": 1797266860739,
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Smartphone Android 📱 • 🇻🇪 Venezuela)",
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!"
+  },
+  {
+    "timestamp": "2026-12-14T15:18:37.297Z",
+    "type": "explore",
+    "title": "🧮 Uso: Calculadora de Inducción Anestésica",
+    "device": "Computadora / PC 💻",
+    "detail": "Cálculo de dosis farmacológicas de inducción ajustadas por peso",
+    "id": "evt-1797261517297-vb6e",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797261517297
+  },
+  {
+    "detail": "Navegación general en el menú principal y módulos",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797185184161,
+    "type": "explore",
+    "timestamp": "2026-12-13T18:06:24.161Z",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "id": "evt-1797185184161-y05t",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
     "id": "evt-1797173183770-ar91",
     "type": "explore",
     "title": "🏠 Visita: Pantalla de Inicio",
@@ -70,6 +556,386 @@
     "timeMs": 1797172936415
   },
   {
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timestamp": "2026-12-13T12:40:36.187Z",
+    "detail": "Navegación general en el menú principal y módulos",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797165636187,
+    "type": "explore",
+    "id": "evt-1797165636187-uuvk",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "detail": "Recurso: res-evaluacion-preanestesica (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timeMs": 1797165608400,
+    "type": "download",
+    "id": "evt-1797165608400-iyxu",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "timestamp": "2026-12-13T12:40:08.400Z",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "timeMs": 1797165608387,
+    "timestamp": "2026-12-13T12:40:08.386Z",
+    "detail": "Informe preanestésico digital generado",
+    "type": "explore",
+    "id": "evt-1797165608386-1jmx",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📋 Generación: Ficha Preanestésica PDF",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "timestamp": "2026-12-13T12:39:50.528Z",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "detail": "Recurso: res-evaluacion-preanestesica (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timeMs": 1797165590528,
+    "type": "download",
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797165590528-v2r1",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "timeMs": 1797165590518,
+    "location": "🇻🇪 Venezuela",
+    "detail": "Informe preanestésico digital generado",
+    "type": "explore",
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1797165590518-cu9w",
+    "title": "📋 Generación: Ficha Preanestésica PDF",
+    "timestamp": "2026-12-13T12:39:50.518Z"
+  },
+  {
+    "detail": "Evaluación preoperatoria, ayuno y clasificación ASA",
+    "timeMs": 1797165567312,
+    "type": "explore",
+    "title": "📋 Visita: Módulo Preanestesia",
+    "timestamp": "2026-12-13T12:39:27.312Z",
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1797165567312-98or",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "detail": "Recurso: res-modulo-preanestesia-consultado (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "id": "evt-1797165567300-5nps",
+    "type": "download",
+    "timeMs": 1797165567300,
+    "title": "📥 Descarga / Consulta de Recurso",
+    "timestamp": "2026-12-13T12:39:27.300Z",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797165567289-gps7",
+    "type": "explore",
+    "title": "📋 Consulta: Módulo Preanestesia",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-13T12:39:27.289Z",
+    "detail": "Un usuario ingresó a evaluar pacientes prequirúrgicos",
+    "timeMs": 1797165567289
+  },
+  {
+    "timestamp": "2026-12-13T12:37:57.940Z",
+    "device": "Computadora PC (Windows) 💻",
+    "type": "explore",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797165477940,
+    "id": "evt-1797165477940-584e",
+    "detail": "Navegación general en el menú principal y módulos",
+    "title": "🏠 Visita: Pantalla de Inicio"
+  },
+  {
+    "type": "visit",
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1797165477906-xec0",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797165477906,
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
+    "timestamp": "2026-12-13T12:37:57.906Z"
+  },
+  {
+    "type": "install",
+    "detail": "Un nuevo colega ha instalado exitosamente la app en su Computadora PC (Windows) 💻 (🇻🇪 Venezuela). Total acumulado: 212 instalaciones activas.",
+    "timeMs": 1797164626283,
+    "title": "📲 ¡NUEVA INSTALACIÓN DE ANESTESIAPRO!",
+    "id": "evt-install-1797164626283",
+    "timestamp": "2026-12-13T12:23:46.283Z",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "id": "evt-1797164626188-wnr3",
+    "timeMs": 1797164626188,
+    "type": "explore",
+    "detail": "Navegación general en el menú principal y módulos",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timestamp": "2026-12-13T12:23:46.188Z"
+  },
+  {
+    "timeMs": 1797164626143,
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-13T12:23:46.143Z",
+    "detail": "Un anestesiólogo ingresó a consultar la aplicación (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "🩺 Sesión Clínica Iniciada",
+    "type": "visit",
+    "id": "evt-1797164626143-at48"
+  },
+  {
+    "type": "install",
+    "detail": "¡Un colega instaló AnestesiaPro en su Computadora PC (Windows) 💻 (🇻🇪 Venezuela)! — Total acumulado: 1 instalaciones",
+    "location": "🇻🇪 Venezuela",
+    "title": "🎉 ¡NUEVA INSTALACIÓN CONFIRMADA!",
+    "timestamp": "2026-12-13T12:23:46.133Z",
+    "timeMs": 1797164626133,
+    "id": "evt-1797164626133-0ikc",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "type": "download",
+    "timestamp": "2026-12-12T19:56:40.882Z",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "device": "Computadora / PC 💻",
+    "detail": "Recurso: res-calculadora-induccion (Computadora / PC 💻 • 🇻🇪 Venezuela)",
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797105400882-m4pl",
+    "timeMs": 1797105400883
+  },
+  {
+    "device": "Computadora / PC 💻",
+    "type": "explore",
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797105400880,
+    "timestamp": "2026-12-12T19:56:40.880Z",
+    "detail": "Cálculo de dosis farmacológicas de inducción ajustadas por peso",
+    "id": "evt-1797105400880-phkv",
+    "title": "🧮 Uso: Calculadora de Inducción Anestésica"
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "type": "download",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "id": "evt-1797105370069-szel",
+    "device": "Computadora / PC 💻",
+    "detail": "Recurso: res-modulo-preanestesia-consultado (Computadora / PC 💻 • 🇻🇪 Venezuela)",
+    "timestamp": "2026-12-12T19:56:10.069Z",
+    "timeMs": 1797105370069
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "timeMs": 1797105370039,
+    "detail": "Un usuario ingresó a evaluar pacientes prequirúrgicos",
+    "id": "evt-1797105370039-vx1p",
+    "device": "Computadora / PC 💻",
+    "title": "📋 Consulta: Módulo Preanestesia",
+    "type": "explore",
+    "timestamp": "2026-12-12T19:56:10.039Z"
+  },
+  {
+    "timeMs": 1797078432205,
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1797078432205-6tch",
+    "detail": "Lectura de guías clínicas y protocolos actualizados",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "🎓 Visita: Educación Médica Continua",
+    "timestamp": "2026-12-12T12:27:12.205Z",
+    "type": "explore"
+  },
+  {
+    "timeMs": 1797078422786,
+    "id": "evt-1797078422786-as2o",
+    "detail": "Navegación general en el menú principal y módulos",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-12T12:27:02.786Z",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "location": "🇻🇪 Venezuela",
+    "type": "explore"
+  },
+  {
+    "detail": "Navegación general en el menú principal y módulos",
+    "type": "explore",
+    "timeMs": 1797078418468,
+    "timestamp": "2026-12-12T12:26:58.468Z",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "id": "evt-1797078418467-v59e",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "timeMs": 1797078418423,
+    "timestamp": "2026-12-12T12:26:58.423Z",
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
+    "type": "visit",
+    "id": "evt-1797078418423-8v6k",
+    "location": "🇻🇪 Venezuela"
+  },
+  {
+    "title": "📥 Descarga / Consulta de Recurso",
+    "location": "🇻🇪 Venezuela",
+    "detail": "Recurso: 🔬 Revisión de Borrador: Preeclampsia, Eclampsia & Complicaciones (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "id": "evt-1796942148193-daxs",
+    "timestamp": "2026-12-10T22:35:48.193Z",
+    "timeMs": 1796942148193,
+    "type": "download",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "type": "download",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-10T22:35:32.901Z",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "detail": "Recurso: 🔬 Revisión de Borrador: Preeclampsia, Eclampsia & Complicaciones (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "id": "evt-1796942132901-8w2i",
+    "timeMs": 1796942132901
+  },
+  {
+    "timeMs": 1796942110227,
+    "id": "evt-1796942110227-i201",
+    "type": "download",
+    "timestamp": "2026-12-10T22:35:10.227Z",
+    "detail": "Recurso: 🔬 Revisión de Borrador: Preeclampsia, Eclampsia & Complicaciones (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📥 Descarga / Consulta de Recurso"
+  },
+  {
+    "timeMs": 1796942027932,
+    "timestamp": "2026-12-10T22:33:47.932Z",
+    "detail": "Recurso: 🔬 Revisión de Borrador: Preeclampsia, Eclampsia & Complicaciones (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "id": "evt-1796942027932-5k8t",
+    "type": "download"
+  },
+  {
+    "location": "🇻🇪 Venezuela",
+    "title": "📥 Descarga / Consulta de Recurso",
+    "id": "evt-1796941981493-0iup",
+    "device": "Computadora PC (Windows) 💻",
+    "type": "download",
+    "detail": "Recurso: 🔬 Revisión de Borrador: Preeclampsia, Eclampsia & Complicaciones (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timestamp": "2026-12-10T22:33:01.493Z",
+    "timeMs": 1796941981493
+  },
+  {
+    "detail": "Lectura de guías clínicas y protocolos actualizados",
+    "timestamp": "2026-12-10T22:32:57.154Z",
+    "type": "explore",
+    "location": "🇻🇪 Venezuela",
+    "title": "🎓 Visita: Educación Médica Continua",
+    "timeMs": 1796941977154,
+    "id": "evt-1796941977154-pc5g",
+    "device": "Computadora PC (Windows) 💻"
+  },
+  {
+    "timeMs": 1796941977057,
+    "type": "download",
+    "location": "🇻🇪 Venezuela",
+    "detail": "Recurso: 🔬 Revisión de Borrador: Preeclampsia, Eclampsia & Complicaciones (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "timestamp": "2026-12-10T22:32:57.057Z",
+    "id": "evt-1796941977057-6ko8",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "📥 Descarga / Consulta de Recurso"
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-10T22:32:45.946Z",
+    "id": "evt-1796941965946-3eud",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timeMs": 1796941965946,
+    "type": "explore",
+    "detail": "Navegación general en el menú principal y módulos"
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "type": "explore",
+    "timeMs": 1796941962840,
+    "timestamp": "2026-12-10T22:32:42.840Z",
+    "detail": "Navegación general en el menú principal y módulos",
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1796941962840-3ynp"
+  },
+  {
+    "timeMs": 1796941962792,
+    "id": "evt-1796941962792-rd6n",
+    "type": "visit",
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "location": "🇻🇪 Venezuela",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
+    "timestamp": "2026-12-10T22:32:42.792Z"
+  },
+  {
+    "title": "🎓 Visita: Educación Médica Continua",
+    "device": "Computadora PC (Windows) 💻",
+    "timestamp": "2026-12-06T13:14:25.459Z",
+    "id": "evt-1796562865459-jwju",
+    "detail": "Lectura de guías clínicas y protocolos actualizados",
+    "location": "🇻🇪 Venezuela",
+    "type": "explore",
+    "timeMs": 1796562865459
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1796562861394-waas",
+    "timeMs": 1796562861394,
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timestamp": "2026-12-06T13:14:21.394Z",
+    "location": "🇻🇪 Venezuela",
+    "type": "explore",
+    "detail": "Navegación general en el menú principal y módulos"
+  },
+  {
+    "timeMs": 1796562858265,
+    "type": "explore",
+    "detail": "Navegación general en el menú principal y módulos",
+    "timestamp": "2026-12-06T13:14:18.265Z",
+    "location": "🇻🇪 Venezuela",
+    "id": "evt-1796562858265-01yz",
+    "device": "Computadora PC (Windows) 💻",
+    "title": "🏠 Visita: Pantalla de Inicio"
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "type": "visit",
+    "timestamp": "2026-12-06T13:14:18.212Z",
+    "timeMs": 1796562858212,
+    "id": "evt-1796562858212-43j7",
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "location": "🇻🇪 Venezuela",
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!"
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-12-06T12:58:05.393Z",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timeMs": 1796561885393,
+    "type": "explore",
+    "id": "evt-1796561885393-dnfu",
+    "detail": "Navegación general en el menú principal y módulos"
+  },
+  {
+    "device": "Computadora PC (Windows) 💻",
+    "id": "evt-1796561438489-zrdu",
+    "timestamp": "2026-12-06T12:50:38.489Z",
+    "location": "🇻🇪 Venezuela",
+    "title": "🏠 Visita: Pantalla de Inicio",
+    "timeMs": 1796561438489,
+    "detail": "Navegación general en el menú principal y módulos",
+    "type": "explore"
+  },
+  {
     "id": "evt-1790083207281-wel9",
     "type": "visit",
     "title": "🩺 Sesión Clínica Iniciada",
@@ -80,16 +946,6 @@
     "timeMs": 1790083207281
   },
   {
-    "id": "evt-1790070547769-0lso",
-    "type": "visit",
-    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
-    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
-    "device": "Computadora PC (Windows) 💻",
-    "location": "🇻🇪 Venezuela",
-    "timestamp": "2026-09-22T09:49:07.769Z",
-    "timeMs": 1790070547769
-  },
-  {
     "id": "evt-install-1790070548000",
     "type": "install",
     "title": "📲 ¡NUEVA INSTALACIÓN DE ANESTESIAPRO!",
@@ -98,6 +954,16 @@
     "location": "🇻🇪 Venezuela",
     "timestamp": "2026-09-22T09:49:08.000Z",
     "timeMs": 1790070548000
+  },
+  {
+    "id": "evt-1790070547769-0lso",
+    "type": "visit",
+    "title": "👤 ¡Nuevo Colega Ingresó a la App!",
+    "detail": "Un colega abrió AnestesiaPro por primera vez (Computadora PC (Windows) 💻 • 🇻🇪 Venezuela)",
+    "device": "Computadora PC (Windows) 💻",
+    "location": "🇻🇪 Venezuela",
+    "timestamp": "2026-09-22T09:49:07.769Z",
+    "timeMs": 1790070547769
   },
   {
     "id": "evt-install-1789815235546",
