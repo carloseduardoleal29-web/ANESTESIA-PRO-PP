@@ -51,7 +51,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   }> = [
     { id: 'inicio', label: 'Inicio', icon: Home },
     { id: 'preanestesia', label: 'Preanest.', icon: FileText },
-    { id: 'calculadora', label: lang === 'en' ? 'Induction' : lang === 'pt' ? 'Indução' : 'Inducción', icon: Calculator },
+    { id: 'calculadora', label: lang === 'en' ? 'Induction Calc.' : lang === 'pt' ? 'Calc. Indução' : 'Calculadora de Inducción', icon: Calculator },
     { id: 'viaAerea', label: 'Vía Aérea', icon: Wind }
   ];
 
@@ -117,7 +117,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => handleSelectTab(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 px-1 transition-colors cursor-pointer active:scale-95 ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 px-0.5 transition-colors cursor-pointer active:scale-95 ${
                   active ? 'text-cyan-300' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -125,13 +125,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-b-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]" />
                 )}
                 <span
-                  className={`flex items-center justify-center w-9 h-7 rounded-full transition-colors ${
+                  className={`flex items-center justify-center w-8 h-6 rounded-full transition-colors ${
                     active ? 'bg-cyan-500/15' : 'bg-transparent'
                   }`}
                 >
-                  <Icon className="w-[19px] h-[19px] stroke-[2.2]" />
+                  <Icon className="w-[18px] h-[18px] stroke-[2.2]" />
                 </span>
-                <span className="text-[0.58rem] sm:text-[0.64rem] font-bold leading-none tracking-tight whitespace-nowrap">
+                <span className="text-[0.52rem] sm:text-[0.6rem] font-bold leading-[1.05] tracking-tight text-center line-clamp-2 max-w-[78px]">
                   {tab.label}
                 </span>
               </button>

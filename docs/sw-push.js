@@ -1,5 +1,5 @@
 // Professional Native Push & Instant Cache-First PWA Service Worker for AnestesiaPro
-const CACHE_NAME = 'anestesiapro-pwa-v2026.12.19-cache-first-v18';
+const CACHE_NAME = 'anestesiapro-pwa-v2026.12.19-cache-first-v23';
 let swRateLimitedUntil = 0;
 const CORE_SHELL_URLS = [
   './',

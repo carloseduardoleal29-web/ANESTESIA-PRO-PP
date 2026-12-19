@@ -5743,10 +5743,12 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         description: editDescription.trim() || resourceToEdit.description,
         url: primaryUrl,
         fileDataUrl: primaryBase64 || (primaryUrl.startsWith('data:') ? primaryUrl : ''),
+        cloudImageData: primaryBase64 || (primaryUrl.startsWith('data:') ? primaryUrl : (hasImages ? '' : '')),
         images: hasImages ? cleanImageUrls : [],
         imagesData: cleanBase64List.length > 0 ? cleanBase64List : (hasImages ? cleanImageUrls.filter(u => typeof u === 'string' && u.startsWith('data:')) : []),
         imageCaptions: isMultiSlide ? cleanCaptions : undefined,
         isCarousel: isMultiSlide ? true : (cleanImageUrls.length === 1 ? false : resourceToEdit.isCarousel),
+        hasCarouselSlides: isMultiSlide,
         fileSize: isMultiSlide ? `${cleanImageUrls.length} láminas HD` : resourceToEdit.fileSize,
         category: (isMultiSlide && resourceToEdit.category === 'pdf') ? 'infografia' : resourceToEdit.category,
         photoDeleted: (() => {
@@ -5762,7 +5764,15 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         updatedAt: new Date().toISOString()
       };
 
-      // 1. IMMEDIATELY update local state and IndexedDB (<30ms) - Never frozen!
+      // 1. IMMEDIATELY clear broken-image flags and update local state & IndexedDB (<30ms)
+      if (hasImages || primaryUrl) {
+        setBrokenSingleImages(prev => {
+          if (!prev[resourceToEdit.id]) return prev;
+          const next = { ...prev };
+          delete next[resourceToEdit.id];
+          return next;
+        });
+      }
       setResources(prev => {
         const updated = prev.map(r => r.id === resourceToEdit.id ? updatedPayload : r);
         persistResources(updated);
@@ -5780,10 +5790,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       setEditSlides([]);
 
       // Instant clear feedback toast
-      setToastMessage(isMultiSlide 
-        ? `✅ ¡Carrusel de ${cleanImageUrls.length} láminas guardado y actualizado con éxito!` 
-        : '✅ ¡Recurso y foto actualizados exitosamente!');
-      setTimeout(() => setToastMessage(null), 4000);
+      setToastMessage('⏳ Guardando y respaldando en la nube...');
 
       // 2. Transmit to server (if not static) and always ensure durable Firestore backup
       (async () => {
@@ -5791,12 +5798,13 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         if (!isStaticHostingEnvironment()) {
           try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 5000);
+            const timer = setTimeout(() => controller.abort(), 15000);
             const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceToEdit.id)}`, {
               method: 'PUT',
               headers: {
                 'Content-Type': 'application/json',
-                'x-author-pin': '2534'
+                'x-author-pin': '2534',
+                'x-client-app': 'anestesiapro'
               },
               body: JSON.stringify(updatedPayload),
               signal: controller.signal
@@ -5811,17 +5819,22 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           }
         }
 
-        if (!serverCloudSynced) {
+        let cloudOk = serverCloudSynced;
+        if (!cloudOk) {
           try {
-            const ok = await saveCloudResource(updatedPayload);
-            if (!ok) {
-              setToastMessage('⚠️ Guardado en tu equipo; toca "Sincronizar" para asegurar respaldo en la nube.');
-              setTimeout(() => setToastMessage(null), 5000);
-            }
+            cloudOk = await saveCloudResource(updatedPayload);
           } catch (cloudErr) {
             console.warn('[AnestesiaPro Cloud] Background Cloud Firestore note:', cloudErr);
           }
         }
+        setToastMessage(
+          cloudOk
+            ? (isMultiSlide
+                ? `✅ ¡Carrusel de ${cleanImageUrls.length} láminas respaldado en la nube!`
+                : '✅ ¡Recurso y foto respaldados permanentemente en la nube!')
+            : '⚠️ Guardado en tu equipo; toca "Sincronizar" con buena conexión para asegurar respaldo.'
+        );
+        setTimeout(() => setToastMessage(null), 5000);
       })();
     } catch (err) {
       console.error('Error updating resource photo/carousel:', err);
@@ -5932,16 +5945,21 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       }
 
       const existingDurable = (Array.isArray(target.images) ? target.images : []).filter(u => isDurableClinicalImageUrl(u));
+      const existingDurableData = (Array.isArray(target.imagesData) ? target.imagesData : []).filter(u => typeof u === 'string' && u.startsWith('data:image/'));
       const combinedRaw = filesArray.length > 1 
         ? uploadedUrls 
         : [...(existingDurable.length > 0 ? existingDurable : (isDurableClinicalImageUrl(target.url) ? [target.url] : [])), ...uploadedUrls];
       const combinedImages = deduplicateCarouselSlides(combinedRaw);
-      const cleanBase64s = deduplicateCarouselSlides(rawBase64s);
+      const combinedBase64Raw = filesArray.length > 1
+        ? rawBase64s
+        : [...existingDurableData, ...rawBase64s];
+      const cleanBase64s = deduplicateCarouselSlides(combinedBase64Raw);
 
       const updatedPayload: EducationalResource = {
         ...target,
         url: combinedImages[0] || uploadedUrls[0],
         fileDataUrl: cleanBase64s[0] || target.fileDataUrl,
+        cloudImageData: cleanBase64s[0] || combinedImages[0] || uploadedUrls[0],
         images: combinedImages,
         imagesData: cleanBase64s.length > 0 ? cleanBase64s : target.imagesData,
         isCarousel: combinedImages.length > 1,
@@ -6301,10 +6319,12 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             const MAX_CLOUD_DATA_URL_CHARS = 290000;
             let compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
             const steps: Array<{ dim: number; q: number }> = [
-              { dim: 1280, q: 0.70 },
+              { dim: 1280, q: 0.72 },
               { dim: 1080, q: 0.64 },
               { dim: 960, q: 0.56 },
-              { dim: 820, q: 0.48 }
+              { dim: 820, q: 0.48 },
+              { dim: 720, q: 0.42 },
+              { dim: 640, q: 0.36 }
             ];
             for (const step of steps) {
               if (compressedDataUrl.length <= MAX_CLOUD_DATA_URL_CHARS) break;
@@ -8572,17 +8592,24 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                               </div>
                             ) : (
                               <div 
-                                className="rounded-2xl overflow-hidden border border-slate-800 h-60 sm:h-64 relative group/img cursor-pointer bg-slate-900 shadow-sm hover:shadow-md hover:border-cyan-400 transition-all flex items-center justify-center"
+                                className="rounded-2xl overflow-hidden border border-slate-700/80 aspect-[4/3] sm:aspect-[16/10] min-h-[220px] max-h-[360px] w-full relative group/img cursor-pointer bg-slate-950 shadow-sm hover:shadow-md hover:border-cyan-400 transition-all flex items-center justify-center"
                                 onClick={() => {
                                   setCarouselSlideIndex(0);
                                   openResourceModal(res);
                                 }}
                               >
+                                <img
+                                  src={cardPhoto}
+                                  alt=""
+                                  aria-hidden="true"
+                                  className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-30 scale-110 pointer-events-none select-none"
+                                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                />
                                 <img 
                                   src={cardPhoto} 
                                   alt={res.title} 
                                   referrerPolicy="no-referrer"
-                                  className="relative z-10 w-full h-full object-contain p-1 bg-transparent group-hover/img:scale-[1.01] transition-transform duration-300"
+                                  className="relative z-10 w-full h-full object-contain p-1.5 bg-transparent drop-shadow-lg group-hover/img:scale-[1.01] transition-transform duration-300"
                                   onError={(e) => {
                                     const imgEl = e.currentTarget;
                                     if (!imgEl.dataset.fbTried) {
@@ -11226,11 +11253,19 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                 {editSlides.length > 0 ? (
                   <div className="space-y-3">
                     <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-inner group">
-                      <div className="w-full h-56 flex items-center justify-center p-2">
+                      <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] min-h-[190px] max-h-[280px] flex items-center justify-center p-1.5 overflow-hidden">
+                        {editSlides[activeEditSlideIndex]?.url && (
+                          <img
+                            src={editSlides[activeEditSlideIndex]?.url}
+                            alt=""
+                            aria-hidden="true"
+                            className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-30 scale-110 pointer-events-none"
+                          />
+                        )}
                         <img
                           src={editSlides[activeEditSlideIndex]?.url}
                           alt={`Lámina ${activeEditSlideIndex + 1}`}
-                          className="max-w-full max-h-full object-contain rounded-lg"
+                          className="relative z-10 max-w-full max-h-full object-contain rounded-lg drop-shadow-lg"
                         />
                       </div>
 

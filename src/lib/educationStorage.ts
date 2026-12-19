@@ -1033,11 +1033,10 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
     apiValue.resources.length > 0
   );
 
-  if (!apiHasResources) {
-    // On static hosts (GitHub Pages, Vercel, Cloudflare), load static JSON AND Firestore in parallel
-    // so Firestore carousel slides and media hydrate cleanly while static JSON provides instant catalog!
+  if (!apiHasResources || forceCloud) {
+    // Load static JSON (when API has no catalog) AND Firestore (bounded by 30m cache & quota guard)
     const [statRes, cloudRes] = await Promise.all([
-      withTimeout(fetchStatic(), 3500, null),
+      apiHasResources ? Promise.resolve(null) : withTimeout(fetchStatic(), 3500, null),
       withTimeout(fetchCloud(), 4500, null)
     ]);
     staticValue = statRes;
@@ -1086,25 +1085,41 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
               ? false
               : Boolean(existing.photoDeleted && sanitized.photoDeleted);
 
-            const resolvedUrl = (() => {
-              if (isDurableClinicalImageUrl(existing.url)) return existing.url;
-              if (typeof existing.url === 'string' && existing.url.startsWith('https://')) return existing.url;
-              if (isDurableClinicalImageUrl(sanitized.url)) return sanitized.url;
-              if (typeof sanitized.url === 'string' && sanitized.url.startsWith('https://')) return sanitized.url;
-              if (resolvedImages.length > 0 && isDurableClinicalImageUrl(resolvedImages[0])) return resolvedImages[0];
-              return sanitized.url || existing.url || (resolvedImages[0] || '');
-            })();
+            const existingTs = existing.updatedAt ? Date.parse(existing.updatedAt) || 0 : 0;
+            const sanitizedTs = sanitized.updatedAt ? Date.parse(sanitized.updatedAt) || 0 : 0;
+            const incomingIsNewer = sanitizedTs > existingTs && (hasValidMergedMedia || Boolean(sanitized.photoDeleted));
+
+            const winner = incomingIsNewer ? sanitized : existing;
+            const fallback = incomingIsNewer ? existing : sanitized;
+
+            const preferredImages = incomingIsNewer
+              ? (sanitizedDurable.length > 0 ? sanitizedDurable : (sanitizedImages.length > 0 ? sanitizedImages : resolvedImages))
+              : resolvedImages;
+
+            const resolvedUrl = incomingIsNewer
+              ? (isDurableClinicalImageUrl(sanitized.url) ? sanitized.url
+                : (typeof sanitized.url === 'string' && sanitized.url.startsWith('https://')) ? sanitized.url
+                : (preferredImages.length > 0 && isDurableClinicalImageUrl(preferredImages[0])) ? preferredImages[0]
+                : (isDurableClinicalImageUrl(existing.url) ? existing.url : (sanitized.url || existing.url || '')))
+              : (() => {
+                if (isDurableClinicalImageUrl(existing.url)) return existing.url;
+                if (typeof existing.url === 'string' && existing.url.startsWith('https://')) return existing.url;
+                if (isDurableClinicalImageUrl(sanitized.url)) return sanitized.url;
+                if (typeof sanitized.url === 'string' && sanitized.url.startsWith('https://')) return sanitized.url;
+                if (resolvedImages.length > 0 && isDurableClinicalImageUrl(resolvedImages[0])) return resolvedImages[0];
+                return sanitized.url || existing.url || (resolvedImages[0] || '');
+              })();
 
             mergedMap.set(sanitized.id, {
-              ...sanitized,
-              ...existing,
+              ...fallback,
+              ...winner,
               url: resolvedUrl,
-              images: resolvedImages,
-              imagesData: (existing.imagesData && existing.imagesData.length > 0) ? existing.imagesData : sanitized.imagesData,
+              images: preferredImages,
+              imagesData: (winner.imagesData && winner.imagesData.length > 0) ? winner.imagesData : fallback.imagesData,
               imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
-              isCarousel: Boolean(sanitized.isCarousel || existing.isCarousel || resolvedImages.length > 1),
-              hasCarouselSlides: Boolean(sanitized.hasCarouselSlides || existing.hasCarouselSlides),
-              fileDataUrl: existing.fileDataUrl || sanitized.fileDataUrl,
+              isCarousel: Boolean(preferredImages.length > 1 || (incomingIsNewer ? sanitized.isCarousel : (sanitized.isCarousel || existing.isCarousel))),
+              hasCarouselSlides: Boolean(sanitized.hasCarouselSlides || existing.hasCarouselSlides || preferredImages.length > 1),
+              fileDataUrl: winner.fileDataUrl || fallback.fileDataUrl,
               photoDeleted: resolvedPhotoDeleted
             });
           }

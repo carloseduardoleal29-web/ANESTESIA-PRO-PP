@@ -1,3 +1,3 @@
 // Central client build version identifier synchronized with /api/app-version
-export const APP_BUILD_VERSION = '2026.12.19-anti-429-v18';
+export const APP_BUILD_VERSION = '2026.12.19-greeting-calc-v23';
 

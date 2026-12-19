@@ -119,14 +119,14 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
       onClick={onOpen}
     >
       {/* Main Image Viewport - Designed specifically so plates/slides are viewed 100% complete without cropping */}
-      <div className="relative h-60 sm:h-64 w-full overflow-hidden bg-slate-950 flex items-center justify-center cursor-pointer">
+      <div className="relative aspect-[4/3] sm:aspect-[16/10] min-h-[220px] max-h-[360px] w-full overflow-hidden bg-slate-950 flex items-center justify-center cursor-pointer">
         {/* Ambient blurred backdrop for letterboxed plates */}
         {currentImg && !isCurrentBroken && (
           <img
             src={currentImg}
             alt=""
             aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover blur-xl opacity-25 scale-110 pointer-events-none"
+            className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-30 scale-110 pointer-events-none select-none"
             onError={(e) => { e.currentTarget.style.display = 'none'; }}
           />
         )}
@@ -144,7 +144,7 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
             key={`${resource.id}-${safeIndex}`}
             src={currentImg} 
             alt={`Lámina ${safeIndex + 1} - ${resource.title}`} 
-            className={`relative z-10 w-full h-full ${fitMode === 'contain' ? 'object-contain p-1' : 'object-cover'} transition-transform duration-300 group-hover/carousel:scale-[1.01]`} 
+            className={`relative z-10 w-full h-full ${fitMode === 'contain' ? 'object-contain p-1.5 drop-shadow-lg' : 'object-cover'} transition-transform duration-300 group-hover/carousel:scale-[1.01]`} 
             loading="eager"
             referrerPolicy="no-referrer"
             onError={(e) => {

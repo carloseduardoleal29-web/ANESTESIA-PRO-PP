@@ -710,8 +710,8 @@ async function startServer() {
     const msg = String(err?.message || err || "").toLowerCase();
     const code = String(err?.code || "").toLowerCase();
     if (msg.includes("quota") || msg.includes("resource-exhausted") || code.includes("resource-exhausted")) {
-      firestoreQuotaBackoffUntil = Date.now() + 15 * 60 * 1000;
-      console.warn(`[AnestesiaPro Server] Firestore quota reached during ${context}; pausing cloud ops for 15 min and serving local persistent store.`);
+      firestoreQuotaBackoffUntil = Date.now() + 2 * 60 * 60 * 1000;
+      console.warn(`[AnestesiaPro Server] Firestore quota reached during ${context}; pausing cloud ops for 2h and serving local persistent store.`);
     } else {
       console.warn(`[AnestesiaPro Server] Firestore notice (${context}):`, err?.message || err);
     }
@@ -1019,32 +1019,10 @@ async function startServer() {
         const deletedIds = getDeletedIds();
         const filtered = rawList.filter(item => item && item.id && (!deletedIds.includes(item.id) || PROTECTED_RESOURCE_IDS.has(item.id)));
 
-        // Hydrate carousel slides when parent doc has <= 1 slide (media_chunks are loaded on demand via /:id/media)
-        const hydratedList = await Promise.all(
-          filtered.map(async (item) => {
-            let hydrated = { ...item };
-            try {
-              if (item.hasCarouselSlides && (!Array.isArray(item.images) || item.images.length <= 1)) {
-                const slidesPromise = loadBackendCarouselSlides(item.id);
-                const timeoutP = new Promise<null>(r => setTimeout(() => r(null), 2000));
-                const slidesData = await Promise.race([slidesPromise, timeoutP]);
-                if (slidesData && slidesData.images.length > 0) {
-                  hydrated.images = slidesData.images;
-                  if (slidesData.imagesData.length > 0) hydrated.imagesData = slidesData.imagesData;
-                  if (slidesData.captions.length > 0) hydrated.imageCaptions = slidesData.captions;
-                  if (!hydrated.url && slidesData.images[0]) hydrated.url = slidesData.images[0];
-                }
-              }
-            } catch (hErr) {
-              console.warn(`[AnestesiaPro Server] Notice hydrating resource ${item.id}:`, hErr);
-            }
-            return hydrated;
-          })
-        );
-
-        cachedFirestoreResources = hydratedList;
+        // Keep list fetch lightweight to preserve daily Firestore read quota; carousel slides hydrate on demand when opened.
+        cachedFirestoreResources = filtered;
         lastFirestoreFetchTime = now;
-        return hydratedList;
+        return filtered;
       };
 
       const timeoutLimit = new Promise<any[]>((resolve) =>
@@ -5682,7 +5660,7 @@ ${chunk.text}
   // ==========================================
   // APP BUILD VERSION & INSTANT ROLLOUT CHECK
   // ==========================================
-  const APP_BUILD_VERSION = "2026.12.19-anti-429-v18";
+  const APP_BUILD_VERSION = "2026.12.19-greeting-calc-v23";
   app.get("/api/app-version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");

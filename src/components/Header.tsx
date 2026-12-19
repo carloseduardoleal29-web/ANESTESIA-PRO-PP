@@ -924,7 +924,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 <h1 className="text-base md:text-2xl font-extrabold tracking-tight text-white flex items-center gap-1 truncate">
                   Anestesia<span className="text-cyan-300">Pro</span>
                 </h1>
-                <span className="bg-cyan-500/20 text-cyan-300 text-[9px] md:text-[10px] font-bold px-1.5 md:px-2 py-0.5 rounded-full border border-cyan-400/30 uppercase tracking-wider flex items-center gap-1 shrink-0">
+                <span className="hidden sm:flex bg-cyan-500/20 text-cyan-300 text-[9px] md:text-[10px] font-bold px-1.5 md:px-2 py-0.5 rounded-full border border-cyan-400/30 uppercase tracking-wider items-center gap-1 shrink-0">
                   <span className="hidden md:flex relative h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-300"></span>
@@ -1023,11 +1023,11 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     onClick={() => {
                       window.dispatchEvent(new CustomEvent('anestesiapro_open_user_registration'));
                     }}
-                    className="min-h-[36px] min-w-[36px] md:min-h-[40px] flex items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs px-2 md:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-amber-300 active:scale-95"
+                    className="min-h-[36px] min-w-[36px] md:min-h-[40px] flex items-center justify-center gap-1 md:gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-[11px] md:text-xs px-2 md:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-amber-300 active:scale-95 max-w-[148px] sm:max-w-none"
                     title={fullGreeting}
                   >
-                    <span className="text-sm md:text-base leading-none">👨‍⚕️</span>
-                    <span className="hidden md:inline font-black tracking-tight">{fullGreeting}</span>
+                    <span className="text-sm md:text-base leading-none shrink-0">👨‍⚕️</span>
+                    <span className="font-black tracking-tight truncate">{fullGreeting}</span>
                   </button>
                 );
               })()}
