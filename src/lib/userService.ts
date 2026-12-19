@@ -1,5 +1,5 @@
 import { DoctorUser } from '../types/user';
-import { db } from './firebase';
+import { db, withFirestoreTimeout } from './firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { resolveAppUrl } from './statsService';
 import { resolveAssetUrl } from './logoData';
@@ -9,8 +9,40 @@ import { getRegisteredUsersList } from './userRegistrationService';
 const LOCAL_STORAGE_KEY = 'anestesiapro_doctor_user';
 const BACKUP_USERS_URL = 'registered_users.json';
 const USERS_COLLECTION = 'registered_users';
+const USER_QUOTA_UNTIL_KEY = 'anestesiapro_fb_user_quota_until_v1';
+const LAST_DOC_SIG_KEY = 'anestesiapro_last_doctor_svc_sig_v1';
 
-let clientUserSvcQuotaUntil = 0;
+function readPersistedQuotaUntil(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const v = Number(localStorage.getItem(USER_QUOTA_UNTIL_KEY) || '0');
+    return Number.isFinite(v) ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+let clientUserSvcQuotaUntil = readPersistedQuotaUntil();
+
+function markUserSvcQuotaExceeded(): void {
+  clientUserSvcQuotaUntil = Date.now() + 60 * 60 * 1000;
+  if (typeof window !== 'undefined') {
+    try { localStorage.setItem(USER_QUOTA_UNTIL_KEY, String(clientUserSvcQuotaUntil)); } catch {}
+  }
+}
+
+function getDoctorSignature(u: DoctorUser): string {
+  return [
+    u.id || '',
+    u.fullName || '',
+    u.email || '',
+    u.idNumber || '',
+    u.phone || '',
+    u.specialty || '',
+    u.country || '',
+    u.elitePlan?.status || ''
+  ].join('|');
+}
 
 function isQuotaErr(e: any): boolean {
   const msg = String(e?.message || e?.code || '').toLowerCase();
@@ -89,38 +121,59 @@ export async function verifyCloudUserByEmail(email: string): Promise<DoctorUser 
 
 export async function syncDoctorToFirestore(user: DoctorUser): Promise<void> {
   const userId = user.id || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  let serverFirestoreSaved = false;
+  const normalizedUser: DoctorUser = { ...user, id: userId };
+  saveLocalActiveDoctor(normalizedUser);
 
-  if (!isStaticHostingEnvironment()) {
-    try {
-      const res = await fetch(resolveAppUrl('/api/users/register'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...user, id: userId })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.firestorePersisted) {
-          serverFirestoreSaved = true;
+  const sig = getDoctorSignature(normalizedUser);
+  try {
+    if (localStorage.getItem(LAST_DOC_SIG_KEY) === sig) return;
+  } catch {}
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+  // Dispatch server + Firestore sync strictly in background with short timeouts
+  (async () => {
+    let serverFirestoreSaved = false;
+    if (!isStaticHostingEnvironment()) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 3500);
+        const res = await fetch(resolveAppUrl('/api/users/register'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(normalizedUser),
+          signal: controller.signal
+        });
+        clearTimeout(t);
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.firestorePersisted) serverFirestoreSaved = true;
         }
-      }
-    } catch {}
-  }
-
-  if (!serverFirestoreSaved && db && Date.now() >= clientUserSvcQuotaUntil) {
-    try {
-      const payload = stripHeavyFieldsForFirestore({
-        ...user,
-        id: userId,
-        medicalId: user.idNumber || 'No especificado',
-        updatedAt: new Date().toISOString()
-      } as any);
-      await setDoc(doc(db, USERS_COLLECTION, userId), payload, { merge: true });
-    } catch (e) {
-      if (isQuotaErr(e)) clientUserSvcQuotaUntil = Date.now() + 15 * 60 * 1000;
-      console.warn('Could not sync user to Firestore:', e);
+      } catch {}
     }
-  }
+
+    if (!serverFirestoreSaved && db && Date.now() >= Math.max(clientUserSvcQuotaUntil, readPersistedQuotaUntil())) {
+      try {
+        const payload = stripHeavyFieldsForFirestore({
+          ...normalizedUser,
+          medicalId: normalizedUser.idNumber || 'No especificado',
+          updatedAt: new Date().toISOString()
+        } as any);
+        const ok = await withFirestoreTimeout(
+          setDoc(doc(db, USERS_COLLECTION, userId), payload, { merge: true }).then(() => true),
+          2500,
+          false
+        );
+        if (ok) {
+          try { localStorage.setItem(LAST_DOC_SIG_KEY, sig); } catch {}
+        }
+      } catch (e) {
+        if (isQuotaErr(e)) markUserSvcQuotaExceeded();
+        console.warn('Could not sync user to Firestore:', e);
+      }
+    } else if (serverFirestoreSaved) {
+      try { localStorage.setItem(LAST_DOC_SIG_KEY, sig); } catch {}
+    }
+  })().catch(() => {});
 }
 
 export async function autoRescueFromLocalStorage(): Promise<DoctorUser | null> {
@@ -153,41 +206,55 @@ export async function registerDoctorInCloud(user: DoctorUser): Promise<DoctorUse
 
   saveLocalActiveDoctor(completeUser);
 
-  let serverFirestoreSaved = false;
-  if (!isStaticHostingEnvironment()) {
-    try {
-      const res = await fetch(resolveAppUrl('/api/users/register'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(completeUser)
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.user) {
-          saveLocalActiveDoctor(data.user);
+  // Sync to Express + Firestore in background with short timeouts so UI never blocks
+  (async () => {
+    let serverFirestoreSaved = false;
+    if (!isStaticHostingEnvironment()) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 3500);
+        const res = await fetch(resolveAppUrl('/api/users/register'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(completeUser),
+          signal: controller.signal
+        });
+        clearTimeout(t);
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.user) {
+            saveLocalActiveDoctor(data.user);
+          }
+          if (data?.firestorePersisted) {
+            serverFirestoreSaved = true;
+          }
         }
-        if (data?.firestorePersisted) {
-          serverFirestoreSaved = true;
-        }
+      } catch (e) {
+        console.warn('Server register fallback:', e);
       }
-    } catch (e) {
-      console.warn('Server register fallback:', e);
     }
-  }
 
-  if (!serverFirestoreSaved && db && Date.now() >= clientUserSvcQuotaUntil) {
-    try {
-      const payload = stripHeavyFieldsForFirestore({
-        ...completeUser,
-        medicalId: completeUser.idNumber || 'No especificado',
-        updatedAt: new Date().toISOString()
-      } as any);
-      await setDoc(doc(db, USERS_COLLECTION, userId), payload, { merge: true });
-    } catch (e) {
-      if (isQuotaErr(e)) clientUserSvcQuotaUntil = Date.now() + 15 * 60 * 1000;
-      console.warn('Register doctor Firestore write fallback:', e);
+    if (!serverFirestoreSaved && db && Date.now() >= Math.max(clientUserSvcQuotaUntil, readPersistedQuotaUntil())) {
+      try {
+        const payload = stripHeavyFieldsForFirestore({
+          ...completeUser,
+          medicalId: completeUser.idNumber || 'No especificado',
+          updatedAt: new Date().toISOString()
+        } as any);
+        const ok = await withFirestoreTimeout(
+          setDoc(doc(db, USERS_COLLECTION, userId), payload, { merge: true }).then(() => true),
+          2500,
+          false
+        );
+        if (ok) {
+          try { localStorage.setItem(LAST_DOC_SIG_KEY, getDoctorSignature(completeUser)); } catch {}
+        }
+      } catch (e) {
+        if (isQuotaErr(e)) markUserSvcQuotaExceeded();
+        console.warn('Register doctor Firestore write fallback:', e);
+      }
     }
-  }
+  })().catch(() => {});
 
   return completeUser;
 }

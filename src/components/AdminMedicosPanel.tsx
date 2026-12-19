@@ -4,7 +4,7 @@ import {
   Users, Search, ShieldCheck, RefreshCw, X, FileSpreadsheet, FileJson,
   Globe, Mail, Phone, Calendar, Smartphone, Trash2, CheckCircle2,
   Stethoscope, Building2, Sparkles, Star, Eye, Zap, Bell, Crown,
-  Cloud, MessageCircle, ChevronDown, SlidersHorizontal, CreditCard
+  Cloud, MessageCircle, ChevronDown, SlidersHorizontal, CreditCard, Upload
 } from 'lucide-react';
 import {
   RegisteredUser,
@@ -17,6 +17,7 @@ import {
   deleteAdminUser,
   exportUsersToCSV,
   exportUsersToJSON,
+  importUsersFromJsonBackup,
   getWelcomeWhatsAppUrl,
   normalizePhoneForWhatsApp,
   isCarlosAdminUser
@@ -172,7 +173,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
     const cached = getCachedRealRegisteredUsers();
     if (cached.length > 0) setMedicos(cached);
     setInitialFetching(cached.length <= 1);
-    loadAndSyncDoctors(false, true);
+    loadAndSyncDoctors(false, cached.length <= 1);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -627,6 +628,38 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
             <Eye className="w-3.5 h-3.5" />
             <span>Probar Banner de Registro</span>
           </button>
+          <label
+            htmlFor="admin-medicos-import-json"
+            className="px-3 py-2 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 text-emerald-200 border border-emerald-500/40 font-bold flex items-center gap-1.5 cursor-pointer"
+            title="Importar respaldo JSON exportado desde la PC u otro dispositivo"
+          >
+            <Upload className="w-3.5 h-3.5 text-emerald-300" />
+            <span>Importar JSON</span>
+            <input
+              id="admin-medicos-import-json"
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  try {
+                    const text = String(reader.result || '');
+                    const res = importUsersFromJsonBackup(text);
+                    setMedicos(res.users);
+                    setStatsSummary(res.stats);
+                    showToast('ok', `Respaldo importado: ${res.importedCount} perfiles cargados (${res.users.length} en total).`);
+                  } catch (err: any) {
+                    showToast('err', err?.message || 'Archivo JSON inválido.');
+                  }
+                };
+                reader.readAsText(file);
+                e.target.value = '';
+              }}
+            />
+          </label>
           <button
             type="button"
             onClick={() => filteredMedicos.length > 0 && exportUsersToCSV(filteredMedicos)}

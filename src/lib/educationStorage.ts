@@ -127,11 +127,10 @@ export function isEphemeralUploadUrl(url: unknown): boolean {
   return /^\/uploads\/(\d{10,}_|media_|edu_)/.test(trimmed);
 }
 
-export function isDurableClinicalImageUrl(url: unknown): url is string {
-  return isVerifiedClinicalImageUrl(url) && !isEphemeralUploadUrl(url);
-}
-
-export function isVerifiedClinicalImageUrl(url: unknown): url is string {
+/**
+ * Returns true ONLY for URLs that actually resolve to an image asset (never HTML article links).
+ */
+export function isRenderableImageUrl(url: unknown): url is string {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
@@ -145,11 +144,37 @@ export function isVerifiedClinicalImageUrl(url: unknown): url is string {
     return false;
   }
   if (VERIFIED_ROOT_SVGS.has(trimmed)) return true;
-  if (trimmed.startsWith('/images/') && trimmed.endsWith('.svg')) return true;
+  if (trimmed.startsWith('/images/') || trimmed.startsWith('/uploads/')) return true;
+  if (trimmed.startsWith('data:image/') || trimmed.startsWith('blob:')) return true;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    const cleanPath = trimmed.split(/[?#]/)[0].toLowerCase();
+    if (/\.(jpg|jpeg|png|webp|gif|svg|avif|bmp)$/i.test(cleanPath)) return true;
+    if (
+      trimmed.includes('firebasestorage.googleapis.com') ||
+      trimmed.includes('storage.googleapis.com') ||
+      trimmed.includes('googleusercontent.com') ||
+      trimmed.includes('/wp-content/uploads/') ||
+      trimmed.includes('cloudinary.com') ||
+      trimmed.includes('imgur.com') ||
+      trimmed.includes('alt=media')
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+export function isDurableClinicalImageUrl(url: unknown): url is string {
+  return isRenderableImageUrl(url) && !isEphemeralUploadUrl(url);
+}
+
+export function isVerifiedClinicalImageUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (isRenderableImageUrl(trimmed)) return true;
   return (
-    trimmed.startsWith('/uploads/') ||
-    trimmed.startsWith('data:image/') ||
-    trimmed.startsWith('blob:') ||
     trimmed.startsWith('http://') ||
     trimmed.startsWith('https://')
   );
@@ -380,6 +405,9 @@ export async function persistResources(resources: any[]): Promise<boolean> {
   try {
     const lightweight = createLightweightCatalog(resources);
     localStorage.setItem(PRIMARY_LOCAL_KEY, JSON.stringify(lightweight));
+    if (resources.length > 0) {
+      localStorage.setItem('anestesiapro_edu_has_local_catalog', 'true');
+    }
     
     // Clean up bloated legacy keys to guarantee maximal free space in localStorage
     for (const key of LEGACY_KEYS) {
@@ -662,8 +690,10 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
         const hasServerImages = Array.isArray(item.images) && item.images.length > 0;
         const hasServerUrl = Boolean(item.url && item.url.trim() !== '');
         const existingHasVerifiedMedia = Boolean(
-          (Array.isArray(existing.images) && existing.images.length > 0) ||
-          (existing.url && isVerifiedClinicalImageUrl(existing.url))
+          (Array.isArray(existing.images) && existing.images.some((u: any) => isRenderableImageUrl(u))) ||
+          (existing.url && isRenderableImageUrl(existing.url)) ||
+          (existing.cloudImageData && isRenderableImageUrl(existing.cloudImageData)) ||
+          (existing.fileDataUrl && typeof existing.fileDataUrl === 'string' && existing.fileDataUrl.startsWith('data:image/'))
         );
         const isProtectedWithMedia = protectedSet.has(item.id) && existingHasVerifiedMedia;
         const isPhotoDeleted = isProtectedWithMedia ? false : Boolean(item.photoDeleted);
@@ -842,10 +872,11 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
   const hasCloudInline = typeof resource.cloudImageData === 'string' && resource.cloudImageData.startsWith('data:image/');
 
   if (hasCloudInline && !hasInlineData && !resource.isCarousel) {
+    const shouldReplaceUrl = !resource.url || isEphemeralUploadUrl(resource.url);
     resource = {
       ...resource,
       fileDataUrl: resource.cloudImageData,
-      url: resource.url || resource.cloudImageData
+      url: shouldReplaceUrl ? resource.cloudImageData : resource.url
     };
   }
 
@@ -915,7 +946,7 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
 
   // Direct Firestore carousel_slides fallback (also when /uploads/ slides 404 on static hosts)
   if (needsCarouselRecovery) {
-    const slidesData = await loadCarouselSlides(resource.id).catch(() => null);
+    const slidesData = await loadCarouselSlides(resource.id, resource.carouselSlidesCount).catch(() => null);
     if (slidesData && (slidesData.images.length > 0 || slidesData.imagesData.length > 0)) {
       const resolvedSlides = slidesData.images.length > 0 ? slidesData.images : slidesData.imagesData;
       return {
@@ -928,10 +959,10 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
     }
   }
 
-  // Direct Firestore chunk fallback (also recover missing single infographics/photos/reels whose /uploads/ file 404s)
+  // Direct Firestore chunk fallback (only when resource declares chunks or had an ephemeral /uploads/ URL; bounded by session cache)
   const shouldTryChunks = Boolean(
     resource.hasMediaChunks ||
-    (!hasInlineData && !diskFileExists && (isUploadsUrl || !resource.url || resource.category === 'infografia' || resource.category === 'foto' || resource.category === 'reel'))
+    (!hasInlineData && !diskFileExists && (isUploadsUrl || !resource.url || resource.category === 'reel'))
   );
   if (shouldTryChunks) {
     const fullMedia = await loadMediaChunks(resource.id).catch(() => null);
@@ -948,10 +979,16 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
   return resource;
 }
 
-export async function fetchServerResources(forceCloud = false): Promise<{ resources: any[]; deletedIds: string[] }> {
+export async function fetchServerResources(forceCloud = false): Promise<{ resources: any[]; deletedIds: string[]; unchanged?: boolean }> {
   const mergedMap = new Map<string, any>();
   const combinedDeleted = new Set<string>();
   const isStaticHost = isStaticHostingEnvironment();
+  let cloudUnchanged = false;
+
+  const hasLocalCatalog = typeof window !== 'undefined' && Boolean(
+    localStorage.getItem('anestesiapro_edu_has_local_catalog') === 'true' ||
+    localStorage.getItem(PRIMARY_LOCAL_KEY)
+  );
 
   const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
     Promise.race([
@@ -981,10 +1018,10 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
     return null;
   };
 
-  // Strategy 2: Direct Cloud Firestore with timeout safeguard (uses 30m internal cache unless forceCloud)
-  const fetchCloud = async (): Promise<{ resources: CloudResourceRecord[]; deletedIds: string[] } | null> => {
+  // Strategy 2: Direct Cloud Firestore with 1-unit manifest gate & persistent cache
+  const fetchCloud = async (): Promise<{ resources: CloudResourceRecord[]; deletedIds: string[]; unchanged?: boolean } | null> => {
     try {
-      return await getCloudResources(forceCloud);
+      return await getCloudResources(forceCloud, hasLocalCatalog);
     } catch (cloudErr) {
       console.warn('[EducationStorage] Cloud Firestore fetch note:', cloudErr);
       return null;
@@ -1022,7 +1059,7 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
 
   let apiValue: { resources: any[]; deletedIds?: string[] } | null = null;
   let staticValue: { resources?: any[]; deletedIds?: string[] } | null = null;
-  let cloudFallback: { resources: CloudResourceRecord[]; deletedIds: string[] } | null = null;
+  let cloudFallback: { resources: CloudResourceRecord[]; deletedIds: string[]; unchanged?: boolean } | null = null;
 
   if (!isStaticHost) {
     apiValue = await withTimeout(fetchApi(), forceCloud ? 5000 : 3500, null);
@@ -1033,14 +1070,17 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
     apiValue.resources.length > 0
   );
 
-  if (!apiHasResources || forceCloud) {
-    // Load static JSON (when API has no catalog) AND Firestore (bounded by 30m cache & quota guard)
+  // On Express hosts where API already served the catalog, NEVER double-query Firestore from the client!
+  if (isStaticHost || !apiHasResources) {
     const [statRes, cloudRes] = await Promise.all([
       apiHasResources ? Promise.resolve(null) : withTimeout(fetchStatic(), 3500, null),
       withTimeout(fetchCloud(), 4500, null)
     ]);
     staticValue = statRes;
     cloudFallback = cloudRes;
+    if (cloudRes?.unchanged) {
+      cloudUnchanged = true;
+    }
   }
 
   const protectedSet = new Set<string>(PROTECTED_RESOURCE_IDS);
@@ -1141,7 +1181,8 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
   const finalResources = Array.from(mergedMap.values()).filter(r => !combinedDeleted.has(r.id) || protectedSet.has(r.id));
   return { 
     resources: finalResources, 
-    deletedIds: Array.from(combinedDeleted).filter(id => !protectedSet.has(id)) 
+    deletedIds: Array.from(combinedDeleted).filter(id => !protectedSet.has(id)),
+    unchanged: cloudUnchanged && !apiHasResources
   };
 }
 
@@ -1152,20 +1193,20 @@ let lastSyncTimestamp = 0;
  * 1. Reads local stored resources from IndexedDB & LocalStorage
  * 2. Fetches authoritative cloud resources via lightweight API (with static/cloud fallbacks)
  * 3. Merges them with baseline and remoteDeletedIds filters
- * 4. Pushes any local custom resources to server automatically
+ * 4. Pushes any local custom resources to server automatically (Admin ONLY, never when unchanged)
  * 5. Persists merged result to IndexedDB & LocalStorage
  * 6. Broadcasts global update event
  */
 export async function syncEducationResourcesWithServer(isAdmin: boolean = false, force: boolean = false): Promise<any[]> {
   const now = Date.now();
-  if (!force && now - lastSyncTimestamp < 10000) {
+  if (!force && now - lastSyncTimestamp < 60000) {
     return loadStoredResources();
   }
   lastSyncTimestamp = now;
 
   try {
     const local = await loadStoredResources();
-    const { resources: serverResources, deletedIds: remoteDeletedIds } = await fetchServerResources();
+    const { resources: serverResources, deletedIds: remoteDeletedIds, unchanged } = await fetchServerResources(force);
 
     if (remoteDeletedIds.length > 0) {
       for (const did of remoteDeletedIds) {
@@ -1176,21 +1217,23 @@ export async function syncEducationResourcesWithServer(isAdmin: boolean = false,
     // Merge baseline, local, and server
     const merged = mergeResources(INITIAL_RESOURCES, local, serverResources, remoteDeletedIds);
 
-    // Push any local custom resources that are pending upload (offline created) or strictly newer
+    // Push any local custom resources that are pending upload ONLY when Admin and catalog actually fetched
     const deletedIds = getDeletedResourceIds();
     const serverMap = new Map(serverResources.map(s => [s.id, s]));
     const builtinIds = new Set(INITIAL_RESOURCES.map(b => b.id));
     
-    const localToPush = merged.filter(m => {
-      if (!m || !m.id || deletedIds.includes(m.id)) return false;
-      const isCustomItem = Boolean(m.isCustom || m.isCommunity || !builtinIds.has(m.id));
-      if (!isCustomItem) return false;
-      const srv = serverMap.get(m.id);
-      if (!srv) return true; // Missing on server, push it!
-      const srvTime = srv.updatedAt ? new Date(srv.updatedAt).getTime() : 0;
-      const locTime = m.updatedAt ? new Date(m.updatedAt).getTime() : 0;
-      return locTime > srvTime;
-    });
+    const localToPush = (!unchanged && serverResources.length > 0)
+      ? merged.filter(m => {
+          if (!m || !m.id || deletedIds.includes(m.id)) return false;
+          const isCustomItem = Boolean(m.isCustom || m.isCommunity || !builtinIds.has(m.id));
+          if (!isCustomItem) return false;
+          const srv = serverMap.get(m.id);
+          if (!srv) return Boolean(m.pendingUpload); // Only push offline pending uploads if missing remotely
+          const srvTime = srv.updatedAt ? new Date(srv.updatedAt).getTime() : 0;
+          const locTime = m.updatedAt ? new Date(m.updatedAt).getTime() : 0;
+          return locTime > srvTime + 5000;
+        })
+      : [];
 
     if (isAdmin && localToPush.length > 0) {
       const unsyncedCloudItems: any[] = [];

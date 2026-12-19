@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { EducationalResource } from '../../types';
 import { ChevronLeft, ChevronRight, Layers, Eye, Sparkles, Maximize2 } from 'lucide-react';
 import { resolveAssetUrl } from '../../lib/logoData';
-import { isVerifiedClinicalImageUrl } from '../../lib/educationStorage';
+import { isEphemeralUploadUrl, isRenderableImageUrl } from '../../lib/educationStorage';
+import { isStaticHostingEnvironment } from '../../registerServiceWorker';
 
 interface CarouselCardPreviewProps {
   resource: EducationalResource;
@@ -13,6 +14,7 @@ interface CarouselCardPreviewProps {
 export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resource, onOpen, onHydrateNeeded }) => {
   const images = React.useMemo(() => {
     if (resource.photoDeleted) return [];
+    const isStatic = isStaticHostingEnvironment();
     const list: string[] = [];
     const count = Math.max(
       Array.isArray(resource.images) ? resource.images.length : 0,
@@ -22,21 +24,25 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
       for (let i = 0; i < count; i++) {
         const dataUrl = resource.imagesData?.[i];
         const normalUrl = resource.images?.[i];
-        const item = (dataUrl && dataUrl.startsWith('data:')) ? dataUrl : (normalUrl || dataUrl);
-        if (isVerifiedClinicalImageUrl(item)) {
+        const hasInlineData = typeof dataUrl === 'string' && dataUrl.startsWith('data:image/');
+        const preferInline = hasInlineData && (isStatic || !normalUrl || isEphemeralUploadUrl(normalUrl));
+        const item = preferInline ? dataUrl : (normalUrl || dataUrl);
+        if (isRenderableImageUrl(item)) {
           list.push(resolveAssetUrl(item));
+        } else if (hasInlineData) {
+          list.push(dataUrl);
         }
       }
       if (list.length > 0) return list;
     }
-    if (resource.fileDataUrl && !resource.fileDataUrl.startsWith('data:application/pdf') && resource.fileDataUrl.startsWith('data:image/')) {
+    if (resource.fileDataUrl && resource.fileDataUrl.startsWith('data:image/')) {
       return [resource.fileDataUrl];
     }
-    if (isVerifiedClinicalImageUrl(resource.url)) {
-      return [resolveAssetUrl(resource.url)];
-    }
-    if (isVerifiedClinicalImageUrl(resource.cloudImageData)) {
+    if (isRenderableImageUrl(resource.cloudImageData)) {
       return [resolveAssetUrl(resource.cloudImageData)];
+    }
+    if (isRenderableImageUrl(resource.url) && !(isStatic && isEphemeralUploadUrl(resource.url))) {
+      return [resolveAssetUrl(resource.url)];
     }
     return [];
   }, [resource.id, resource.photoDeleted, resource.updatedAt, resource.url, resource.fileDataUrl, resource.cloudImageData, resource.images, resource.imagesData]);
@@ -52,10 +58,13 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
   }, [resource.id, images.length]);
 
   React.useEffect(() => {
-    if (
-      images.length === 0 &&
+    const needsFullCarousel = Boolean(
       !resource.photoDeleted &&
       (resource.isCarousel || resource.hasCarouselSlides) &&
+      (images.length === 0 || (resource.hasCarouselSlides && images.length <= 1))
+    );
+    if (
+      needsFullCarousel &&
       onHydrateNeeded &&
       hydrationRequestedRef.current !== resource.id
     ) {

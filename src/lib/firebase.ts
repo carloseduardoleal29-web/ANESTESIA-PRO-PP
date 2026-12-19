@@ -30,13 +30,41 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
-// Verify connection at most once every 24h per device without draining daily read quota
+// Verify connection at most once every 24h per device without draining daily read quota or hanging on quota limit
 let bootConnectionPromise: Promise<void> | null = null;
 const FB_BOOT_TEST_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function withFirestoreTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([
+    promise.then(
+      (res) => {
+        if (timer) clearTimeout(timer);
+        return res;
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        throw err;
+      }
+    ),
+    timeoutPromise
+  ]);
+}
+
 export async function testConnection() {
   if (bootConnectionPromise) return bootConnectionPromise;
   if (typeof window !== 'undefined') {
     try {
+      const readQuotaUntil = Number(localStorage.getItem('anestesiapro_fb_read_quota_until_v1') || '0');
+      if (readQuotaUntil > Date.now()) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
       if (sessionStorage.getItem('anestesiapro_fb_boot_tested') === 'true') {
         return;
       }
@@ -51,7 +79,7 @@ export async function testConnection() {
   }
   bootConnectionPromise = (async () => {
     try {
-      await getDocFromServer(doc(db, 'test', 'connection'));
+      await withFirestoreTimeout(getDocFromServer(doc(db, 'test', 'connection')), 2000, null as any);
     } catch (error) {
       if (error instanceof Error && error.message.includes('offline')) {
         console.warn('Firestore client offline or checking connection:', error.message);

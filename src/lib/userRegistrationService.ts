@@ -11,11 +11,73 @@ const USER_PROMPT_DISMISSED_KEY = 'anestesiapro_user_reg_dismissed_v1';
 const PENDING_CLOUD_SYNC_KEY = 'anestesiapro_pending_cloud_sync_v1';
 const LAST_ACTIVE_HEARTBEAT_KEY = 'anestesiapro_last_active_heartbeat_v1';
 const ADMIN_CRM_CACHE_KEY = 'anestesiapro_admin_crm_cache_v1';
+const USER_QUOTA_UNTIL_KEY = 'anestesiapro_fb_user_quota_until_v1';
+const USER_QUOTA_HIT_AT_KEY = 'anestesiapro_fb_user_quota_hit_at_v1';
+const REG_SETTINGS_CHECKED_AT_KEY = 'anestesiapro_reg_settings_checked_at_v1';
+const LAST_SYNCED_PROFILE_SIG_KEY = 'anestesiapro_last_synced_profile_sig_v1';
 const APP_VERSION = '2026.2';
 const HEARTBEAT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
+const CLIENT_CACHE_TTL_MS = 10 * 60 * 1000;
 
-let clientUserFirestoreQuotaUntil = 0;
+function buildProfileSyncSignature(user: RegisteredUser): string {
+  return [
+    user.id || '',
+    user.fullName || '',
+    user.email || '',
+    user.idNumber || '',
+    user.phone || '',
+    user.country || '',
+    user.specialty || '',
+    user.workplace || '',
+    user.medicalLicenseNumber || '',
+    user.collegeRegistration || '',
+    user.subspecialty || '',
+    user.elitePlan?.status || '',
+    user.elitePlan?.planType || '',
+    user.digitalSignatureUrl ? `sig:${user.digitalSignatureUrl.length}` : '',
+    user.digitalStampUrl ? `stp:${user.digitalStampUrl.length}` : ''
+  ].join('::');
+}
+
+function readSyncedProfileSignature(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return localStorage.getItem(LAST_SYNCED_PROFILE_SIG_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSyncedProfileSignature(sig: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LAST_SYNCED_PROFILE_SIG_KEY, sig);
+  } catch {}
+}
+
+function readUserQuotaUntil(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const val = Number(localStorage.getItem(USER_QUOTA_UNTIL_KEY) || '0');
+    return Number.isFinite(val) ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+let clientUserFirestoreQuotaUntil = readUserQuotaUntil();
+
+function markUserFirestoreQuotaExceeded(): void {
+  const now = Date.now();
+  clientUserFirestoreQuotaUntil = now + 60 * 60 * 1000;
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(USER_QUOTA_UNTIL_KEY, String(clientUserFirestoreQuotaUntil));
+      localStorage.setItem(USER_QUOTA_HIT_AT_KEY, String(now));
+    } catch {}
+  }
+}
+
 let clientUsersCache: {
   timestamp: number;
   users: RegisteredUser[];
@@ -760,7 +822,7 @@ export async function lookupUserProfileInCloud(identifier: string, forceCloud: b
     }
   } catch (err: any) {
     if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
-      clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+      markUserFirestoreQuotaExceeded();
     }
   }
 
@@ -771,7 +833,10 @@ export async function lookupUserProfileInCloud(identifier: string, forceCloud: b
  * Ensures any profile stored locally on the user's phone/PC is safely uploaded
  * to Google Cloud Firestore and server backups, recovering any trapped offline registrations.
  */
-export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser | null): Promise<{
+export async function syncLocalProfileToCloudFirestore(
+  profile?: RegisteredUser | null,
+  forceSync: boolean = false
+): Promise<{
   serverSynced: boolean;
   firestoreSynced: boolean;
   cloudSynced: boolean;
@@ -794,15 +859,32 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
     lastActiveAt: new Date().toISOString()
   };
 
+  // Skip completely if nothing changed and not expired heartbeat (prevents redundant reads/writes)
+  const profileSig = buildProfileSyncSignature(finalUser);
+  let lastHeartbeat = 0;
+  try { lastHeartbeat = Number(localStorage.getItem(LAST_ACTIVE_HEARTBEAT_KEY) || '0'); } catch {}
+  if (!forceSync && !hasPendingCloudSync() && readSyncedProfileSignature() === profileSig && (Date.now() - lastHeartbeat < HEARTBEAT_TTL_MS)) {
+    return { serverSynced: true, firestoreSynced: true, cloudSynced: true, user: finalUser };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setPendingCloudSyncFlag(true);
+    return { serverSynced: false, firestoreSynced: false, cloudSynced: false, user: finalUser };
+  }
+
   try {
-    // 1. Upload to server backup first (Express handles disk + compact Firestore write)
+    // 1. Upload to server backup first with strict 3s timeout
     if (!isStaticHostingEnvironment()) {
       try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 3000);
         const srvRes = await fetch(resolveAppUrl('/api/users/register'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(finalUser)
+          body: JSON.stringify(finalUser),
+          signal: controller.signal
         });
+        clearTimeout(t);
         if (srvRes.ok) {
           const srvData = await srvRes.json();
           if (srvData.success && srvData.user) {
@@ -819,22 +901,22 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
       } catch {}
     }
 
-    // 2. Fallback direct Cloud Firestore write ONLY if Express server did not already persist it
+    // 2. Fallback direct Cloud Firestore write with strict 2.5s timeout ONLY if server did not already persist it
     if (db && !serverFirestoreSaved && Date.now() >= clientUserFirestoreQuotaUntil) {
       try {
         const userId = finalUser.id;
         const cleanPayload = buildCloudSafeUserPayload(finalUser);
-        await Promise.race([
+        const written = await Promise.race([
           setDoc(doc(db, 'registered_users', userId), {
             ...cleanPayload,
             updatedAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
-          }, { merge: true }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
+          }, { merge: true }).then(() => true),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2500))
         ]);
-        firestoreSynced = true;
+        firestoreSynced = written;
       } catch (err: any) {
         if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
-          clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+          markUserFirestoreQuotaExceeded();
         }
       }
     }
@@ -845,6 +927,7 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
   const cloudSynced = serverSynced || firestoreSynced;
   setPendingCloudSyncFlag(!cloudSynced);
   if (cloudSynced) {
+    writeSyncedProfileSignature(buildProfileSyncSignature(finalUser));
     invalidateRegisteredUsersCache();
     try { localStorage.setItem(LAST_ACTIVE_HEARTBEAT_KEY, String(Date.now())); } catch {}
   }
@@ -858,6 +941,7 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
 export async function flushPendingProfileSync(): Promise<boolean> {
   if (!hasPendingCloudSync()) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (Date.now() < clientUserFirestoreQuotaUntil && isStaticHostingEnvironment()) return false;
   const res = await syncLocalProfileToCloudFirestore();
   return res.cloudSynced;
 }
@@ -1046,14 +1130,16 @@ export async function refreshUserEliteStatusFromCloud(forceCloud: boolean = true
       }
     } catch (err: any) {
       if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
-        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+        markUserFirestoreQuotaExceeded();
       }
     }
   }
 
   if (!cloudUser) {
-    // Ensure local profile is synced to cloud in case it never finished uploading
-    await syncLocalProfileToCloudFirestore(localProfile).catch(() => {});
+    // Sync local profile strictly when explicitly requested or genuinely pending, never looping on quota limit
+    if (forceCloud || hasPendingCloudSync()) {
+      syncLocalProfileToCloudFirestore(localProfile).catch(() => {});
+    }
     return {
       success: false,
       isElite: isUserEliteActive(localProfile),
@@ -1238,101 +1324,130 @@ export async function registerUserProfile(formData: {
 
   // 1. GUARDA DE INMEDIATO EN LOCAL STORAGE (Experiencia instantánea sin bloqueos)
   saveStoredUserProfile(userPayload);
+  setPendingCloudSyncFlag(true);
 
-  // 2. GUARDA EN EL SERVIDOR EXPRESS (Persiste en Firestore + disco + alerta al admin + push bienvenida)
-  let serverSaved = false;
-  let serverFirestoreSaved = false;
-  let firestoreDirectSaved = false;
-  let isNewUser = !existing;
-  let pushEndpoint: string | null = null;
-  try {
-    pushEndpoint = await getCurrentPushEndpoint();
-  } catch {}
+  const isNewUser = !existing;
+  const profileSig = buildProfileSyncSignature(userPayload);
 
-  if (!isStaticHostingEnvironment()) {
-    try {
-      const serverRes = await fetch(resolveAppUrl('/api/users/register'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...userPayload, ...(pushEndpoint ? { pushEndpoint } : {}) })
-      });
-      if (serverRes.ok) {
-        const serverData = await serverRes.json();
-        if (serverData.success && serverData.user) {
-          serverSaved = true;
-          serverFirestoreSaved = Boolean(serverData.firestorePersisted);
-          if (typeof serverData.isNewUser === 'boolean') {
-            isNewUser = serverData.isNewUser;
-          }
-          const mergedPlan = pickBestElitePlan(serverData.user.elitePlan, userPayload.elitePlan);
-          userPayload.id = serverData.user.id;
-          Object.assign(userPayload, serverData.user);
-          userPayload.elitePlan = mergedPlan;
-          saveStoredUserProfile(userPayload);
-        }
-      }
-    } catch (srvErr) {
-      console.warn('[AnestesiaPro User] Server registration notice:', srvErr);
+  // Skip cloud write if exact same profile was already synced recently and offline
+  const backgroundCloudSync = (async (): Promise<{ cloudSynced: boolean }> => {
+    if (!isNewUser && !hasPendingCloudSync() && readSyncedProfileSignature() === profileSig) {
+      setPendingCloudSyncFlag(false);
+      return { cloudSynced: true };
     }
-  }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { cloudSynced: false };
+    }
 
-  // 3. GARANTIZA ESCRITURA DIRECTA EN COLECCIÓN CANÓNICA DE CLOUD FIRESTORE (si el servidor no lo persistió o como refuerzo único)
-  if (db && Date.now() >= clientUserFirestoreQuotaUntil && !serverFirestoreSaved) {
+    let serverSaved = false;
+    let serverFirestoreSaved = false;
+    let firestoreDirectSaved = false;
+    let pushEndpoint: string | null = null;
     try {
-      const finalDocId = userPayload.id;
-      const sanitizedPayload = buildCloudSafeUserPayload(userPayload);
-      const writeBatch: Promise<any>[] = [
-        setDoc(doc(db, 'registered_users', finalDocId), {
-          ...sanitizedPayload,
-          updatedAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
-        }, { merge: true })
-      ];
-
-      if (!serverSaved && isNewUser) {
-        const evtId = `evt-client-${finalDocId}-${Date.now()}`;
-        writeBatch.push(
-          setDoc(doc(db, 'eventos_anestesiapro', evtId), {
-            id: evtId,
-            type: 'registration',
-            title: `👤 ¡NUEVO COLEGA REGISTRADO: ${userPayload.fullName}!`,
-            detail: `Dr(a). ${userPayload.fullName} • ${userPayload.specialty} • ${userPayload.country} • Fuente: ${installSource} • Correo: ${userPayload.email} • Tel: ${userPayload.phone || 'No especificado'}`,
-            device: userPayload.device || 'Dispositivo móvil',
-            location: userPayload.country || '🇻🇪 Venezuela',
-            timestamp: userPayload.registeredAt || new Date().toISOString(),
-            timeMs: Date.now(),
-            isRegistered: true,
-            userId: finalDocId,
-            userName: userPayload.fullName,
-            userEmail: userPayload.email || '',
-            userPhone: userPayload.phone || '',
-            userSpecialty: userPayload.specialty || '',
-            userCountry: userPayload.country || '',
-            userRegisteredAt: userPayload.registeredAt || new Date().toISOString()
-          })
-        );
-      }
-
-      const fbResults = await Promise.race([
-        Promise.allSettled(writeBatch),
-        new Promise<PromiseSettledResult<any>[]>((resolve) => setTimeout(() => resolve([]), serverSaved ? 3000 : 6000))
+      pushEndpoint = await Promise.race([
+        getCurrentPushEndpoint(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 600))
       ]);
-      firestoreDirectSaved = Array.isArray(fbResults) && fbResults.slice(0, 1).some((r) => r.status === 'fulfilled');
-    } catch (fbErr: any) {
-      if (String(fbErr?.message || fbErr?.code || '').toLowerCase().includes('quota') || fbErr?.code === 'resource-exhausted') {
-        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+    } catch {}
+
+    if (!isStaticHostingEnvironment()) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        const serverRes = await fetch(resolveAppUrl('/api/users/register'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...userPayload, ...(pushEndpoint ? { pushEndpoint } : {}) }),
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (serverRes.ok) {
+          const serverData = await serverRes.json();
+          if (serverData.success && serverData.user) {
+            serverSaved = true;
+            serverFirestoreSaved = Boolean(serverData.firestorePersisted);
+            const mergedPlan = pickBestElitePlan(serverData.user.elitePlan, userPayload.elitePlan);
+            userPayload.id = serverData.user.id;
+            Object.assign(userPayload, serverData.user);
+            userPayload.elitePlan = mergedPlan;
+            saveStoredUserProfile(userPayload);
+          }
+        }
+      } catch (srvErr) {
+        console.warn('[AnestesiaPro User] Server registration notice:', srvErr);
       }
-      console.warn('[AnestesiaPro User] Aviso guardando directo en Firestore:', fbErr);
     }
-  }
 
-  const cloudSynced = serverSaved || serverFirestoreSaved || firestoreDirectSaved;
-  setPendingCloudSyncFlag(!cloudSynced);
-  if (cloudSynced) {
-    invalidateRegisteredUsersCache();
-    try { localStorage.setItem(LAST_ACTIVE_HEARTBEAT_KEY, String(Date.now())); } catch {}
-  }
+    // Direct Cloud Firestore write ONLY with short 2.5s timeout if Express did not persist it
+    if (db && Date.now() >= clientUserFirestoreQuotaUntil && !serverFirestoreSaved) {
+      try {
+        const finalDocId = userPayload.id;
+        const sanitizedPayload = buildCloudSafeUserPayload(userPayload);
+        const writeTasks: Promise<any>[] = [
+          setDoc(doc(db, 'registered_users', finalDocId), {
+            ...sanitizedPayload,
+            updatedAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
+          }, { merge: true })
+        ];
 
-  return { success: true, user: userPayload, isNewUser, cloudSynced };
+        if (!serverSaved && isNewUser) {
+          const evtId = `evt-client-${finalDocId}-${Date.now()}`;
+          writeTasks.push(
+            setDoc(doc(db, 'eventos_anestesiapro', evtId), {
+              id: evtId,
+              type: 'registration',
+              title: `👤 ¡NUEVO COLEGA REGISTRADO: ${userPayload.fullName}!`,
+              detail: `Dr(a). ${userPayload.fullName} • ${userPayload.specialty} • ${userPayload.country} • Fuente: ${installSource} • Correo: ${userPayload.email} • Tel: ${userPayload.phone || 'No especificado'}`,
+              device: userPayload.device || 'Dispositivo móvil',
+              location: userPayload.country || '🇻🇪 Venezuela',
+              timestamp: userPayload.registeredAt || new Date().toISOString(),
+              timeMs: Date.now(),
+              isRegistered: true,
+              userId: finalDocId,
+              userName: userPayload.fullName,
+              userEmail: userPayload.email || '',
+              userPhone: userPayload.phone || '',
+              userSpecialty: userPayload.specialty || '',
+              userCountry: userPayload.country || '',
+              userRegisteredAt: userPayload.registeredAt || new Date().toISOString()
+            })
+          );
+        }
+
+        const fbResults = await Promise.race([
+          Promise.allSettled(writeTasks),
+          new Promise<PromiseSettledResult<any>[]>((resolve) => setTimeout(() => resolve([]), 2500))
+        ]);
+        firestoreDirectSaved = Array.isArray(fbResults) && fbResults.slice(0, 1).some((r) => r.status === 'fulfilled');
+        const rejected = Array.isArray(fbResults) ? fbResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined : undefined;
+        if (rejected && (String(rejected.reason?.message || rejected.reason?.code || '').toLowerCase().includes('quota') || rejected.reason?.code === 'resource-exhausted')) {
+          markUserFirestoreQuotaExceeded();
+        }
+      } catch (fbErr: any) {
+        if (String(fbErr?.message || fbErr?.code || '').toLowerCase().includes('quota') || fbErr?.code === 'resource-exhausted') {
+          markUserFirestoreQuotaExceeded();
+        }
+        console.warn('[AnestesiaPro User] Aviso guardando directo en Firestore:', fbErr);
+      }
+    }
+
+    const synced = serverSaved || serverFirestoreSaved || firestoreDirectSaved;
+    setPendingCloudSyncFlag(!synced);
+    if (synced) {
+      writeSyncedProfileSignature(buildProfileSyncSignature(userPayload));
+      invalidateRegisteredUsersCache();
+      try { localStorage.setItem(LAST_ACTIVE_HEARTBEAT_KEY, String(Date.now())); } catch {}
+    }
+    return { cloudSynced: synced };
+  })();
+
+  // Never freeze the registration modal waiting on cloud (>1.2s): return immediately while sync completes in background
+  const quickCheck = await Promise.race([
+    backgroundCloudSync,
+    new Promise<{ cloudSynced: boolean }>((resolve) => setTimeout(() => resolve({ cloudSynced: false }), 1200))
+  ]);
+
+  return { success: true, user: userPayload, isNewUser, cloudSynced: quickCheck.cloudSynced };
 }
 
 export function cleanDoctorName(val?: string): string {
@@ -1833,8 +1948,15 @@ export async function getRegisteredUsersList(
   hasMore?: boolean;
   error?: string;
 }> {
-  if (forceCloud) {
-    clientUserFirestoreQuotaUntil = 0;
+  if (forceCloud && Date.now() < clientUserFirestoreQuotaUntil) {
+    try {
+      const lastHit = Number(localStorage.getItem(USER_QUOTA_HIT_AT_KEY) || '0');
+      // Only allow manual retry if at least 3 minutes have passed since last quota hit
+      if (!lastHit || Date.now() - lastHit > 3 * 60 * 1000) {
+        clientUserFirestoreQuotaUntil = 0;
+        localStorage.removeItem(USER_QUOTA_UNTIL_KEY);
+      }
+    } catch {}
   }
   if (!forceCloud && clientUsersCache && (Date.now() - clientUsersCache.timestamp) < CLIENT_CACHE_TTL_MS) {
     return {
@@ -1919,15 +2041,19 @@ export async function getRegisteredUsersList(
         }
       }
 
-      try {
-        const countSnap = await withTimeout(getCountFromServer(colRef), 3500, null as any);
-        if (countSnap && typeof countSnap.data === 'function') {
-          firestoreTotalCount = Number(countSnap.data()?.count || 0);
-        }
-      } catch {}
+      if (snap && snap.docs && snap.docs.length < pageLimit) {
+        firestoreTotalCount = snap.docs.length;
+      } else {
+        try {
+          const countSnap = await withTimeout(getCountFromServer(colRef), 3500, null as any);
+          if (countSnap && typeof countSnap.data === 'function') {
+            firestoreTotalCount = Number(countSnap.data()?.count || 0);
+          }
+        } catch {}
+      }
     } catch (fbErr: any) {
       if (String(fbErr?.message || fbErr?.code || '').toLowerCase().includes('quota') || fbErr?.code === 'resource-exhausted') {
-        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+        markUserFirestoreQuotaExceeded();
         quotaHit = true;
       }
       console.warn('[AnestesiaPro Admin] Firestore registered_users fetch note:', fbErr);
@@ -2012,7 +2138,18 @@ export async function loadMoreRegisteredUsersPage(
   try {
     const colRef = collection(db, 'registered_users');
     const q = query(colRef, orderBy('registeredAt', 'desc'), startAfter(lastDocSnapshot), limit(pageLimit));
-    const snap = await getDocs(q);
+    const snap = await Promise.race([
+      getDocs(q),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500))
+    ]);
+    if (!snap) {
+      return {
+        users: currentUsers,
+        stats: buildStatsSummary(currentUsers, { cloudStatus: 'offline', hasMore: false }),
+        lastDocSnapshot: null,
+        hasMore: false
+      };
+    }
     const nextBatch: RegisteredUser[] = [];
     snap.docs.forEach((d) => {
       const extracted = extractClientDoctorFromSource(d.data(), d.id);
@@ -2033,7 +2170,7 @@ export async function loadMoreRegisteredUsersPage(
     };
   } catch (err: any) {
     if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
-      clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+      markUserFirestoreQuotaExceeded();
     }
     return {
       users: currentUsers,
@@ -2181,62 +2318,92 @@ export async function updateAdminUserElitePlan(
   userSnapshot?: RegisteredUser
 ): Promise<{ success: boolean; user?: RegisteredUser; error?: string }> {
   invalidateRegisteredUsersCache();
-  let directSaved = false;
+  const resolvedPlan: ElitePlanConfig = {
+    status: elitePlan.status || 'inactive',
+    planType: elitePlan.planType || 'standard',
+    activatedAt: elitePlan.activatedAt || (elitePlan.status === 'active' ? new Date().toISOString() : undefined),
+    expiresAt: elitePlan.expiresAt || 'Plan Estándar Gratuito',
+    activatedBy: elitePlan.activatedBy || 'Dr. Carlos Eduardo Leal',
+    notes: elitePlan.notes
+  };
 
-  // 1. Update canonical Cloud Firestore document directly
-  if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
-    try {
-      const payload = JSON.parse(JSON.stringify({
-        elitePlan: {
-          ...elitePlan,
-          activatedBy: elitePlan.activatedBy || 'Dr. Carlos Eduardo Leal'
-        },
-        lastActiveAt: new Date().toISOString()
-      }));
-      await setDoc(doc(db, 'registered_users', userId), payload, { merge: true });
-      directSaved = true;
-    } catch (e: any) {
-      if (String(e?.message || e?.code || '').toLowerCase().includes('quota') || e?.code === 'resource-exhausted') {
-        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
-      }
-      console.warn('[AnestesiaPro Admin] Direct plan update notice in Firestore:', e);
-    }
-  }
-
-  // 2. Update in server (also sends full userSnapshot so cold-restarted server can upsert)
+  // 1. Update local persistent CRM cache & stored profile IMMEDIATELY
+  let optimisticUser: RegisteredUser | undefined = userSnapshot
+    ? { ...userSnapshot, elitePlan: { ...(userSnapshot.elitePlan || {}), ...resolvedPlan } }
+    : undefined;
   try {
-    const res = await fetch(resolveAppUrl(`/api/users/${encodeURIComponent(userId)}/elite-plan`), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-author-pin': pin
-      },
-      body: JSON.stringify({
-        elitePlan: {
-          ...elitePlan,
-          activatedBy: elitePlan.activatedBy || 'Dr. Carlos Eduardo Leal'
-        },
-        pin,
-        user: userSnapshot
-      })
-    });
-
-    const data = await res.json();
-    if (res.ok && data.success) {
-      const currentLocal = getStoredUserProfile();
-      if (currentLocal && currentLocal.id === userId && data.user) {
-        saveStoredUserProfile(data.user);
-      }
-      return { success: true, user: data.user };
+    const cached = readPersistentAdminCrmCache();
+    if (cached.length > 0) {
+      const updatedCache = cached.map((u) => {
+        if (u.id === userId) {
+          optimisticUser = { ...u, elitePlan: { ...(u.elitePlan || {}), ...resolvedPlan } };
+          return optimisticUser;
+        }
+        return u;
+      });
+      writePersistentAdminCrmCache(updatedCache);
     }
-    return { success: directSaved, error: data?.error || 'Error actualizando plan en servidor' };
-  } catch (err: any) {
-    return { success: directSaved, error: directSaved ? undefined : err?.message };
-  }
+    const currentLocal = getStoredUserProfile();
+    if (currentLocal && currentLocal.id === userId) {
+      const updatedLocal: RegisteredUser = { ...currentLocal, elitePlan: { ...(currentLocal.elitePlan || {}), ...resolvedPlan } };
+      saveStoredUserProfile(updatedLocal);
+      optimisticUser = optimisticUser || updatedLocal;
+    }
+  } catch {}
+
+  // 2. Dispatch Firestore & Express sync strictly in background with short timeouts
+  (async () => {
+    if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
+      try {
+        const payload = JSON.parse(JSON.stringify({
+          elitePlan: resolvedPlan,
+          lastActiveAt: new Date().toISOString()
+        }));
+        await Promise.race([
+          setDoc(doc(db, 'registered_users', userId), payload, { merge: true }),
+          new Promise((resolve) => setTimeout(resolve, 2500))
+        ]);
+      } catch (e: any) {
+        if (String(e?.message || e?.code || '').toLowerCase().includes('quota') || e?.code === 'resource-exhausted') {
+          markUserFirestoreQuotaExceeded();
+        }
+      }
+    }
+
+    if (!isStaticHostingEnvironment()) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 3500);
+        const res = await fetch(resolveAppUrl(`/api/users/${encodeURIComponent(userId)}/elite-plan`), {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-author-pin': pin
+          },
+          body: JSON.stringify({
+            elitePlan: resolvedPlan,
+            pin,
+            user: userSnapshot
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(t);
+        if (res.ok) {
+          const data = await res.json();
+          const currentLocal = getStoredUserProfile();
+          if (currentLocal && currentLocal.id === userId && data?.user) {
+            saveStoredUserProfile(data.user);
+          }
+        }
+      } catch {}
+    }
+  })().catch(() => {});
+
+  return { success: true, user: optimisticUser };
 }
 
 /**
- * Deletes a registered user record (Admin Only)
+ * Deletes a registered user record (Admin Only) — local-first immediate return
  */
 export async function deleteAdminUser(userId: string, pin: string = '2534'): Promise<boolean> {
   invalidateRegisteredUsersCache();
@@ -2246,28 +2413,36 @@ export async function deleteAdminUser(userId: string, pin: string = '2534'): Pro
       writePersistentAdminCrmCache(cached.filter((u) => u.id !== userId));
     }
   } catch {}
-  let directDeleted = false;
 
-  if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
-    try {
-      await deleteDoc(doc(db, 'registered_users', userId));
-      directDeleted = true;
-    } catch (e) {
-      console.warn('[AnestesiaPro Admin] Direct delete notice in Firestore:', e);
+  (async () => {
+    if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
+      try {
+        await Promise.race([
+          deleteDoc(doc(db, 'registered_users', userId)),
+          new Promise((resolve) => setTimeout(resolve, 2000))
+        ]);
+      } catch (e: any) {
+        if (String(e?.message || e?.code || '').toLowerCase().includes('quota') || e?.code === 'resource-exhausted') {
+          markUserFirestoreQuotaExceeded();
+        }
+      }
     }
-  }
 
-  // Delete from server (server cleans legacy collections & local disk too)
-  try {
-    const res = await fetch(resolveAppUrl(`/api/users/${encodeURIComponent(userId)}?pin=${encodeURIComponent(pin)}`), {
-      method: 'DELETE',
-      headers: { 'x-author-pin': pin }
-    });
-    const data = await res.json();
-    return Boolean((res.ok && data.success) || directDeleted);
-  } catch {
-    return directDeleted;
-  }
+    if (!isStaticHostingEnvironment()) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 3000);
+        await fetch(resolveAppUrl(`/api/users/${encodeURIComponent(userId)}?pin=${encodeURIComponent(pin)}`), {
+          method: 'DELETE',
+          headers: { 'x-author-pin': pin },
+          signal: controller.signal
+        });
+        clearTimeout(t);
+      } catch {}
+    }
+  })().catch(() => {});
+
+  return true;
 }
 
 /**
@@ -2292,7 +2467,18 @@ export async function getGlobalRegistrationSettings(): Promise<{ requireRegistra
     } catch (e) {}
   }
 
-  // 2. Try Cloud Firestore with quota guard ONLY if Express backend failed
+  // 2. Cached local setting check (6h TTL) so static hosts don't burn a Firestore read on every launch
+  if (typeof window !== 'undefined') {
+    try {
+      const checkedAt = Number(localStorage.getItem(REG_SETTINGS_CHECKED_AT_KEY) || '0');
+      const cachedVal = localStorage.getItem('anestesiapro_require_registration');
+      if (checkedAt && Date.now() - checkedAt < 6 * 60 * 60 * 1000 && cachedVal !== null) {
+        return { requireRegistration: cachedVal !== 'false' };
+      }
+    } catch {}
+  }
+
+  // 3. Try Cloud Firestore with quota guard ONLY if Express backend failed & cache expired
   if (db && Date.now() >= clientUserFirestoreQuotaUntil) {
     try {
       const timeoutPromise = new Promise<never>((_, reject) => 
@@ -2307,13 +2493,14 @@ export async function getGlobalRegistrationSettings(): Promise<{ requireRegistra
         if (data && typeof data.requireRegistration === 'boolean') {
           if (typeof window !== 'undefined') {
             localStorage.setItem('anestesiapro_require_registration', String(data.requireRegistration));
+            localStorage.setItem(REG_SETTINGS_CHECKED_AT_KEY, String(Date.now()));
           }
           return { requireRegistration: data.requireRegistration };
         }
       }
     } catch (e: any) {
       if (String(e?.message || e?.code || '').toLowerCase().includes('quota') || e?.code === 'resource-exhausted') {
-        clientUserFirestoreQuotaUntil = Date.now() + 15 * 60 * 1000;
+        markUserFirestoreQuotaExceeded();
       }
     }
   }
@@ -2448,6 +2635,58 @@ export function exportUsersToJSON(users: RegisteredUser[]): void {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Imports a JSON backup exported from another device into the local CRM cache
+ * so doctors are immediately available even if Cloud Firestore is on a daily quota pause.
+ */
+export function importUsersFromJsonBackup(jsonText: string): {
+  users: RegisteredUser[];
+  stats: RegistrationStatsSummary;
+  importedCount: number;
+} {
+  const parsed = JSON.parse(jsonText);
+  const rawList: any[] = Array.isArray(parsed)
+    ? parsed
+    : (Array.isArray(parsed?.users) ? parsed.users : []);
+
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    throw new Error('El archivo JSON no contiene médicos registrados válidos.');
+  }
+
+  const extracted: RegisteredUser[] = [];
+  for (const item of rawList) {
+    const clean = extractClientDoctorFromSource(item, item?.id || '');
+    if (clean) extracted.push(clean);
+  }
+
+  if (extracted.length === 0) {
+    throw new Error('No se encontraron perfiles médicos válidos en el archivo JSON.');
+  }
+
+  const existing = readPersistentAdminCrmCache();
+  const merged = deduplicateClientUsers([
+    buildMasterCarlosProfile(),
+    ...existing,
+    ...extracted
+  ]);
+  merged.sort((a, b) => new Date(b.registeredAt || 0).getTime() - new Date(a.registeredAt || 0).getTime());
+
+  writePersistentAdminCrmCache(merged);
+  invalidateRegisteredUsersCache();
+
+  const stats = buildStatsSummary(merged, {
+    totalUsers: merged.length,
+    cloudStatus: 'local_cache',
+    hasMore: false
+  });
+
+  return {
+    users: merged,
+    stats,
+    importedCount: extracted.length
+  };
 }
 
 const COUNTRY_DIAL_CODES: Record<string, string> = {

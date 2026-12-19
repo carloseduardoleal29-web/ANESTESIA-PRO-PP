@@ -20,9 +20,9 @@ Lo que la máquina JAMÁS va a hacer en el quirófano: 1) Resolver el imprevisto
 El veredicto final: Los algoritmos no son nuestros reemplazos; son el copiloto más brillante que jamás hemos tenido en la historia de la especialidad. El verdadero riesgo para un médico no es que la IA le quite el puesto, sino que un anestesiólogo que sabe utilizarla con maestría lo desplace profesionalmente.`,
     date: '2026-11-10',
     author: 'Dr. Carlos Leal • AnestesiaPro',
-    url: '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
+    url: '',
     fileName: '_la_inteligencia_artificial_va_a_reemplazar_al_anestesi_logo___la_verdad_desde_la_trinchera_.jpg',
-    fileSize: '9 láminas HD',
+    fileSize: 'Sin portada',
     fileExtension: 'jpg',
     tags: [
       '#EducaciónContinua',
@@ -31,29 +31,8 @@ El veredicto final: Los algoritmos no son nuestros reemplazos; son el copiloto m
     ],
     downloadable: true,
     isCommunity: true,
-    images: [
-      '/uploads/1794310939540_Placa_1_la_inteligencia_art_4x5.jpg',
-      '/uploads/1794310939541_Placa_2_calcular_tendencias_4x5.jpg',
-      '/uploads/1794310939542_Placa_3_1_anticipacion_hemo_4x5.jpg',
-      '/uploads/1794310939543_Placa_4_2_precision_farmaco_4x5.jpg',
-      '/uploads/1794310939544_Placa_5_1_resolver_el_impre_4x5.jpg',
-      '/uploads/1794310939545_Placa_6_2_juicio_clinico_b_4x5.jpg',
-      '/uploads/1794310939546_Placa_7_ventajas_vs_desvent_4x5.jpg',
-      '/uploads/1794310939547_Placa_8_los_algoritmos_no_so_4x5.jpg',
-      '/uploads/1794310939548_Placa_9_amenaza_o_evolucion_4x5.jpg'
-    ],
-    isCarousel: true,
-    imageCaptions: [
-      'Placa 1 la inteligencia art 4x5',
-      'Placa 2 calcular tendencias 4x5',
-      'Placa 3 1 anticipacion hemo 4x5',
-      'Placa 4 2 precision farmaco 4x5',
-      'Placa 5 1 resolver el impre 4x5',
-      'Placa 6 2 juicio clinico b 4x5',
-      'Placa 7 ventajas vs desvent 4x5',
-      'Placa 8 los algoritmos no so 4x5',
-      'Placa 9 amenaza o evolucion 4x5'
-    ],
+    images: [],
+    isCarousel: false,
     createdAt: '2026-11-10T11:42:26.058Z',
     updatedAt: '2026-11-12T10:31:39.671Z'
   },

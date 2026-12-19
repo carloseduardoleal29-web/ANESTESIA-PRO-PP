@@ -698,6 +698,7 @@ async function startServer() {
   }
 
   let firestoreQuotaBackoffUntil = 0;
+  let firestoreWriteBackoffUntil = 0;
   let lastCloudUsersFetchAt = 0;
   let lastCloudEventsFetchAt = 0;
   let lastCloudStatsFetchAt = 0;
@@ -706,12 +707,63 @@ async function startServer() {
     return Boolean(db) && Date.now() >= firestoreQuotaBackoffUntil;
   };
 
+  const canWriteFirestore = (): boolean => {
+    return Boolean(db) && Date.now() >= firestoreWriteBackoffUntil;
+  };
+
+  function withServerTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    });
+    return Promise.race([
+      promise.then(
+        (res) => {
+          if (timer) clearTimeout(timer);
+          return res;
+        },
+        (err) => {
+          if (timer) clearTimeout(timer);
+          throw err;
+        }
+      ),
+      timeoutPromise
+    ]);
+  }
+
+  const lastPersistedEduHashes = new Map<string, string>();
+  function computeServerEduSig(item: any): string {
+    const ht = (v: any) => {
+      if (typeof v !== 'string') return '';
+      return v.length > 120 ? `${v.length}:${v.slice(0, 40)}:${v.slice(-40)}` : v;
+    };
+    return [
+      item?.title || '',
+      item?.category || '',
+      item?.description || '',
+      item?.author || '',
+      ht(item?.url),
+      ht(item?.fileDataUrl),
+      ht(item?.cloudImageData),
+      Boolean(item?.isCarousel),
+      Boolean(item?.photoDeleted),
+      Array.isArray(item?.images) ? item.images.map(ht).join(',') : '',
+      Array.isArray(item?.imagesData) ? item.imagesData.map(ht).join(',') : '',
+      Array.isArray(item?.imageCaptions) ? item.imageCaptions.join('|') : ''
+    ].join('::');
+  }
+
   const handleFirestoreQuotaError = (err: any, context: string) => {
     const msg = String(err?.message || err || "").toLowerCase();
     const code = String(err?.code || "").toLowerCase();
     if (msg.includes("quota") || msg.includes("resource-exhausted") || code.includes("resource-exhausted")) {
-      firestoreQuotaBackoffUntil = Date.now() + 2 * 60 * 60 * 1000;
-      console.warn(`[AnestesiaPro Server] Firestore quota reached during ${context}; pausing cloud ops for 2h and serving local persistent store.`);
+      const isWriteContext = /write|persist|delete|subscribe|broadcast|plan|stats|event/.test(context);
+      if (isWriteContext) {
+        firestoreWriteBackoffUntil = Date.now() + 2 * 60 * 60 * 1000;
+      } else {
+        firestoreQuotaBackoffUntil = Date.now() + 2 * 60 * 60 * 1000;
+      }
+      console.warn(`[AnestesiaPro Server] Firestore quota reached during ${context}; pausing ${isWriteContext ? 'writes' : 'reads'} for 2h and serving local persistent store.`);
     } else {
       console.warn(`[AnestesiaPro Server] Firestore notice (${context}):`, err?.message || err);
     }
@@ -726,11 +778,11 @@ async function startServer() {
     if (!canQueryFirestore()) return null;
     try {
       const chunksCol = collection(db, "education_resources", resourceId, 'media_chunks');
-      const snapshot = await getDocs(chunksCol);
-      if (snapshot.empty) return null;
+      const snapshot = await withServerTimeout(getDocs(query(chunksCol, limit(40))), 3000, null as any);
+      if (!snapshot || snapshot.empty) return null;
 
       const parts: { index: number; data: string }[] = [];
-      snapshot.forEach((d) => {
+      snapshot.forEach((d: any) => {
         const data = d.data();
         if (typeof data.index === 'number' && typeof data.data === 'string') {
           parts.push({ index: data.index, data: data.data });
@@ -750,8 +802,8 @@ async function startServer() {
     if (!canQueryFirestore()) return null;
     try {
       const slidesCol = collection(db, "education_resources", resourceId, 'carousel_slides');
-      const snapshot = await getDocs(slidesCol);
-      if (snapshot.empty) return null;
+      const snapshot = await withServerTimeout(getDocs(query(slidesCol, limit(25))), 3000, null as any);
+      if (!snapshot || snapshot.empty) return null;
 
       const slides: { index: number; imageUrl: string; imageData?: string; caption?: string }[] = [];
       snapshot.forEach((d) => {
@@ -773,7 +825,7 @@ async function startServer() {
         captions: slides.map(s => s.caption || '')
       };
     } catch (err) {
-      console.warn(`[AnestesiaPro Server] Error loading backend carousel slides for ${resourceId}:`, err);
+      handleFirestoreQuotaError(err, `load_carousel_slides_${resourceId}`);
       return null;
     }
   }
@@ -827,12 +879,12 @@ async function startServer() {
             ? imagesData[i]
             : (imgUrl.startsWith('data:') ? imgUrl : '');
 
-          const safeSlideUrl = (imgUrl && !imgUrl.startsWith('data:')) ? imgUrl : (imgData.length <= 750000 ? imgData : '');
+          const safeSlideUrl = (imgUrl && !imgUrl.startsWith('data:')) ? imgUrl : '';
           const safeSlideData = (imgData && imgData.length <= 750000) ? imgData : '';
 
           const slideData: Record<string, any> = {
             index: i,
-            imageUrl: safeSlideUrl || safeSlideData,
+            imageUrl: safeSlideUrl,
             caption: (captions && captions[i]) || `Lámina ${i + 1}`,
             updatedAt: nowIso
           };
@@ -846,9 +898,13 @@ async function startServer() {
     return count;
   }
 
-  // Safely backup one education resource to Cloud Firestore with strict <1MB parent doc protection
+  // Safely backup one education resource to Cloud Firestore with strict <1MB parent doc protection & short timeouts
   async function persistEducationResourceToFirestore(item: any): Promise<boolean> {
-    if (!item || !item.id || !canQueryFirestore()) return false;
+    if (!item || !item.id || !canWriteFirestore()) return false;
+    const itemSig = computeServerEduSig(item);
+    if (lastPersistedEduHashes.get(item.id) === itemSig) {
+      return true;
+    }
     try {
       const docRef = doc(db, "education_resources", item.id);
       let payload: any = { ...item };
@@ -856,6 +912,7 @@ async function startServer() {
       let hasMediaChunks = Boolean(payload.hasMediaChunks);
       let hasCarouselSlides = Boolean(payload.hasCarouselSlides);
       let mediaChunksCount = Number(payload.mediaChunksCount || 0);
+      let carouselSlidesCount = Number(payload.carouselSlidesCount || 0);
 
       // If item has /uploads/ file without fileDataUrl and is <= 10.5MB on disk, read from disk so Firestore has full backup!
       if ((!payload.fileDataUrl || typeof payload.fileDataUrl !== 'string') && typeof payload.url === 'string' && payload.url.startsWith('/uploads/')) {
@@ -896,11 +953,49 @@ async function startServer() {
         }
       }
 
+      const isMultiSlide = Boolean(
+        payload.isCarousel ||
+        (Array.isArray(payload.images) && payload.images.length > 1) ||
+        (Array.isArray(payload.imagesData) && payload.imagesData.length > 1)
+      );
+
+      // Deduplicate single-cover images so only ONE compact base64 copy lives in cloudImageData
+      if (!isMultiSlide && !payload.photoDeleted) {
+        const singleCandidates = [
+          payload.cloudImageData,
+          payload.fileDataUrl,
+          Array.isArray(payload.imagesData) ? payload.imagesData[0] : '',
+          Array.isArray(payload.images) ? payload.images[0] : '',
+          payload.url
+        ];
+        const compactCover = singleCandidates.find(
+          (c: any) => typeof c === 'string' && c.startsWith('data:image/') && c.length <= MAX_INLINE_MEDIA_SIZE
+        );
+        if (compactCover) {
+          payload.cloudImageData = compactCover;
+          if (typeof payload.fileDataUrl === 'string' && payload.fileDataUrl.startsWith('data:image/')) {
+            payload.fileDataUrl = '';
+          }
+          if (typeof payload.url === 'string' && (payload.url.startsWith('data:image/') || /^\/uploads\/\d{10,}_/.test(payload.url))) {
+            payload.url = '';
+          }
+          payload.imagesData = [];
+          payload.images = Array.isArray(payload.images)
+            ? payload.images.filter((u: any) => typeof u === 'string' && !u.startsWith('data:') && !/^\/uploads\/\d{10,}_/.test(u)).slice(0, 1)
+            : [];
+          hasMediaChunks = false;
+          mediaChunksCount = 0;
+          hasCarouselSlides = false;
+          carouselSlidesCount = 0;
+          payload.isCarousel = false;
+        }
+      }
+
       // Handle large single file (PDF, DOCX, PPTX, video, heavy photo)
       if (payload.fileDataUrl && typeof payload.fileDataUrl === 'string' && payload.fileDataUrl.length > MAX_INLINE_MEDIA_SIZE) {
         if (payload.fileDataUrl.length <= MAX_FIRESTORE_CHUNKABLE_CHARS) {
           try {
-            mediaChunksCount = await saveBackendMediaChunks(payload.id, payload.fileDataUrl);
+            mediaChunksCount = await withServerTimeout(saveBackendMediaChunks(payload.id, payload.fileDataUrl), 3500, 0);
             hasMediaChunks = mediaChunksCount > 0;
             payload.hasMediaChunks = hasMediaChunks;
             payload.mediaChunksCount = mediaChunksCount;
@@ -919,29 +1014,34 @@ async function startServer() {
       }
 
       // Handle multi-image carousels
-      if (
-        payload.isCarousel || 
-        (Array.isArray(payload.images) && payload.images.length > 1) ||
-        (Array.isArray(payload.imagesData) && payload.imagesData.length > 1)
-      ) {
+      if (isMultiSlide && !payload.photoDeleted) {
         try {
           const rawImages = payload.images || [];
           const rawImagesData = payload.imagesData || [];
           const captions = payload.imageCaptions || [];
           
-          const slidesCount = await saveBackendCarouselSlides(payload.id, rawImages, rawImagesData, captions);
-          hasCarouselSlides = slidesCount > 0 || hasCarouselSlides;
+          const slidesCount = await withServerTimeout(saveBackendCarouselSlides(payload.id, rawImages, rawImagesData, captions), 4500, 0);
+          const expectedTotal = slidesCount > 0 ? slidesCount : Math.max(rawImages.length, rawImagesData.length);
+          hasCarouselSlides = expectedTotal > 0 || hasCarouselSlides;
+          carouselSlidesCount = expectedTotal;
           payload.hasCarouselSlides = hasCarouselSlides;
+          payload.carouselSlidesCount = carouselSlidesCount;
 
-          const compactUrls = rawImages.filter((u: any) => typeof u === 'string' && (!u.startsWith('data:') || u.length <= MAX_INLINE_MEDIA_SIZE));
+          const durableUrls = rawImages.filter((u: any) => typeof u === 'string' && !u.startsWith('data:') && !/^\/uploads\/\d{10,}_/.test(u));
           const firstData = (rawImagesData[0] && typeof rawImagesData[0] === 'string' && rawImagesData[0].startsWith('data:') && rawImagesData[0].length <= MAX_INLINE_MEDIA_SIZE)
             ? rawImagesData[0]
             : ((rawImages[0]?.startsWith('data:') && rawImages[0].length <= MAX_INLINE_MEDIA_SIZE) ? rawImages[0] : '');
 
-          payload.images = compactUrls.length > 0 ? compactUrls.slice(0, 20) : rawImages.filter((u: any) => typeof u === 'string' && !u.startsWith('data:')).slice(0, 20);
-          payload.imagesData = firstData ? [firstData] : [];
-          if (!payload.url && payload.images[0]) {
-            payload.url = payload.images[0];
+          payload.images = durableUrls.length > 0 ? durableUrls.slice(0, 20) : [];
+          payload.imagesData = [];
+          if (firstData) {
+            payload.cloudImageData = firstData;
+          }
+          if (typeof payload.fileDataUrl === 'string' && payload.fileDataUrl.startsWith('data:image/')) {
+            payload.fileDataUrl = '';
+          }
+          if (typeof payload.url === 'string' && (payload.url.startsWith('data:') || /^\/uploads\/\d{10,}_/.test(payload.url))) {
+            payload.url = durableUrls[0] || '';
           }
         } catch (slideErr) {
           console.warn(`[AnestesiaPro Server] Error saving backend carousel slides for ${item.id}:`, slideErr);
@@ -950,10 +1050,22 @@ async function startServer() {
         payload.imagesData = payload.imagesData.filter((d: any) => typeof d === 'string' && (!d.startsWith('data:') || d.length <= MAX_INLINE_MEDIA_SIZE)).slice(0, 1);
       }
 
+      if (payload.photoDeleted) {
+        payload.cloudImageData = '';
+        payload.fileDataUrl = '';
+        payload.images = [];
+        payload.imagesData = [];
+        hasMediaChunks = false;
+        mediaChunksCount = 0;
+        hasCarouselSlides = false;
+        carouselSlidesCount = 0;
+      }
+
       let cleanedPayload = sanitizeForFirestore({
         ...payload,
         hasMediaChunks,
         hasCarouselSlides,
+        carouselSlidesCount,
         mediaChunksCount,
         images: Array.isArray(payload.images) ? payload.images : [],
         imagesData: Array.isArray(payload.imagesData) ? payload.imagesData : [],
@@ -969,24 +1081,57 @@ async function startServer() {
             imagesData: [],
             images: Array.isArray(cleanedPayload.images)
               ? cleanedPayload.images.filter((u: string) => typeof u === 'string' && !u.startsWith('data:'))
-              : []
+              : [],
+            cloudImageData: (typeof cleanedPayload.cloudImageData === 'string' && cleanedPayload.cloudImageData.length <= 420000)
+              ? cleanedPayload.cloudImageData
+              : ''
           };
         }
       } catch {}
 
-      await setDoc(docRef, cleanedPayload, { merge: true });
-      console.log(`[AnestesiaPro Server] Successfully backed up to Cloud Firestore: ${item.id}`);
-      return true;
+      const parentWritten = await withServerTimeout(
+        setDoc(docRef, cleanedPayload, { merge: true }).then(() => true),
+        2500,
+        false
+      );
+      if (parentWritten) {
+        lastPersistedEduHashes.set(item.id, itemSig);
+        touchFirestoreEducationManifest().catch(() => {});
+        console.log(`[AnestesiaPro Server] Successfully backed up to Cloud Firestore: ${item.id}`);
+      }
+      return parentWritten;
     } catch (fbSaveErr: any) {
       handleFirestoreQuotaError(fbSaveErr, `persist_education_${item.id}`);
       return false;
     }
   }
 
+  let lastFirestoreManifestTs = 0;
+  async function touchFirestoreEducationManifest(): Promise<void> {
+    if (!canWriteFirestore()) return;
+    try {
+      const now = Date.now();
+      await withServerTimeout(
+        setDoc(
+          doc(db, "app_meta", "education_manifest"),
+          { updatedAt: now, updatedIso: new Date(now).toISOString() },
+          { merge: true }
+        ),
+        2000,
+        undefined
+      );
+      lastFirestoreManifestTs = now;
+    } catch (err: any) {
+      handleFirestoreQuotaError(err, "write_education_manifest");
+    }
+  }
+
   // In-memory cache for Firestore educational resources to bypass daily read quota limits (50k/day)
   let cachedFirestoreResources: any[] | null = null;
   let lastFirestoreFetchTime = 0;
+  let lastForcedEducationRefreshAt = 0;
   const FIRESTORE_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours cache TTL to preserve daily Firestore quota
+  const FORCED_REFRESH_COOLDOWN = 60 * 1000; // 60s cooldown even when refresh=1 is requested
 
   function invalidateFirestoreCache() {
     cachedFirestoreResources = null;
@@ -994,13 +1139,33 @@ async function startServer() {
     console.log("[AnestesiaPro Server] Invalidated educational resources cache.");
   }
 
-  // Fetch all resources stored in Cloud Firestore from the backend, hydrating carousel slides cleanly
+  // Fetch all resources stored in Cloud Firestore from the backend
   async function fetchResourcesFromFirestoreBackend(forceRefresh = false): Promise<any[]> {
     if (!canQueryFirestore()) return cachedFirestoreResources || [];
     
     const now = Date.now();
     if (!forceRefresh && cachedFirestoreResources && (now - lastFirestoreFetchTime < FIRESTORE_CACHE_TTL)) {
       return cachedFirestoreResources;
+    }
+    if (forceRefresh && cachedFirestoreResources && (now - lastForcedEducationRefreshAt < FORCED_REFRESH_COOLDOWN)) {
+      return cachedFirestoreResources;
+    }
+    if (forceRefresh) {
+      lastForcedEducationRefreshAt = now;
+    }
+
+    // 1-unit manifest gate when server already holds a cached copy
+    if (cachedFirestoreResources && lastFirestoreManifestTs > 0) {
+      try {
+        const mSnap = await withServerTimeout(getDoc(doc(db, "app_meta", "education_manifest")), 2000, null as any);
+        if (mSnap && mSnap.exists() && Number(mSnap.data()?.updatedAt || 0) <= lastFirestoreManifestTs) {
+          lastFirestoreFetchTime = now;
+          return cachedFirestoreResources;
+        }
+      } catch (mErr) {
+        handleFirestoreQuotaError(mErr, "read_education_manifest");
+        if (!canQueryFirestore()) return cachedFirestoreResources || [];
+      }
     }
 
     try {
@@ -1028,7 +1193,7 @@ async function startServer() {
       const timeoutLimit = new Promise<any[]>((resolve) =>
         setTimeout(() => {
           resolve(cachedFirestoreResources || []);
-        }, 8000)
+        }, 4500)
       );
 
       return await Promise.race([fetchWithTimeout(), timeoutLimit]);
@@ -1299,9 +1464,10 @@ async function startServer() {
 
     let list = readEducationResources();
     const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
-    if (canQueryFirestore() && (forceRefresh || (!hasInitialFirestoreEducationSync && list.length === 0))) {
+    const allowForceSync = forceRefresh && (Date.now() - lastForcedEducationRefreshAt >= FORCED_REFRESH_COOLDOWN || list.length === 0);
+    if (canQueryFirestore() && (allowForceSync || (!hasInitialFirestoreEducationSync && list.length === 0))) {
       await Promise.race([
-        syncFirestoreToDiskInBackground(forceRefresh),
+        syncFirestoreToDiskInBackground(allowForceSync),
         new Promise<void>((resolve) => setTimeout(resolve, 3500))
       ]);
       list = readEducationResources();
@@ -1675,16 +1841,16 @@ async function startServer() {
       invalidateFirestoreCache();
       broadcastEducationUpdate('create');
 
-      // Await Cloud Firestore persistence (up to 6s) so cross-instance/Play Store sync is guaranteed before returning
+      // Local disk is saved; give Firestore at most 1.5s to confirm while background task finishes safely
       let cloudSynced = false;
-      if (cloudBackupCandidates.length > 0 && canQueryFirestore()) {
+      if (cloudBackupCandidates.length > 0 && canWriteFirestore()) {
         const cloudBackupPromise = Promise.all(
           cloudBackupCandidates.map((item) => persistEducationResourceToFirestore(item))
-        ).then((results) => results.some(Boolean));
+        ).then((results) => results.some(Boolean)).catch(() => false);
 
         cloudSynced = await Promise.race([
           cloudBackupPromise,
-          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000))
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500))
         ]);
       }
 
@@ -1830,7 +1996,9 @@ async function startServer() {
           ...mergedUpdate,
           images: updates.photoDeleted ? [] : resolvedImages,
           imagesData: [],
-          isCarousel: updates.photoDeleted ? false : Boolean(mergedUpdate.isCarousel || existingItem.isCarousel || resolvedImages.length > 1)
+          isCarousel: updates.photoDeleted
+            ? false
+            : (updates.replaceImages ? Boolean(mergedUpdate.isCarousel || resolvedImages.length > 1) : Boolean(mergedUpdate.isCarousel || existingItem.isCarousel || resolvedImages.length > 1))
         };
       }
 
@@ -1846,15 +2014,15 @@ async function startServer() {
 
       const responseResource = compactToSave.find((r) => r.id === id) || compactToSave[0];
       let cloudSynced = false;
-      if (canQueryFirestore()) {
+      if (canWriteFirestore()) {
         cloudSynced = await Promise.race([
           persistEducationResourceToFirestore({
             ...mergedUpdate,
             id,
             fileDataUrl: updates.fileDataUrl || "",
             imagesData: rawBase64Images
-          }),
-          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000))
+          }).catch(() => false),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500))
         ]);
       }
       res.json({ success: true, cloudSynced, resource: responseResource, allResources: compactToSave });
@@ -1938,24 +2106,26 @@ async function startServer() {
         deletedIds: getDeletedIds() 
       });
 
-      // Delete from Cloud Firestore asynchronously in the background
+      // Delete from Cloud Firestore asynchronously in the background with short timeouts
       setImmediate(async () => {
-        if (canQueryFirestore()) {
+        if (canWriteFirestore()) {
           try {
             const docRef = doc(db, "education_resources", id);
-            await deleteDoc(docRef);
+            await withServerTimeout(deleteDoc(docRef), 2000, undefined);
+            lastPersistedEduHashes.delete(id);
 
             // Record tombstone in cloud app_meta/deleted_resources if not protected
             if (!PROTECTED_RESOURCE_IDS.has(id)) {
               const tombstonesRef = doc(db, "app_meta", "deleted_resources");
-              const tombSnap = await getDoc(tombstonesRef);
-              const existingIds: string[] = tombSnap.exists() && Array.isArray(tombSnap.data()?.ids) 
+              const tombSnap = await withServerTimeout(getDoc(tombstonesRef), 2000, null as any);
+              const existingIds: string[] = tombSnap && tombSnap.exists() && Array.isArray(tombSnap.data()?.ids) 
                 ? tombSnap.data()!.ids 
                 : [];
               if (!existingIds.includes(id)) {
-                await setDoc(tombstonesRef, { ids: [...existingIds, id], updatedAt: new Date().toISOString() }, { merge: true });
+                await withServerTimeout(setDoc(tombstonesRef, { ids: [...existingIds, id], updatedAt: new Date().toISOString() }, { merge: true }), 2000, undefined);
               }
             }
+            await touchFirestoreEducationManifest();
             console.log(`[AnestesiaPro Server] Successfully deleted from Cloud Firestore: ${id}`);
           } catch (fbDelErr: any) {
             handleFirestoreQuotaError(fbDelErr, `delete_education_${id}`);
@@ -2131,10 +2301,14 @@ async function startServer() {
       writeJsonFile(notificationsFile, currentNotifs);
       writeJsonFile(notificationsBackupFile, currentNotifs);
 
-      if (canQueryFirestore()) {
+      if (canWriteFirestore()) {
         try {
           const cleanNotif = sanitizeForFirestore(newNotif);
-          setDoc(doc(db, "notifications", newNotif.id), cleanNotif).catch(e => {
+          withServerTimeout(
+            setDoc(doc(db, "notifications", newNotif.id), cleanNotif),
+            2500,
+            undefined
+          ).catch(e => {
             handleFirestoreQuotaError(e, "notification_write");
           });
         } catch (fbErr) {
@@ -2439,14 +2613,15 @@ async function startServer() {
         existing.userName !== resolvedName ||
         (existing.subscription?.endpoint || "") !== (newEntry.subscription?.endpoint || "");
 
-      if (pushChanged && canQueryFirestore()) {
+      if (pushChanged && canWriteFirestore()) {
         try {
           const subId = newEntry.id || `sub_${Date.now()}`;
           const subDoc = doc(db, "push_subscriptions", subId);
-          await Promise.race([
+          await withServerTimeout(
             setDoc(subDoc, sanitizeForFirestore(newEntry), { merge: true }),
-            new Promise((resolve) => setTimeout(resolve, 2000))
-          ]);
+            2000,
+            undefined
+          );
         } catch (fbSubErr) {
           handleFirestoreQuotaError(fbSubErr, "push_subscribe");
         }
@@ -2507,10 +2682,14 @@ async function startServer() {
       writeJsonFile(notificationsFile, currentNotifs.slice(0, 20));
       writeJsonFile(notificationsBackupFile, currentNotifs.slice(0, 20));
 
-      if (canQueryFirestore()) {
+      if (canWriteFirestore()) {
         try {
           const cleanNotif = sanitizeForFirestore(notifObj);
-          setDoc(doc(db, "notifications", notifId), cleanNotif).catch(e => {
+          withServerTimeout(
+            setDoc(doc(db, "notifications", notifId), cleanNotif),
+            2500,
+            undefined
+          ).catch(e => {
             handleFirestoreQuotaError(e, "broadcast_notification");
           });
         } catch (fbErr) {
@@ -2597,6 +2776,7 @@ async function startServer() {
   // ==========================================
 
   let lastStatsFirestoreWriteAt = 0;
+  let lastSavedStatsSig = "";
   const STATS_FIRESTORE_DEBOUNCE_MS = 3 * 60 * 1000; // Write global_stats to Firestore at most once every 3 minutes
 
   const saveStats = async (stats: any, forceCloud: boolean = false): Promise<void> => {
@@ -2606,7 +2786,19 @@ async function startServer() {
     if (!forceCloud && (now - lastStatsFirestoreWriteAt < STATS_FIRESTORE_DEBOUNCE_MS)) {
       return;
     }
-    if (canQueryFirestore()) {
+    const nextSig = JSON.stringify({
+      v: stats.visits,
+      u: stats.uniqueDevices,
+      a: stats.appInstalls,
+      d: stats.totalDownloads,
+      iv: stats.itemViews,
+      id: stats.itemDownloads,
+      mv: stats.moduleVisits
+    });
+    if (!forceCloud && nextSig === lastSavedStatsSig) {
+      return;
+    }
+    if (canWriteFirestore()) {
       lastStatsFirestoreWriteAt = now;
       try {
         const statsRef = doc(db, "app_meta", "global_stats");
@@ -2614,10 +2806,14 @@ async function startServer() {
           ...stats,
           updatedAt: new Date().toISOString()
         });
-        await Promise.race([
-          setDoc(statsRef, sanitized, { merge: true }),
-          new Promise((resolve) => setTimeout(resolve, 2500))
-        ]);
+        const written = await withServerTimeout(
+          setDoc(statsRef, sanitized, { merge: true }).then(() => true),
+          2500,
+          false
+        );
+        if (written) {
+          lastSavedStatsSig = nextSig;
+        }
       } catch (e) {
         handleFirestoreQuotaError(e, "save_stats");
       }
@@ -2630,7 +2826,8 @@ async function startServer() {
     try {
       console.log("[AnestesiaPro Server] Syncing and merging stats with Cloud Firestore on startup...");
       const statsRef = doc(db, "app_meta", "global_stats");
-      const snap = await getDoc(statsRef);
+      const snap = await withServerTimeout(getDoc(statsRef), 2500, null as any);
+      if (!snap) return;
       if (snap.exists()) {
         const cloudStats = snap.data();
         const currentLocal = getCleanStats();
@@ -2679,12 +2876,16 @@ async function startServer() {
         writeJsonFile(statsBackupFile, merged);
         lastStatsFirestoreWriteAt = Date.now();
         console.log("[AnestesiaPro Server] Global stats synchronized cleanly from cloud.");
-      } else {
+      } else if (canWriteFirestore()) {
         const currentLocal = getCleanStats();
-        await setDoc(statsRef, {
-          ...currentLocal,
-          updatedAt: new Date().toISOString()
-        });
+        await withServerTimeout(
+          setDoc(statsRef, {
+            ...currentLocal,
+            updatedAt: new Date().toISOString()
+          }),
+          2500,
+          undefined
+        );
         lastStatsFirestoreWriteAt = Date.now();
         console.log("[AnestesiaPro Server] Initialized new global stats record in Cloud Firestore.");
       }
@@ -2700,10 +2901,10 @@ async function startServer() {
       const subs = readJsonFile<any[]>(pushSubscriptionsFile, []);
       if (subs.length === 0) {
         const colRef = collection(db, "push_subscriptions");
-        const snap = await getDocs(query(colRef, limit(50)));
-        if (!snap.empty) {
+        const snap = await withServerTimeout(getDocs(query(colRef, limit(50))), 2500, null as any);
+        if (snap && !snap.empty) {
           const cloudSubs: any[] = [];
-          snap.forEach(d => {
+          snap.forEach((d: any) => {
             const data = d.data();
             if (data) cloudSubs.push({ ...data, id: data.id || d.id });
           });
@@ -2973,11 +3174,12 @@ async function startServer() {
       currentEvents.unshift(installEvt);
       if (currentEvents.length > 300) currentEvents.length = 300;
       writeJsonFile(adminEventsFile, currentEvents);
-      if (canQueryFirestore()) {
-        await Promise.race([
+      if (canWriteFirestore()) {
+        withServerTimeout(
           setDoc(doc(db, "eventos_anestesiapro", installEvt.id), installEvt),
-          new Promise((resolve) => setTimeout(resolve, 2000))
-        ]).catch((e) => handleFirestoreQuotaError(e, "install_event_write"));
+          2000,
+          undefined
+        ).catch((e) => handleFirestoreQuotaError(e, "install_event_write"));
       }
 
       // Send instant Web Push notification directly to Dr. Carlos Leal's registered devices
@@ -3136,11 +3338,12 @@ async function startServer() {
       writeJsonFile(adminEventsFile, events);
       lastCloudEventsFetchAt = 0;
 
-      if (newEvent.type === "registration" && canQueryFirestore()) {
-        await Promise.race([
+      if (newEvent.type === "registration" && canWriteFirestore()) {
+        withServerTimeout(
           setDoc(doc(db, "eventos_anestesiapro", newEvent.id), newEvent),
-          new Promise((resolve) => setTimeout(resolve, 2000))
-        ]).catch((e) => handleFirestoreQuotaError(e, "admin_events_write"));
+          2000,
+          undefined
+        ).catch((e) => handleFirestoreQuotaError(e, "admin_events_write"));
       }
 
       res.json({ success: true, event: newEvent });
@@ -3623,9 +3826,9 @@ async function startServer() {
       let cloudStatus: 'cloud' | 'server_cache' | 'quota_limited' = 'server_cache';
       let cloudTotalCount = 0;
 
-      if (Date.now() < firestoreQuotaBackoffUntil && !forceCloud) {
+      if (Date.now() < firestoreQuotaBackoffUntil) {
         cloudStatus = 'quota_limited';
-      } else if (Boolean(db) && (forceCloud || Date.now() - lastCloudUsersFetchAt > 600000)) {
+      } else if (Boolean(db) && (forceCloud || Date.now() - lastCloudUsersFetchAt > 1800000)) {
         lastCloudUsersFetchAt = Date.now();
         try {
           const firestoreList: any[] = [];
@@ -3653,15 +3856,19 @@ async function startServer() {
             });
           }
 
-          try {
-            const countSnap: any = await Promise.race([
-              getCountFromServer(colRef),
-              new Promise((resolve) => setTimeout(() => resolve(null), 2500))
-            ]);
-            if (countSnap && typeof countSnap.data === "function") {
-              cloudTotalCount = Number(countSnap.data()?.count || 0);
-            }
-          } catch {}
+          if (snap && snap.docs && snap.docs.length < pageLimit) {
+            cloudTotalCount = snap.docs.length;
+          } else {
+            try {
+              const countSnap: any = await Promise.race([
+                getCountFromServer(colRef),
+                new Promise((resolve) => setTimeout(() => resolve(null), 2500))
+              ]);
+              if (countSnap && typeof countSnap.data === "function") {
+                cloudTotalCount = Number(countSnap.data()?.count || 0);
+              }
+            } catch {}
+          }
 
           cloudStatus = 'cloud';
           if (firestoreList.length > 0) {
@@ -3966,7 +4173,7 @@ async function startServer() {
       writeJsonFile(registeredUsersBackupFile, consolidatedUsers);
 
       // Migrate consolidated users into canonical registered_users ONLY (compact without base64 bloat)
-      if (canQueryFirestore()) {
+      if (canWriteFirestore()) {
         const syncPromises: Promise<any>[] = [];
         for (const u of consolidatedUsers) {
           if (u && u.id) {
@@ -3980,7 +4187,7 @@ async function startServer() {
         }
         await Promise.race([
           Promise.allSettled(syncPromises),
-          new Promise((resolve) => setTimeout(resolve, 4500))
+          new Promise((resolve) => setTimeout(resolve, 3500))
         ]);
       }
 
@@ -4453,14 +4660,14 @@ async function startServer() {
         lastCloudEventsFetchAt = 0;
       }
       let firestorePersisted = !profileCoreChanged;
-      if (profileCoreChanged && canQueryFirestore()) {
+      if (profileCoreChanged && canWriteFirestore()) {
         try {
           const sanitized = sanitizeUserForFirestore(updatedUser);
           await Promise.race([
             setDoc(doc(db, "registered_users", userId), sanitized, { merge: true }).then(() => {
               firestorePersisted = true;
             }),
-            new Promise((resolve) => setTimeout(resolve, 4500))
+            new Promise((resolve) => setTimeout(resolve, 1500))
           ]);
         } catch (fbSyncErr) {
           handleFirestoreQuotaError(fbSyncErr, "user_register_write");
@@ -4518,15 +4725,12 @@ async function startServer() {
         writeJsonFile(notificationsFile, notifs.slice(0, 100));
         writeJsonFile(notificationsBackupFile, notifs.slice(0, 100));
 
-        if (canQueryFirestore()) {
+        if (canWriteFirestore()) {
           const cleanEvent = sanitizeForFirestore(regEvent);
           const cleanNotif = sanitizeForFirestore(regNotif);
-          await Promise.race([
-            Promise.allSettled([
-              setDoc(doc(db, "eventos_anestesiapro", regEvent.id), cleanEvent),
-              setDoc(doc(db, "notifications", regNotif.id), cleanNotif, { merge: true })
-            ]),
-            new Promise((resolve) => setTimeout(resolve, 2500))
+          Promise.allSettled([
+            withServerTimeout(setDoc(doc(db, "eventos_anestesiapro", regEvent.id), cleanEvent), 2500, undefined),
+            withServerTimeout(setDoc(doc(db, "notifications", regNotif.id), cleanNotif, { merge: true }), 2500, undefined)
           ]).catch((e) => handleFirestoreQuotaError(e, "register_event_write"));
         }
 
@@ -4564,8 +4768,8 @@ async function startServer() {
         let recovered: any = null;
         if (canQueryFirestore()) {
           try {
-            const snap = await getDoc(doc(db, "registered_users", id));
-            if (snap.exists()) {
+            const snap = await withServerTimeout(getDoc(doc(db, "registered_users", id)), 2000, null as any);
+            if (snap && snap.exists()) {
               recovered = { ...snap.data(), id: snap.id };
             }
           } catch {}
@@ -4595,14 +4799,18 @@ async function startServer() {
       writeJsonFile(registeredUsersBackupFile, users);
       lastCloudUsersFetchAt = 0;
 
-      if (canQueryFirestore()) {
+      if (canWriteFirestore()) {
         try {
           const sanitizedPlan = sanitizeUserForFirestore({
             ...users[idx],
             elitePlan: users[idx].elitePlan,
             lastActiveAt: users[idx].lastActiveAt
           });
-          setDoc(doc(db, "registered_users", id), sanitizedPlan, { merge: true }).catch(fbErr => {
+          withServerTimeout(
+            setDoc(doc(db, "registered_users", id), sanitizedPlan, { merge: true }),
+            2500,
+            undefined
+          ).catch(fbErr => {
             handleFirestoreQuotaError(fbErr, "elite_plan_write");
           });
         } catch (fbErr) {
@@ -4664,12 +4872,12 @@ async function startServer() {
       }
 
       // Delete from canonical + legacy Firestore user collections & store tombstone
-      if (canQueryFirestore()) {
+      if (canWriteFirestore()) {
         Promise.allSettled([
-          deleteDoc(doc(db, "registered_users", id)),
-          deleteDoc(doc(db, "medicos_registrados", id)),
-          deleteDoc(doc(db, "usuarios_anestesiapro", id)),
-          setDoc(doc(db, "app_meta", "deleted_users"), { ids: newDeleted, updatedAt: new Date().toISOString() }, { merge: true })
+          withServerTimeout(deleteDoc(doc(db, "registered_users", id)), 2000, undefined),
+          withServerTimeout(deleteDoc(doc(db, "medicos_registrados", id)), 2000, undefined),
+          withServerTimeout(deleteDoc(doc(db, "usuarios_anestesiapro", id)), 2000, undefined),
+          withServerTimeout(setDoc(doc(db, "app_meta", "deleted_users"), { ids: newDeleted, updatedAt: new Date().toISOString() }, { merge: true }), 2000, undefined)
         ]).catch((e) => handleFirestoreQuotaError(e, "user_delete"));
       }
 
@@ -4718,12 +4926,12 @@ async function startServer() {
           const rawDecoded = decodeURIComponent(identifier).trim();
 
           if (rawDecoded.startsWith("usr_")) {
-            const directSnap = await getDoc(doc(db, "registered_users", rawDecoded));
-            if (directSnap.exists()) {
+            const directSnap = await withServerTimeout(getDoc(doc(db, "registered_users", rawDecoded)), 2500, null as any);
+            if (directSnap && directSnap.exists()) {
               firestoreList.push({ ...directSnap.data(), id: directSnap.data()?.id || directSnap.id });
             }
           } else if (clean.includes("@")) {
-            const snap = await getDocs(query(colRef, where("email", "==", clean), limit(1)));
+            const snap = await withServerTimeout(getDocs(query(colRef, where("email", "==", clean), limit(1))), 2500, null as any);
             if (snap && !snap.empty) {
               snap.forEach((d: any) => {
                 const data = d.data();
@@ -4732,7 +4940,7 @@ async function startServer() {
             }
           } else if (cleanDigits.length >= 6) {
             // Targeted idNumber lookup (1 read unit instead of scanning 80 docs)
-            const snapByCedula = await getDocs(query(colRef, where("idNumber", "==", rawDecoded.toUpperCase()), limit(1)));
+            const snapByCedula = await withServerTimeout(getDocs(query(colRef, where("idNumber", "==", rawDecoded.toUpperCase()), limit(1))), 2500, null as any);
             if (snapByCedula && !snapByCedula.empty) {
               snapByCedula.forEach((d: any) => {
                 const data = d.data();
@@ -4740,7 +4948,7 @@ async function startServer() {
               });
             } else if (forceCloud && Date.now() - lastCloudUsersFetchAt > 600000) {
               lastCloudUsersFetchAt = Date.now();
-              const snap = await getDocs(query(colRef, limit(50)));
+              const snap = await withServerTimeout(getDocs(query(colRef, limit(50))), 3000, null as any);
               if (snap && !snap.empty) {
                 snap.forEach((d: any) => {
                   const data = d.data();
@@ -4750,7 +4958,7 @@ async function startServer() {
             }
           } else if (forceCloud && Date.now() - lastCloudUsersFetchAt > 600000) {
             lastCloudUsersFetchAt = Date.now();
-            const snap = await getDocs(query(colRef, limit(50)));
+            const snap = await withServerTimeout(getDocs(query(colRef, limit(50))), 3000, null as any);
             if (snap && !snap.empty) {
               snap.forEach((d: any) => {
                 const data = d.data();
