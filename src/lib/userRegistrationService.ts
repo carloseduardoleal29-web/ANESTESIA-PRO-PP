@@ -1363,21 +1363,82 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
   const normalizeDigits = (val?: string) => (val || '').replace(/[^0-9]/g, '');
   const normalizeEmail = (val?: string) => (val || '').toLowerCase().trim();
 
+  const KNOWN_FAKE_USER_IDS = new Set([
+    'usr_1791159033425_q29qi', // seeded placeholder +584121234567
+    'usr_1791214914718_9n7e4', // seeded placeholder +584145551234
+    'usr_1791452342169_7pqwr', // seeded placeholder +584129876543
+    'usr_1792080674460_na01d', // seeded placeholder +58 412 888 9900
+    'usr_1792082975628_gcgkq', // seeded placeholder +58 412 777 6655
+    'usr_dr_david_solorzano_2026', // fake duplicate +58 414 900 8877
+    'usr_dra_katiusca_2026', // fake duplicate without phone
+    'usr_elena_rodriguez_2026', // seeded placeholder +58 424 555 8899
+    'usr_evt_aanestesiologo', // anonymous placeholder
+    'usr_gabriel_perez_col_2026', // seeded placeholder +57 310 987 6543
+    'usr_miguel_santos_2026', // seeded placeholder +57 300 444 1122
+    'usr_roberto_mendoza_2026', // seeded placeholder +52 55 1234 5678
+    'usr_sofia_benitez_2026', // seeded placeholder +58 412 333 7711
+    'usr_valentina_morales_2026' // seeded placeholder +58 414 123 4567
+  ]);
+
+  const KNOWN_FAKE_EMAILS = new Set([
+    'drfernandogutierrez@gmail.com',
+    'dr.robertosilva.anestesia@gmail.com',
+    'dr.valentina.morales@gmail.com',
+    'valentina.morales.anest@gmail.com',
+    'carlos.silva.anest@gmail.com',
+    'dra.maria.gomez.anest@gmail.com',
+    'dr.davidsolorzano.anest@gmail.com',
+    'dra.katiusca.anestesia@gmail.com',
+    'elena.rodriguez.anestesia@gmail.com',
+    'dr.gabrielperez.anest@outlook.com',
+    'miguel.santos.anest@medellin.co',
+    'dr.roberto.mendoza.anest@gmail.com',
+    'sofia.benitez.res@gmail.com',
+    'medico_anonimo@anestesiapro.com'
+  ]);
+
+  const KNOWN_FAKE_PHONES = new Set([
+    '584121234567',
+    '584145551234',
+    '584129876543',
+    '584141234567',
+    '584128889900',
+    '584127776655',
+    '584149008877',
+    '584245558899',
+    '573109876543',
+    '573004441122',
+    '525512345678',
+    '584123337711'
+  ]);
+
   const isCarlosLeal = (u: RegisteredUser) => {
     if (!u) return false;
     const email = normalizeEmail(u.email);
     const cedulaDigits = normalizeDigits(u.idNumber);
     const uId = (u.id || '').toLowerCase();
     return email === 'carloseduardoleal29@gmail.com' ||
+      email === 'carloseduradoleal29@gmail.com' ||
       email === 'carlos.leal@anestesiapro.com' ||
       cedulaDigits === '15489288' ||
+      cedulaDigits === '1489288' ||
       uId === 'usr_carlos_leal_admin';
   };
 
   const validUsers = rawUsers.filter(u => {
     if (!u || !u.fullName || String(u.fullName).trim().length < 3) return false;
+    if (isCarlosLeal(u)) return true;
+    const lowerId = String(u.id || '').toLowerCase().trim();
     const lowerName = String(u.fullName).toLowerCase().trim();
     const lowerEmail = normalizeEmail(u.email);
+    const phoneDigits = normalizePhoneDigits(u.phone);
+
+    if (KNOWN_FAKE_USER_IDS.has(lowerId) || KNOWN_FAKE_EMAILS.has(lowerEmail)) {
+      return false;
+    }
+    if (phoneDigits && KNOWN_FAKE_PHONES.has(phoneDigits)) {
+      return false;
+    }
     if (
       lowerName === 'colega visitante' ||
       lowerName === 'colega anónimo' ||
@@ -1516,8 +1577,10 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
         elitePlan: pickBestElitePlan(existing.elitePlan, user.elitePlan),
         registeredAt: existing.registeredAt && user.registeredAt
           ? (new Date(existing.registeredAt).getTime() < new Date(user.registeredAt).getTime() ? existing.registeredAt : user.registeredAt)
-          : (existing.registeredAt || user.registeredAt || new Date().toISOString()),
-        lastActiveAt: new Date().toISOString()
+          : (existing.registeredAt || user.registeredAt || ''),
+        lastActiveAt: existing.lastActiveAt && user.lastActiveAt
+          ? (new Date(existing.lastActiveAt).getTime() > new Date(user.lastActiveAt).getTime() ? existing.lastActiveAt : user.lastActiveAt)
+          : (user.lastActiveAt || existing.lastActiveAt || existing.registeredAt || user.registeredAt || '')
       };
     } else {
       deduplicatedOthers.push({
@@ -1526,8 +1589,8 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
         isAdmin: false,
         email: userEmail,
         elitePlan: pickBestElitePlan(user.elitePlan),
-        registeredAt: user.registeredAt || new Date().toISOString(),
-        lastActiveAt: user.lastActiveAt || new Date().toISOString()
+        registeredAt: user.registeredAt || '',
+        lastActiveAt: user.lastActiveAt || user.registeredAt || ''
       });
     }
   }
@@ -1753,6 +1816,11 @@ function buildStatsSummary(
  * Fetches registered users for Dr. Carlos Leal's Admin Panel
  * Uses server API + canonical Firestore collection with 3-min cache, quota protection, and real total counts.
  */
+export function getCachedRealRegisteredUsers(): RegisteredUser[] {
+  const cached = clientUsersCache?.users || readPersistentAdminCrmCache();
+  return deduplicateClientUsers([buildMasterCarlosProfile(), ...(Array.isArray(cached) ? cached : [])]);
+}
+
 export async function getRegisteredUsersList(
   pin: string = '2534',
   forceCloud: boolean = false,
@@ -1789,28 +1857,30 @@ export async function getRegisteredUsersList(
   let serverCloudStatus: RegistrationStatsSummary['cloudStatus'] | undefined;
   let serverTotalCount = 0;
 
-  try {
-    const url = resolveAppUrl(`/api/users?pin=${encodeURIComponent(pin)}&forceCloud=${forceCloud}&limit=${pageLimit}&_t=${Date.now()}`);
-    const res = await withTimeout(
-      fetch(url, {
-        headers: {
-          'x-author-pin': pin,
-          'Cache-Control': 'no-cache'
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const url = resolveAppUrl(`/api/users?pin=${encodeURIComponent(pin)}&forceCloud=${forceCloud}&limit=${pageLimit}&_t=${Date.now()}`);
+      const res = await withTimeout(
+        fetch(url, {
+          headers: {
+            'x-author-pin': pin,
+            'Cache-Control': 'no-cache'
+          }
+        }),
+        timeoutMs,
+        null as any
+      );
+      if (res && res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.users)) {
+          serverUsers = data.users;
+          serverCloudStatus = data.cloudStatus || data.stats?.cloudStatus;
+          serverTotalCount = Number(data.stats?.totalUsers || data.totalUsers || 0);
         }
-      }),
-      timeoutMs,
-      null as any
-    );
-    if (res && res.ok) {
-      const data = await res.json();
-      if (data.success && Array.isArray(data.users)) {
-        serverUsers = data.users;
-        serverCloudStatus = data.cloudStatus || data.stats?.cloudStatus;
-        serverTotalCount = Number(data.stats?.totalUsers || data.totalUsers || 0);
       }
+    } catch (err) {
+      console.warn('[AnestesiaPro Admin] Server API fetch note:', err);
     }
-  } catch (err) {
-    console.warn('[AnestesiaPro Admin] Server API fetch note:', err);
   }
 
   let firestoreUsers: RegisteredUser[] = [];
@@ -1819,8 +1889,8 @@ export async function getRegisteredUsersList(
   let clientCloudSuccess = false;
   let quotaHit = serverCloudStatus === 'quota_limited' || Date.now() < clientUserFirestoreQuotaUntil;
 
-  // Query canonical collection directly only if forced or server didn't provide live cloud results
-  if ((forceCloud || serverUsers.length <= 1 || serverCloudStatus !== 'cloud') && db && Date.now() >= clientUserFirestoreQuotaUntil) {
+  // Query canonical collection directly on static hosts, when forced, or when server didn't provide live cloud results
+  if ((isStaticHostingEnvironment() || forceCloud || serverUsers.length <= 1 || serverCloudStatus !== 'cloud') && db && Date.now() >= clientUserFirestoreQuotaUntil) {
     try {
       const colRef = collection(db, 'registered_users');
       let snap: any = null;

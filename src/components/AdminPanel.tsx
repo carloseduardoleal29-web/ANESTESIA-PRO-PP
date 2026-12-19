@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { DoctorUser } from '../types/user';
 import { getAllDoctors, getNotifications, getAdminEvents, sendBroadcastNotification } from '../lib/userService';
 import {
@@ -43,8 +44,10 @@ export function AdminPanel({ onClose }: Props) {
     (u.idNumber || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex flex-col">
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] bg-slate-950 flex flex-col w-full h-[100dvh] overflow-hidden">
       {/* Barra superior de Administrador */}
       <header className="bg-slate-900 border-b border-slate-800 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -277,6 +280,7 @@ export function AdminPanel({ onClose }: Props) {
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

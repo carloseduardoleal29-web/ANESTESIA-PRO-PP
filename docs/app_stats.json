@@ -1,6 +1,6 @@
 {
-  "visits": 2340,
-  "uniqueDevices": 235,
+  "visits": 2374,
+  "uniqueDevices": 236,
   "appInstalls": 214,
   "totalDownloads": 1362,
   "itemDownloads": {
@@ -99,7 +99,7 @@
     "res-1797337452798-reha9": 0
   },
   "moduleVisits": {
-    "inicio": 161807,
+    "inicio": 161813,
     "preanestesia": 46307,
     "viaAerea": 53676,
     "escalas": 29484,
@@ -120,7 +120,7 @@
     "Tablet / iPad 📲": 1,
     "Tablet 📲": 12,
     "iPhone (Apple) 📱": 1,
-    "Computadora / PC 💻": 160,
+    "Computadora / PC 💻": 194,
     "Smartphone Android 📱": 8
   },
   "locations": {
@@ -128,7 +128,7 @@
     "🇦🇷 Argentina": 13,
     "🇲🇽 México": 41,
     "🇪🇸 España": 23,
-    "🇺🇸 Estados Unidos": 26,
+    "🇺🇸 Estados Unidos": 60,
     "🇨🇴 Colombia": 47,
     "🇻🇪 Venezuela / Latinoamérica": 1
   },

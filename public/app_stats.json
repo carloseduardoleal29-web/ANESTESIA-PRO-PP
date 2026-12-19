@@ -1,10 +1,10 @@
 {
-  "visits": 2274,
-  "uniqueDevices": 215,
-  "appInstalls": 213,
-  "totalDownloads": 1361,
+  "visits": 2350,
+  "uniqueDevices": 236,
+  "appInstalls": 214,
+  "totalDownloads": 1362,
   "itemDownloads": {
-    "res-modulo-preanestesia-consultado": 163,
+    "res-modulo-preanestesia-consultado": 164,
     "res-guia-eras-cesarea-2025": 111,
     "res-fona-cricotiroidotomia": 48,
     "res-caso-elaine-bromiley": 35,
@@ -99,7 +99,7 @@
     "res-1797337452798-reha9": 0
   },
   "moduleVisits": {
-    "inicio": 161798,
+    "inicio": 161809,
     "preanestesia": 46307,
     "viaAerea": 53676,
     "escalas": 29484,
@@ -116,19 +116,19 @@
   },
   "devices": {
     "Smartphone (Móvil) 📱": 1,
-    "Computadora PC (Windows) 💻": 47,
+    "Computadora PC (Windows) 💻": 52,
     "Tablet / iPad 📲": 1,
     "Tablet 📲": 12,
     "iPhone (Apple) 📱": 1,
-    "Computadora / PC 💻": 145,
+    "Computadora / PC 💻": 170,
     "Smartphone Android 📱": 8
   },
   "locations": {
-    "🇻🇪 Venezuela": 49,
+    "🇻🇪 Venezuela": 54,
     "🇦🇷 Argentina": 13,
     "🇲🇽 México": 41,
     "🇪🇸 España": 23,
-    "🇺🇸 Estados Unidos": 11,
+    "🇺🇸 Estados Unidos": 36,
     "🇨🇴 Colombia": 47,
     "🇻🇪 Venezuela / Latinoamérica": 1
   },

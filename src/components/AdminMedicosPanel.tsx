@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Users, Search, ShieldCheck, RefreshCw, X, FileSpreadsheet, FileJson,
   Globe, Mail, Phone, Calendar, Smartphone, Trash2, CheckCircle2,
   Stethoscope, Building2, Sparkles, Star, Eye, Zap, Bell, Crown,
-  AlertTriangle, Cloud, MessageCircle, ChevronDown, Clock
+  Cloud, MessageCircle, ChevronDown, SlidersHorizontal, CreditCard
 } from 'lucide-react';
 import {
   RegisteredUser,
   RegistrationStatsSummary,
+  getCachedRealRegisteredUsers,
   getRegisteredUsersList,
   loadMoreRegisteredUsersPage,
   runClientDeepCloudRescue,
@@ -19,6 +21,7 @@ import {
   isCarlosAdminUser
 } from '../lib/userRegistrationService';
 import { resolveAppUrl } from '../lib/statsService';
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
 import { DigitalCredentialModal } from './DigitalCredentialModal';
 import {
   requestPushPermissionAndSubscribe,
@@ -32,22 +35,23 @@ interface AdminMedicosPanelProps {
   onClose: () => void;
 }
 
-type SegmentFilter = 'all' | 'play_store' | 'active_7d' | 'elite' | 'standard';
+type SegmentFilter = 'all' | 'real_colleagues' | 'elite' | 'standard' | 'android';
 
 export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, onClose }) => {
-  const [medicos, setMedicos] = useState<RegisteredUser[]>([]);
+  const [medicos, setMedicos] = useState<RegisteredUser[]>(() => getCachedRealRegisteredUsers());
   const [statsSummary, setStatsSummary] = useState<RegistrationStatsSummary | null>(null);
   const [lastDocSnapshot, setLastDocSnapshot] = useState<any>(null);
   const [hasMore, setHasMore] = useState<boolean>(false);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
 
-  const [loading, setLoading] = useState<boolean>(true);
+  const [initialFetching, setInitialFetching] = useState<boolean>(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState<boolean>(false);
   const [isDeepScanning, setIsDeepScanning] = useState<boolean>(false);
+  const [showTools, setShowTools] = useState<boolean>(false);
+
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [segmentFilter, setSegmentFilter] = useState<SegmentFilter>('all');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [syncSuccessMessage, setSyncSuccessMessage] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
 
   const [selectedDoctorForCarnet, setSelectedDoctorForCarnet] = useState<RegisteredUser | null>(null);
@@ -62,60 +66,78 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
   const [planNotesInput, setPlanNotesInput] = useState<string>('');
   const [savingPlan, setSavingPlan] = useState<boolean>(false);
 
-  // Inline 2-step delete confirmation state (no window.confirm)
+  // Inline 2-step delete confirmation state
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const loadAndSyncDoctors = async (showToast: boolean = false, forceCloud: boolean = false) => {
-    setIsSyncingCloud(true);
-    setErrorMsg(null);
-    if (showToast) {
-      setSyncSuccessMessage('Conectando con Cloud Firestore y validando médicos registrados...');
+  const showToast = (type: 'ok' | 'err', text: string, ms = 6000) => {
+    setFeedback({ type, text });
+    if (ms > 0) {
+      window.setTimeout(() => {
+        setFeedback((curr) => (curr?.text === text ? null : curr));
+      }, ms);
     }
-    const startTime = Date.now();
-    try {
-      const safeTimeoutMs = forceCloud ? 10500 : 6000;
-      const fetchPromise = getRegisteredUsersList('2534', forceCloud, 100);
-      const timeoutPromise = new Promise<any>((resolve) =>
-        setTimeout(() => resolve({ success: false, users: medicos, isTimeout: true }), safeTimeoutMs)
-      );
-      const res = await Promise.race([fetchPromise, timeoutPromise]);
+  };
 
-      const nowStr = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      setLastSyncTime(nowStr);
+  const loadAndSyncDoctors = async (showNotice: boolean = false, forceCloud: boolean = false) => {
+    setIsSyncingCloud(true);
+    try {
+      const res = await Promise.race([
+        getRegisteredUsersList('2534', forceCloud, 100),
+        new Promise<any>((resolve) =>
+          setTimeout(() => resolve({ success: false, isTimeout: true }), forceCloud ? 10500 : 6500)
+        )
+      ]);
+
+      setLastSyncTime(new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }));
 
       if (res.success && Array.isArray(res.users)) {
         setMedicos(res.users);
         if (res.stats) setStatsSummary(res.stats);
         setLastDocSnapshot(res.lastDocSnapshot || null);
         setHasMore(Boolean(res.hasMore));
-        if (showToast) {
-          const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-          const statusLabel = res.stats?.cloudStatus === 'cloud'
-            ? 'Nube Cloud Firestore'
-            : res.stats?.cloudStatus === 'quota_limited'
-              ? 'Respaldo Local (Cuota Firebase)'
-              : 'Caché del Servidor';
-          setSyncSuccessMessage(`Directorio actualizado (${elapsed}s • ${statusLabel}): ${res.users.length} perfiles verificados.`);
-          setTimeout(() => setSyncSuccessMessage(null), 7500);
+        if (showNotice) {
+          const colleagues = res.users.filter((u: RegisteredUser) => !isCarlosAdminUser(u)).length;
+          showToast('ok', `Sincronizado: ${res.users.length} perfiles reales (${colleagues} colegas).`);
         }
       } else if (res.isTimeout) {
-        setErrorMsg('La nube tardó demasiado en responder. Mostrando los registros disponibles en memoria.');
-        setSyncSuccessMessage(null);
+        showToast('err', 'La nube tardó en responder. Se muestran los registros reales cargados.');
       }
     } catch (err: any) {
-      setErrorMsg('Aviso de conexión: ' + (err?.message || 'Error consultando la nube'));
-      setSyncSuccessMessage(null);
+      showToast('err', err?.message || 'Error consultando la nube.');
     } finally {
-      setLoading(false);
+      setInitialFetching(false);
       setIsSyncingCloud(false);
     }
   };
 
   useEffect(() => {
     if (!isOpen) return;
-    setLoading(true);
-    loadAndSyncDoctors(false, false);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const cached = getCachedRealRegisteredUsers();
+    if (cached.length > 0) setMedicos(cached);
+    setInitialFetching(cached.length <= 1);
+    loadAndSyncDoctors(false, true);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editingPlanDoctor) {
+          setEditingPlanDoctor(null);
+        } else if (selectedDoctorForCarnet) {
+          setSelectedDoctorForCarnet(null);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [isOpen]);
 
   const handleLoadMore = async () => {
@@ -128,7 +150,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
       setLastDocSnapshot(res.lastDocSnapshot);
       setHasMore(res.hasMore);
     } catch (err: any) {
-      setErrorMsg('No se pudieron cargar más páginas: ' + (err?.message || 'error'));
+      showToast('err', 'No se pudieron cargar más registros: ' + (err?.message || 'error'));
     } finally {
       setLoadingMore(false);
     }
@@ -136,24 +158,17 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
   const handleDeepRescue = async () => {
     setIsDeepScanning(true);
-    setErrorMsg(null);
-    setSyncSuccessMessage('Escaneando colecciones de Firestore, eventos y respaldos para rescatar registros...');
     try {
       const data = await runClientDeepCloudRescue('2534', medicos.length);
-      const nowStr = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      setLastSyncTime(nowStr);
-
+      setLastSyncTime(new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }));
       if (data.success && Array.isArray(data.users) && data.users.length > 0) {
         setMedicos(data.users);
-        setSyncSuccessMessage(data.message);
-        setTimeout(() => setSyncSuccessMessage(null), 9000);
+        showToast('ok', data.message || `Rescate completado: ${data.users.length} perfiles reales.`);
       } else {
-        setErrorMsg('No se encontraron registros adicionales durante el escaneo en la nube.');
-        setSyncSuccessMessage(null);
+        showToast('err', 'No se encontraron registros reales adicionales.');
       }
     } catch (err: any) {
-      setErrorMsg('Error al conectar con el rescate en nube: ' + (err?.message || 'Verifica tu conexión'));
-      setSyncSuccessMessage(null);
+      showToast('err', err?.message || 'Error ejecutando el rescate en la nube.');
     } finally {
       setIsDeepScanning(false);
     }
@@ -167,7 +182,6 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
   const handleActivatePush = async () => {
     setIsActivatingPush(true);
-    setErrorMsg(null);
     try {
       const res = await requestPushPermissionAndSubscribe({
         email: 'carloseduardoleal29@gmail.com',
@@ -175,19 +189,17 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
       });
       const perm = getNotificationPermission();
       setPushStatus(perm);
-
       if (res.success || perm === 'granted') {
-        setSyncSuccessMessage('Alertas Web Push vinculadas a este dispositivo para nuevos registros.');
-        setTimeout(() => setSyncSuccessMessage(null), 8000);
+        showToast('ok', 'Alertas Push activadas en este dispositivo.');
         await triggerTestPushNotification(
           'AnestesiaPro | Dr. Carlos Leal',
-          'Dispositivo vinculado. Recibirás alertas cuando un colega se registre.'
+          'Recibirás aviso cuando un colega se registre.'
         );
       } else {
-        setErrorMsg(res.message || 'Permiso de notificaciones no concedido.');
+        showToast('err', res.message || 'Permiso de notificaciones no concedido.');
       }
     } catch (err: any) {
-      setErrorMsg('Error al activar notificaciones: ' + (err?.message || 'Error desconocido'));
+      showToast('err', err?.message || 'Error activando notificaciones.');
     } finally {
       setIsActivatingPush(false);
     }
@@ -195,28 +207,25 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
   const handleSendTestPush = async () => {
     setIsSendingTestPush(true);
-    setErrorMsg(null);
     try {
-      const res = await fetch(resolveAppUrl('/api/admin/send-test-alert'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-author-pin': '2534'
-        }
-      });
-      const data = await res.json();
       await triggerTestPushNotification(
         'Prueba de Alerta AnestesiaPro',
-        'Dr. Carlos Leal: canal de alertas en tiempo real operativo.'
+        'Canal de alertas en tiempo real operativo.'
       );
-      if (data.success) {
-        setSyncSuccessMessage(`Alerta de prueba despachada (${data.message || 'OK'}).`);
-        setTimeout(() => setSyncSuccessMessage(null), 8000);
-      } else {
-        setErrorMsg(data.error || 'Aviso al enviar alerta de prueba');
+      if (!isStaticHostingEnvironment()) {
+        const res = await fetch(resolveAppUrl('/api/admin/send-test-alert'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-author-pin': '2534' }
+        });
+        const data = await res.json().catch(() => null);
+        if (data?.success) {
+          showToast('ok', `Alerta de prueba enviada (${data.message || 'OK'}).`);
+          return;
+        }
       }
+      showToast('ok', 'Notificación local de prueba enviada.');
     } catch (err: any) {
-      setErrorMsg('Error al enviar prueba: ' + (err?.message || 'Error de conexión'));
+      showToast('err', err?.message || 'Error enviando prueba.');
     } finally {
       setIsSendingTestPush(false);
     }
@@ -225,7 +234,6 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
   const handleSendWelcomePush = async (doctor: RegisteredUser) => {
     const key = doctor.id || doctor.email || doctor.fullName;
     setSendingWelcomeId(key);
-    setErrorMsg(null);
     try {
       const res = await sendWelcomePushFromAdmin({
         id: doctor.id,
@@ -234,14 +242,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
         specialty: doctor.specialty,
         pin: '2534'
       });
-      if (res.success) {
-        setSyncSuccessMessage(res.message);
-        setTimeout(() => setSyncSuccessMessage(null), 8000);
-      } else {
-        setErrorMsg(res.message);
-      }
+      showToast(res.success ? 'ok' : 'err', res.message);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Error enviando Push de bienvenida');
+      showToast('err', err?.message || 'Error enviando Push.');
     } finally {
       setSendingWelcomeId(null);
     }
@@ -259,7 +262,6 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
   const handleSaveElitePlan = async () => {
     if (!editingPlanDoctor) return;
     setSavingPlan(true);
-    setErrorMsg(null);
 
     const now = new Date();
     let expiresAt = 'Plan Estándar Gratuito';
@@ -267,21 +269,11 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
     if (planTypeInput === 'standard') {
       status = 'inactive';
-      expiresAt = 'Plan Estándar Gratuito';
     } else if (planTypeInput === 'lifetime') {
       expiresAt = 'Vitalicio (Autorizado por Dr. Carlos Leal)';
-    } else if (planTypeInput === '1m') {
-      const d = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-      expiresAt = d.toISOString();
-    } else if (planTypeInput === '3m') {
-      const d = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
-      expiresAt = d.toISOString();
-    } else if (planTypeInput === '6m') {
-      const d = new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000);
-      expiresAt = d.toISOString();
     } else {
-      const d = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
-      expiresAt = d.toISOString();
+      const days = planTypeInput === '1m' ? 30 : planTypeInput === '3m' ? 90 : planTypeInput === '6m' ? 180 : 365;
+      expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
     }
 
     const updatedPlan = {
@@ -303,18 +295,18 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
               : m
           )
         );
-        setSyncSuccessMessage(
+        showToast(
+          'ok',
           status === 'active'
-            ? `Plan Élite (${planTypeInput.toUpperCase()}) activado para ${editingPlanDoctor.fullName}. Se desbloqueará automáticamente cuando el colega abra la app o pulse "Verificar mi Licencia".`
-            : `Perfil de ${editingPlanDoctor.fullName} actualizado a Plan Estándar.`
+            ? `Plan Élite (${planTypeInput.toUpperCase()}) activado para ${editingPlanDoctor.fullName}.`
+            : `${editingPlanDoctor.fullName} actualizado a Plan Estándar.`
         );
-        setTimeout(() => setSyncSuccessMessage(null), 7000);
         setEditingPlanDoctor(null);
       } else {
-        setErrorMsg(res.error || 'No se pudo actualizar el plan en la nube.');
+        showToast('err', res.error || 'No se pudo actualizar el plan en la nube.');
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Error guardando plan');
+      showToast('err', err?.message || 'Error guardando el plan.');
     } finally {
       setSavingPlan(false);
     }
@@ -322,72 +314,42 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
   const handleConfirmDelete = async (doctor: RegisteredUser) => {
     setDeletingId(doctor.id);
-    setErrorMsg(null);
     try {
       const ok = await deleteAdminUser(doctor.id, '2534');
       if (ok) {
         setMedicos((prev) => prev.filter((m) => m.id !== doctor.id));
         setConfirmDeleteId(null);
-        setSyncSuccessMessage(`Registro de ${doctor.fullName} eliminado del directorio.`);
-        setTimeout(() => setSyncSuccessMessage(null), 6000);
+        showToast('ok', `Registro de ${doctor.fullName} eliminado.`);
       } else {
-        setErrorMsg('No se pudo eliminar el registro en este momento.');
+        showToast('err', 'No se pudo eliminar el registro.');
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Error al eliminar registro');
+      showToast('err', err?.message || 'Error al eliminar registro.');
     } finally {
       setDeletingId(null);
     }
   };
 
   const computedStats = useMemo(() => {
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    const realDoctors = medicos.filter((m) => !isCarlosAdminUser(m)).length;
-    const active7d = medicos.filter((m) => {
-      const ts = new Date(m.lastActiveAt || m.registeredAt || 0).getTime();
-      return ts >= sevenDaysAgo;
-    }).length;
-    const playStore = medicos.filter(
-      (m) =>
-        m.installSource === 'play_store' ||
-        (m.platform === 'android' && m.isInstalledPWA) ||
-        (m.device || '').toLowerCase().includes('play store')
-    ).length;
-    const eliteCount = medicos.filter((m) => !isCarlosAdminUser(m) && m.elitePlan?.status === 'active').length;
+    const colleagues = medicos.filter((m) => !isCarlosAdminUser(m)).length;
+    const elite = medicos.filter((m) => !isCarlosAdminUser(m) && m.elitePlan?.status === 'active').length;
+    const withEmail = medicos.filter((m) => !isCarlosAdminUser(m) && m.email && !m.email.endsWith('@anestesiapro.app')).length;
     const countries = new Set(medicos.map((m) => m.country).filter(Boolean)).size;
-    const doctorsWithEmail = medicos.filter(
-      (m) => !isCarlosAdminUser(m) && m.email && !m.email.endsWith('@anestesiapro.app')
-    ).length;
-
-    return {
-      total: Math.max(medicos.length, statsSummary?.totalUsers || 0),
-      realDoctors,
-      active7d,
-      playStore,
-      eliteCount,
-      countries,
-      doctorsWithEmail
-    };
-  }, [medicos, statsSummary]);
+    return { total: medicos.length, colleagues, elite, withEmail, countries };
+  }, [medicos]);
 
   const filteredMedicos = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-
     return medicos.filter((m) => {
-      if (segmentFilter === 'play_store') {
+      if (segmentFilter === 'real_colleagues' && isCarlosAdminUser(m)) return false;
+      if (segmentFilter === 'elite' && m.elitePlan?.status !== 'active') return false;
+      if (segmentFilter === 'standard' && (m.elitePlan?.status === 'active' || isCarlosAdminUser(m))) return false;
+      if (segmentFilter === 'android') {
         const isPS =
           m.installSource === 'play_store' ||
           m.platform === 'android' ||
           (m.device || '').toLowerCase().includes('android');
         if (!isPS) return false;
-      } else if (segmentFilter === 'active_7d') {
-        const ts = new Date(m.lastActiveAt || m.registeredAt || 0).getTime();
-        if (ts < sevenDaysAgo) return false;
-      } else if (segmentFilter === 'elite') {
-        if (m.elitePlan?.status !== 'active') return false;
-      } else if (segmentFilter === 'standard') {
-        if (m.elitePlan?.status === 'active' || isCarlosAdminUser(m)) return false;
       }
 
       if (!q) return true;
@@ -398,370 +360,479 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
         (m.country && m.country.toLowerCase().includes(q)) ||
         (m.phone && m.phone.toLowerCase().includes(q)) ||
         (m.specialty && m.specialty.toLowerCase().includes(q)) ||
-        (m.workplace && m.workplace.toLowerCase().includes(q)) ||
-        (m.installSource && m.installSource.toLowerCase().includes(q))
+        (m.workplace && m.workplace.toLowerCase().includes(q))
       );
     });
   }, [medicos, searchQuery, segmentFilter]);
 
-  if (!isOpen) return null;
+  const formatDate = (raw?: string) => {
+    if (!raw) return 'Sin fecha';
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return 'Sin fecha';
+    return d.toLocaleDateString('es-VE', {
+      timeZone: 'America/Caracas',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    });
+  };
+
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const cloudStatus = statsSummary?.cloudStatus || 'local_cache';
-  const cloudBadge =
+  const cloudLabel =
     cloudStatus === 'cloud'
-      ? { label: 'En Vivo • Cloud Firestore', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' }
+      ? 'Firestore en vivo'
       : cloudStatus === 'quota_limited'
-        ? { label: 'Respaldo Local Sincronizado', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' }
+        ? 'Respaldo local (cuota)'
         : cloudStatus === 'server_cache'
-          ? { label: 'Caché del Servidor', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' }
-          : { label: 'Respaldo Local', cls: 'bg-slate-700/60 text-slate-300 border-slate-600' };
+          ? 'Caché servidor'
+          : 'Cargando nube';
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex flex-col p-2 sm:p-4 md:p-6 overflow-y-auto animate-fadeIn">
-      <div className="max-w-7xl mx-auto w-full bg-slate-900 border border-cyan-500/40 rounded-3xl shadow-2xl flex flex-col overflow-hidden my-auto min-h-[85vh]">
-
-        {/* Header */}
-        <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-950 p-4 sm:p-6 border-b border-cyan-500/30 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 text-cyan-400 border border-cyan-400/40 flex items-center justify-center shrink-0 shadow-lg">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-lg sm:text-2xl font-black text-white flex items-center gap-2 flex-wrap">
-                <span>CRM Directorio Médico • AnestesiaPro</span>
-                <span className={`text-[10px] border px-2.5 py-0.5 rounded-full font-mono uppercase inline-flex items-center gap-1 ${cloudBadge.cls}`}>
-                  <Cloud className="w-3 h-3" />
-                  {cloudBadge.label}
-                </span>
-              </h2>
-              <p className="text-xs text-slate-300">
-                Usuarios reales registrados desde Play Store, PWA y Web • Gestión de Planes Élite y Carnet Digital.
-              </p>
-            </div>
+  const modalContent = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Médicos Registrados"
+      className="fixed inset-0 z-[9999] bg-slate-950 text-white flex flex-col w-full h-[100dvh] overflow-hidden"
+    >
+      {/* Compact single-row top bar */}
+      <div className="shrink-0 bg-slate-900 border-b border-slate-800 px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 pt-[max(0.625rem,env(safe-area-inset-top))]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 flex items-center justify-center shrink-0">
+            <Users className="w-4 h-4" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={handlePreviewBanner}
-              className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs px-3 py-2.5 rounded-xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 border border-amber-300"
-              title="Probar el banner flotante que ven los colegas nuevos al descargar la app"
-            >
-              <Eye className="w-4 h-4 text-slate-950" />
-              <span>Probar Banner</span>
-            </button>
-
-            <button
-              onClick={handleDeepRescue}
-              disabled={isDeepScanning}
-              className="bg-gradient-to-r from-purple-600 via-indigo-600 to-cyan-600 hover:from-purple-500 hover:to-cyan-500 text-white font-black text-xs px-3 py-2.5 rounded-xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 active:scale-95 border border-purple-400/50"
-              title="Buscar médicos en colecciones legadas, eventos y suscripciones push"
-            >
-              <Zap className={`w-4 h-4 text-amber-300 ${isDeepScanning ? 'animate-spin' : ''}`} />
-              <span>{isDeepScanning ? 'Escaneando...' : 'Rescate Profundo'}</span>
-            </button>
-
-            <button
-              onClick={() => loadAndSyncDoctors(true, true)}
-              disabled={isSyncingCloud}
-              className="bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold text-xs px-3 py-2.5 rounded-xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 active:scale-95 border border-cyan-400/40"
-              title="Forzar consulta directa a Google Cloud Firestore"
-            >
-              <RefreshCw className={`w-4 h-4 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-              <span>{isSyncingCloud ? 'Sincronizando...' : 'Sincronizar Nube'}</span>
-            </button>
-
-            <button
-              onClick={() => filteredMedicos.length > 0 && exportUsersToCSV(filteredMedicos)}
-              disabled={filteredMedicos.length === 0}
-              className="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs px-3 py-2.5 rounded-xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 active:scale-95 border border-emerald-400/40"
-              title="Exportar directorio a CSV / Excel"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>CSV</span>
-            </button>
-
-            <button
-              onClick={() => filteredMedicos.length > 0 && exportUsersToJSON(filteredMedicos)}
-              disabled={filteredMedicos.length === 0}
-              className="bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs px-3 py-2.5 rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 border border-slate-700"
-              title="Exportar respaldo JSON completo"
-            >
-              <FileJson className="w-4 h-4 text-cyan-400" />
-              <span>JSON</span>
-            </button>
-
-            <button
-              onClick={onClose}
-              className="p-2.5 text-slate-400 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-xl transition-colors cursor-pointer border border-slate-700"
-              title="Cerrar panel"
-            >
-              <X className="w-5 h-5" />
-            </button>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm sm:text-base font-black text-white truncate">
+                Médicos Registrados
+              </h2>
+              <span className="hidden sm:inline-flex items-center gap-1 text-[0.65rem] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 whitespace-nowrap">
+                <Cloud className="w-3 h-3" />
+                {cloudLabel}
+              </span>
+            </div>
+            <p className="text-[0.68rem] text-slate-400 truncate">
+              {computedStats.colleagues} colegas reales • {computedStats.total} con fundador{lastSyncTime ? ` • ${lastSyncTime}` : ''}
+            </p>
           </div>
         </div>
 
-        {/* Sync feedback / Quota banner */}
-        {(syncSuccessMessage || isSyncingCloud || isDeepScanning) && (
-          <div className={`${
-            (isSyncingCloud || isDeepScanning) && !syncSuccessMessage
-              ? 'bg-cyan-950/95 border-cyan-500/50 text-cyan-200'
-              : 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200'
-          } border-b px-6 py-2.5 text-xs font-bold flex items-center justify-between gap-3 animate-fadeIn`}>
-            <div className="flex items-center gap-2.5">
-              {(isSyncingCloud || isDeepScanning) ? (
-                <RefreshCw className="w-4 h-4 text-cyan-400 shrink-0 animate-spin" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              )}
-              <span>{syncSuccessMessage || 'Consultando registros reales en la nube...'}</span>
-            </div>
-            {lastSyncTime && (
-              <span className="text-[10px] text-cyan-300 font-mono bg-slate-900/90 px-2.5 py-0.5 rounded border border-cyan-800 shrink-0">
-                {lastSyncTime}
-              </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => loadAndSyncDoctors(true, true)}
+            disabled={isSyncingCloud}
+            className="h-9 px-2.5 sm:px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            title="Sincronizar con Cloud Firestore"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Actualizar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowTools((v) => !v)}
+            className={`h-9 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              showTools
+                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+            }`}
+            title="Alertas Push, Rescate y Vista previa"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Herramientas</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => filteredMedicos.length > 0 && exportUsersToCSV(filteredMedicos)}
+            disabled={filteredMedicos.length === 0}
+            className="hidden sm:flex h-9 px-2.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-bold items-center gap-1 cursor-pointer disabled:opacity-40"
+            title="Exportar CSV"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => filteredMedicos.length > 0 && exportUsersToJSON(filteredMedicos)}
+            disabled={filteredMedicos.length === 0}
+            className="hidden sm:flex h-9 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold items-center gap-1 cursor-pointer disabled:opacity-40"
+            title="Exportar JSON"
+          >
+            <FileJson className="w-3.5 h-3.5 text-cyan-300" />
+            <span className="hidden lg:inline">JSON</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 flex items-center justify-center cursor-pointer"
+            title="Cerrar"
+            aria-label="Cerrar panel de médicos"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible Tools Drawer (hidden by default so doctors list is 100% visible immediately) */}
+      {showTools && (
+        <div className="shrink-0 bg-slate-900/95 border-b border-cyan-500/30 px-3 sm:px-5 py-3 flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={handleActivatePush}
+            disabled={isActivatingPush}
+            className="px-3 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            <span>{isActivatingPush ? 'Activando...' : pushStatus === 'granted' ? 'Re-vincular Push' : 'Activar Push'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleSendTestPush}
+            disabled={isSendingTestPush}
+            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Probar Alerta</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDeepRescue}
+            disabled={isDeepScanning}
+            className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Zap className={`w-3.5 h-3.5 text-amber-300 ${isDeepScanning ? 'animate-spin' : ''}`} />
+            <span>{isDeepScanning ? 'Buscando...' : 'Rescate en Nube'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handlePreviewBanner}
+            className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black flex items-center gap-1.5 cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Probar Banner de Registro</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => filteredMedicos.length > 0 && exportUsersToCSV(filteredMedicos)}
+            className="sm:hidden px-3 py-2 rounded-xl bg-emerald-600 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => filteredMedicos.length > 0 && exportUsersToJSON(filteredMedicos)}
+            className="sm:hidden px-3 py-2 rounded-xl bg-slate-800 text-slate-200 border border-slate-700 font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileJson className="w-3.5 h-3.5 text-cyan-300" />
+            <span>JSON</span>
+          </button>
+        </div>
+      )}
+
+      {/* Optional inline toast feedback */}
+      {feedback && (
+        <div
+          className={`shrink-0 px-3 sm:px-5 py-2 text-xs font-bold flex items-center justify-between gap-2 border-b ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
+              : 'bg-rose-950/90 border-rose-500/40 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span className="truncate">{feedback.text}</span>
+          </div>
+          <button type="button" onClick={() => setFeedback(null)} className="cursor-pointer shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Compact inline KPI + Search + Filter bar */}
+      <div className="shrink-0 bg-slate-950 border-b border-slate-800 px-3 sm:px-5 py-2.5 flex flex-col lg:flex-row lg:items-center gap-2.5">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Buscar nombre, cédula, correo, teléfono o centro..."
+            className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              aria-label="Limpiar búsqueda"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {([
+            { id: 'all', label: `Todos (${computedStats.total})` },
+            { id: 'real_colleagues', label: `Colegas (${computedStats.colleagues})` },
+            { id: 'elite', label: `Élite (${computedStats.elite})` },
+            { id: 'standard', label: 'Estándar' },
+            { id: 'android', label: 'Android' }
+          ] as { id: SegmentFilter; label: string }[]).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setSegmentFilter(f.id)}
+              className={`px-2.5 py-1.5 rounded-lg text-[0.7rem] font-bold cursor-pointer border whitespace-nowrap transition-colors ${
+                segmentFilter === f.id
+                  ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                  : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+
+          <span className="hidden xl:inline-flex items-center gap-1 text-[0.7rem] text-slate-400 pl-2">
+            <Mail className="w-3.5 h-3.5 text-cyan-400" />
+            {computedStats.withEmail} correos reales
+            <span className="mx-1">•</span>
+            <Globe className="w-3.5 h-3.5 text-amber-400" />
+            {computedStats.countries} {computedStats.countries === 1 ? 'país' : 'países'}
+          </span>
+        </div>
+      </div>
+
+      {/* Main Scrollable Doctors Directory — takes ALL remaining viewport height */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 py-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        {initialFetching && medicos.length <= 1 ? (
+          <div className="py-16 text-center space-y-3">
+            <RefreshCw className="w-7 h-7 text-cyan-400 animate-spin mx-auto" />
+            <p className="text-xs text-slate-300 font-semibold">Consultando médicos reales en Cloud Firestore...</p>
+          </div>
+        ) : filteredMedicos.length === 0 ? (
+          <div className="py-12 text-center space-y-2 max-w-md mx-auto bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
+            <Users className="w-10 h-10 text-slate-500 mx-auto" />
+            <p className="text-sm font-bold text-slate-200">
+              {searchQuery || segmentFilter !== 'all'
+                ? 'No hay médicos que coincidan con este filtro.'
+                : 'Aún no hay colegas registrados.'}
+            </p>
+            {(searchQuery || segmentFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSegmentFilter('all');
+                }}
+                className="mt-2 px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold text-xs cursor-pointer"
+              >
+                Mostrar todos
+              </button>
             )}
           </div>
-        )}
+        ) : (
+          <>
+            {/* Mobile / Tablet Card List (< lg) — all info readable with zero horizontal scroll */}
+            <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredMedicos.map((m, idx) => {
+                const isCarlos = isCarlosAdminUser(m);
+                const isElite = m.elitePlan?.status === 'active';
+                const realEmail = m.email && !m.email.endsWith('@anestesiapro.app') ? m.email : '';
+                const cleanPhone = (m.phone || '').replace(/\D/g, '');
 
-        {cloudStatus === 'quota_limited' && (
-          <div className="bg-slate-800/90 border-b border-cyan-500/30 text-slate-200 px-6 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Cloud className="w-4 h-4 text-cyan-400 shrink-0" />
-              <span>Mostrando el directorio médico consolidado desde el servidor y respaldo local. La sincronización en vivo con la nube se reanudará automáticamente al restablecerse el límite diario de lecturas.</span>
-            </div>
-            <button
-              onClick={() => loadAndSyncDoctors(true, true)}
-              disabled={isSyncingCloud}
-              className="px-3 py-1 rounded-lg bg-cyan-600/80 hover:bg-cyan-500 text-white font-bold text-[11px] cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              Reintentar Nube
-            </button>
-          </div>
-        )}
+                return (
+                  <article
+                    key={m.id || idx}
+                    className={`rounded-2xl border p-3.5 space-y-3 ${
+                      isCarlos
+                        ? 'bg-amber-950/20 border-amber-500/40'
+                        : 'bg-slate-900 border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black text-sm shrink-0 border ${
+                          isCarlos
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
+                            : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                        }`}>
+                          {(m.fullName || 'M').charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-black text-white leading-tight break-words">
+                            {m.fullName}
+                          </h3>
+                          <p className="text-[0.7rem] text-cyan-300 font-semibold leading-snug">
+                            {m.specialty || 'Anestesiología'}
+                          </p>
+                        </div>
+                      </div>
+                      {isCarlos ? (
+                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-black bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                          <Star className="w-3 h-3 fill-amber-400" /> Autor
+                        </span>
+                      ) : isElite ? (
+                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-black bg-amber-500/15 text-amber-300 border border-amber-400/40">
+                          <Crown className="w-3 h-3" /> Élite
+                        </span>
+                      ) : (
+                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-slate-800 text-slate-300 border border-slate-700">
+                          Estándar
+                        </span>
+                      )}
+                    </div>
 
-        {errorMsg && (
-          <div className="bg-rose-950/90 border-b border-rose-500/50 text-rose-200 px-6 py-2.5 text-xs font-bold flex items-center justify-between gap-3">
-            <span>⚠️ {errorMsg}</span>
-            <button onClick={() => setErrorMsg(null)} className="text-rose-300 hover:text-white cursor-pointer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+                    <div className="grid grid-cols-1 gap-1.5 text-xs text-slate-200 bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-400 flex items-center gap-1.5">
+                          <CreditCard className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          Cédula:
+                        </span>
+                        <span className="font-mono font-bold text-white">{m.idNumber || 'Sin registrar'}</span>
+                      </div>
+                      {m.workplace && (
+                        <div className="flex items-start gap-1.5 text-slate-300">
+                          <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                          <span className="break-words">{m.workplace}</span>
+                        </div>
+                      )}
+                      {realEmail && (
+                        <a href={`mailto:${realEmail}`} className="flex items-center gap-1.5 text-cyan-300 hover:underline break-all">
+                          <Mail className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <span>{realEmail}</span>
+                        </a>
+                      )}
+                      {cleanPhone && (
+                        <a
+                          href={`https://wa.me/${cleanPhone}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 text-emerald-300 hover:underline font-mono"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span>{m.phone}</span>
+                        </a>
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[0.68rem] text-slate-400">
+                        <span className="inline-flex items-center gap-1">
+                          <Globe className="w-3 h-3 text-cyan-400" />
+                          {m.country || 'Venezuela'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <Calendar className="w-3 h-3 text-amber-400" />
+                          {formatDate(m.registeredAt)}
+                        </span>
+                      </div>
+                    </div>
 
-        {/* Web Push Alert Bar */}
-        <div className="bg-gradient-to-r from-cyan-950/60 via-slate-900 to-indigo-950/60 border-b border-cyan-500/20 px-4 py-3 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-              pushStatus === 'granted'
-                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-400/40'
-                : 'bg-cyan-500/20 text-cyan-400 border-cyan-400/40'
-            }`}>
-              <Bell className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-xs sm:text-sm font-bold text-white">Alertas de Nuevos Registros (Play Store & Web)</h3>
-                <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold uppercase ${
-                  pushStatus === 'granted'
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                }`}>
-                  {pushStatus === 'granted' ? 'Push Activo' : 'Pendiente Vincular'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400">Recibe aviso instantáneo cuando un médico descargue la app desde Google Play y active su Carnet.</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={handleActivatePush}
-              disabled={isActivatingPush}
-              className="px-3.5 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs rounded-xl cursor-pointer transition-all"
-            >
-              {isActivatingPush ? 'Activando...' : pushStatus === 'granted' ? 'Re-vincular Push' : 'Activar Alertas'}
-            </button>
-            <button
-              onClick={handleSendTestPush}
-              disabled={isSendingTestPush}
-              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 font-bold text-xs rounded-xl cursor-pointer flex items-center gap-1"
-            >
-              <Sparkles className={`w-3.5 h-3.5 ${isSendingTestPush ? 'animate-spin' : ''}`} />
-              <span>{isSendingTestPush ? 'Enviando...' : 'Probar'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Standalone Explanatory Doctor Registration & CRM Banner */}
-        <div className="mx-4 mt-4 bg-gradient-to-r from-slate-900 via-indigo-950/80 to-slate-900 border border-cyan-500/40 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-400/40 flex items-center justify-center shrink-0">
-              <Stethoscope className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm sm:text-base font-black text-white">
-                Resumen del Directorio y Registro de Médicos (AnestesiaPro)
-              </h3>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Este panel centraliza el registro en tiempo real de especialistas desde Google Play Store, PWA y Web en <span className="font-bold text-cyan-300">{computedStats.countries} países</span> (Venezuela, Colombia, México, etc.), permitiéndote verificar correos y teléfonos profesionales.
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-slate-800/80 text-xs">
-            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 flex items-center gap-2.5">
-              <Users className="w-4 h-4 text-emerald-400 shrink-0" />
-              <div>
-                <span className="text-slate-400 block text-[10px] uppercase font-bold">Colegas Registrados</span>
-                <span className="font-black text-white text-sm">{computedStats.realDoctors} especialistas activos</span>
-              </div>
-            </div>
-            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 flex items-center gap-2.5">
-              <Mail className="w-4 h-4 text-cyan-400 shrink-0" />
-              <div>
-                <span className="text-slate-400 block text-[10px] uppercase font-bold">Correos Electrónicos</span>
-                <span className="font-black text-cyan-300 text-sm">{computedStats.doctorsWithEmail} con correo verificado</span>
-              </div>
-            </div>
-            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 flex items-center gap-2.5">
-              <Globe className="w-4 h-4 text-amber-400 shrink-0" />
-              <div>
-                <span className="text-slate-400 block text-[10px] uppercase font-bold">Expansión Internacional</span>
-                <span className="font-black text-amber-300 text-sm">{computedStats.countries} Países conectados</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 5 Real Telemetry KPIs + Segment Filters + Search */}
-        <div className="p-4 bg-slate-950/60 border-b border-slate-800 space-y-3">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-            <div className="bg-slate-900 border border-cyan-500/30 px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5">
-              <Users className="w-5 h-5 text-cyan-400 shrink-0" />
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Nube</span>
-                <span className="text-base font-black text-cyan-300 font-mono">{computedStats.total}</span>
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-emerald-500/30 px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5">
-              <Stethoscope className="w-5 h-5 text-emerald-400 shrink-0" />
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Colegas Reales</span>
-                <span className="text-base font-black text-emerald-300 font-mono">{computedStats.realDoctors}</span>
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-indigo-500/30 px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5">
-              <Clock className="w-5 h-5 text-indigo-400 shrink-0" />
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Activos 7d</span>
-                <span className="text-base font-black text-indigo-300 font-mono">{computedStats.active7d}</span>
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-sky-500/30 px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5">
-              <Smartphone className="w-5 h-5 text-sky-400 shrink-0" />
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Play Store / App</span>
-                <span className="text-base font-black text-sky-300 font-mono">{computedStats.playStore}</span>
-              </div>
-            </div>
-
-            <div className="bg-slate-900 border border-amber-500/30 px-3.5 py-2.5 rounded-2xl flex items-center gap-2.5 col-span-2 sm:col-span-1">
-              <Crown className="w-5 h-5 text-amber-400 shrink-0" />
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Plan Élite ({computedStats.countries} países)</span>
-                <span className="text-base font-black text-amber-300 font-mono">{computedStats.eliteCount}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {([
-                { id: 'all', label: `Todos (${medicos.length})` },
-                { id: 'play_store', label: 'Android / Play Store' },
-                { id: 'active_7d', label: 'Activos 7 días' },
-                { id: 'elite', label: 'Plan Élite' },
-                { id: 'standard', label: 'Estándar' }
-              ] as { id: SegmentFilter; label: string }[]).map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => setSegmentFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-all border ${
-                    segmentFilter === f.id
-                      ? 'bg-cyan-500 text-slate-950 border-cyan-400 shadow'
-                      : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+                    {confirmDeleteId === m.id ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmDelete(m)}
+                          disabled={deletingId === m.id}
+                          className="flex-1 py-2 rounded-xl bg-rose-600 text-white font-black text-xs cursor-pointer"
+                        >
+                          {deletingId === m.id ? 'Eliminando...' : 'Confirmar borrado'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-4 py-2 rounded-xl bg-slate-800 text-slate-200 font-bold text-xs cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDoctorForCarnet(m)}
+                          className="flex-1 min-w-[90px] py-2 px-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Carnet</span>
+                        </button>
+                        {!isCarlos && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openPlanEditor(m)}
+                              className="py-2 px-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold text-xs flex items-center gap-1 cursor-pointer"
+                            >
+                              <Crown className="w-3.5 h-3.5" />
+                              <span>Plan</span>
+                            </button>
+                            {cleanPhone && (
+                              <a
+                                href={getWelcomeWhatsAppUrl(m)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="py-2 px-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs flex items-center gap-1"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>WA</span>
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleSendWelcomePush(m)}
+                              disabled={sendingWelcomeId === (m.id || m.email || m.fullName)}
+                              className="p-2 rounded-xl bg-indigo-600/80 text-white cursor-pointer disabled:opacity-50"
+                              title="Enviar Push de bienvenida"
+                            >
+                              <Bell className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(m.id)}
+                              className="p-2 rounded-xl bg-rose-950/70 text-rose-300 border border-rose-500/30 cursor-pointer"
+                              title="Eliminar registro"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
             </div>
 
-            <div className="relative flex-1 min-w-[220px] max-w-md">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar nombre, cédula, correo, país o especialidad..."
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Directory Table */}
-        <div className="flex-1 overflow-x-auto p-3 sm:p-5 bg-slate-950">
-          {loading ? (
-            <div className="py-20 text-center space-y-3">
-              <RefreshCw className="w-8 h-8 text-cyan-400 animate-spin mx-auto" />
-              <p className="text-xs text-slate-400 font-medium">Cargando médicos registrados desde Cloud Firestore...</p>
-            </div>
-          ) : filteredMedicos.length === 0 ? (
-            <div className="py-16 text-center space-y-3 max-w-lg mx-auto bg-slate-900/50 border border-slate-800 rounded-2xl p-6">
-              <Users className="w-12 h-12 text-slate-500 mx-auto" />
-              <h3 className="text-sm font-bold text-slate-200">
-                {searchQuery || segmentFilter !== 'all'
-                  ? 'Sin resultados para este filtro'
-                  : 'Aún no hay colegas registrados en la nube'}
-              </h3>
-              <p className="text-xs text-slate-400">
-                {searchQuery || segmentFilter !== 'all'
-                  ? 'Prueba limpiar el filtro o término de búsqueda.'
-                  : 'Cuando los médicos descarguen la app en Google Play y activen su Carnet Digital, aparecerán aquí en tiempo real.'}
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-4">
+            {/* Desktop Full Sticky-Header Table (>= lg) */}
+            <div className="hidden lg:block overflow-x-auto bg-slate-900/60 border border-slate-800 rounded-2xl">
               <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400 font-bold uppercase tracking-wider text-[11px]">
+                <thead className="sticky top-0 z-10 bg-slate-900 border-b border-slate-800 text-slate-400 font-bold uppercase tracking-wider text-[0.68rem]">
+                  <tr>
                     <th className="py-3 px-3">#</th>
-                    <th className="py-3 px-3">Médico / Origen</th>
-                    <th className="py-3 px-3">Cédula / Matrícula</th>
-                    <th className="py-3 px-3">Especialidad & Centro</th>
-                    <th className="py-3 px-3">Contacto</th>
-                    <th className="py-3 px-3">País & Dispositivo</th>
+                    <th className="py-3 px-3">Médico</th>
+                    <th className="py-3 px-3">Cédula / MPPS</th>
+                    <th className="py-3 px-3">Especialidad y Centro</th>
+                    <th className="py-3 px-3">Correo y Teléfono</th>
+                    <th className="py-3 px-3">País y Registro</th>
                     <th className="py-3 px-3">Plan</th>
-                    <th className="py-3 px-3">Registro / Actividad</th>
-                    <th className="py-3 px-3 text-center">Acciones CRM</th>
+                    <th className="py-3 px-3 text-center">Acciones</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60 text-slate-200">
+                <tbody className="divide-y divide-slate-800/70 text-slate-200">
                   {filteredMedicos.map((m, idx) => {
                     const isCarlos = isCarlosAdminUser(m);
                     const isElite = m.elitePlan?.status === 'active';
-                    const isPlayStore = m.installSource === 'play_store';
-                    const isPWA = m.installSource === 'pwa' || m.isInstalledPWA;
-                    const langCode = (m.appLanguage || 'es').toUpperCase();
+                    const realEmail = m.email && !m.email.endsWith('@anestesiapro.app') ? m.email : '';
+                    const cleanPhone = (m.phone || '').replace(/\D/g, '');
 
                     return (
-                      <tr key={m.id || idx} className="hover:bg-slate-900/60 transition-colors">
-                        <td className="py-3.5 px-3 font-mono text-slate-500">{idx + 1}</td>
-
-                        {/* Name + Badges */}
-                        <td className="py-3.5 px-3">
+                      <tr key={m.id || idx} className="hover:bg-slate-800/40 transition-colors">
+                        <td className="py-3 px-3 font-mono text-slate-500">{idx + 1}</td>
+                        <td className="py-3 px-3">
                           <div className="flex items-center gap-2.5">
                             <div className={`w-8 h-8 rounded-full flex items-center justify-center font-black text-xs shrink-0 border ${
                               isCarlos
@@ -771,193 +842,144 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                               {(m.fullName || 'M').charAt(0).toUpperCase()}
                             </div>
                             <div className="min-w-0">
-                              <span className="font-bold text-white block truncate max-w-[185px] leading-tight">
-                                {m.fullName}
+                              <span className="font-bold text-white block leading-tight">{m.fullName}</span>
+                              <span className="text-[0.65rem] text-slate-400 inline-flex items-center gap-1">
+                                <Smartphone className="w-3 h-3 text-indigo-400" />
+                                {isCarlos ? 'Autor y Fundador' : m.installSource === 'play_store' ? 'Play Store' : m.isInstalledPWA ? 'App PWA' : 'Web'}
                               </span>
-                              <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                                {isCarlos ? (
-                                  <span className="text-[9px] font-black text-amber-400 uppercase">★ Autor & Admin</span>
-                                ) : isPlayStore ? (
-                                  <span className="text-[9px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-1.5 rounded">Play Store</span>
-                                ) : isPWA ? (
-                                  <span className="text-[9px] font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40 px-1.5 rounded">App PWA</span>
-                                ) : (
-                                  <span className="text-[9px] font-bold bg-slate-800 text-slate-400 border border-slate-700 px-1.5 rounded">Web</span>
-                                )}
-                                <span className="text-[9px] font-mono bg-slate-800 text-slate-300 px-1 rounded border border-slate-700">{langCode}</span>
-                              </div>
                             </div>
                           </div>
                         </td>
-
-                        {/* ID / License */}
-                        <td className="py-3.5 px-3 font-mono text-cyan-300 font-bold whitespace-nowrap">
-                          <span className="bg-slate-900 px-2 py-1 rounded-md border border-slate-700 block w-fit">
-                            {m.idNumber || 'Sin cédula'}
-                          </span>
+                        <td className="py-3 px-3 font-mono text-cyan-300 whitespace-nowrap">
+                          <span className="font-bold block">{m.idNumber || 'Sin registrar'}</span>
                           {m.medicalLicenseNumber && (
-                            <span className="text-[10px] text-slate-400 block mt-0.5">{m.medicalLicenseNumber}</span>
+                            <span className="text-[0.65rem] text-slate-400 block">{m.medicalLicenseNumber}</span>
                           )}
                         </td>
-
-                        {/* Specialty & Workplace */}
-                        <td className="py-3.5 px-3 max-w-[200px]">
-                          <p className="text-slate-200 font-semibold truncate leading-tight flex items-center gap-1">
-                            <Stethoscope className="w-3 h-3 text-cyan-400 shrink-0" />
+                        <td className="py-3 px-3 max-w-[260px]">
+                          <p className="font-semibold text-slate-100 leading-snug flex items-center gap-1">
+                            <Stethoscope className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                             <span>{m.specialty || 'Anestesiología'}</span>
                           </p>
                           {m.workplace && (
-                            <p className="text-[10px] text-slate-400 truncate flex items-center gap-1 mt-0.5">
-                              <Building2 className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                            <p className="text-[0.68rem] text-slate-400 flex items-start gap-1 mt-0.5">
+                              <Building2 className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
                               <span>{m.workplace}</span>
                             </p>
                           )}
                         </td>
-
-                        {/* Contact */}
-                        <td className="py-3.5 px-3 space-y-1 whitespace-nowrap">
-                          {m.email && !m.email.endsWith('@anestesiapro.app') && (
-                            <a href={`mailto:${m.email}`} className="text-cyan-300 hover:underline flex items-center gap-1 font-mono text-[11px]">
-                              <Mail className="w-3 h-3 text-cyan-400 shrink-0" />
-                              <span className="truncate max-w-[145px]">{m.email}</span>
+                        <td className="py-3 px-3 space-y-1">
+                          {realEmail && (
+                            <a href={`mailto:${realEmail}`} className="text-cyan-300 hover:underline flex items-center gap-1 font-mono text-[0.72rem]">
+                              <Mail className="w-3 h-3 shrink-0" />
+                              <span>{realEmail}</span>
                             </a>
                           )}
-                          {m.phone && (
+                          {cleanPhone && (
                             <a
-                              href={`https://wa.me/${m.phone.replace(/\D/g, '')}`}
+                              href={`https://wa.me/${cleanPhone}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-mono text-[11px]"
+                              className="text-emerald-300 hover:underline flex items-center gap-1 font-mono text-[0.72rem]"
                             >
-                              <Phone className="w-3 h-3 text-emerald-400 shrink-0" />
+                              <Phone className="w-3 h-3 shrink-0" />
                               <span>{m.phone}</span>
                             </a>
                           )}
-                          {(!m.email || m.email.endsWith('@anestesiapro.app')) && !m.phone && (
-                            <span className="text-[10px] text-slate-500 italic">Registro rápido</span>
+                          {!realEmail && !cleanPhone && (
+                            <span className="text-[0.68rem] text-slate-500">Sin contacto</span>
                           )}
                         </td>
-
-                        {/* Country & Device */}
-                        <td className="py-3.5 px-3 whitespace-nowrap space-y-1">
-                          <span className="bg-slate-900 border border-slate-700 px-2 py-0.5 rounded-lg text-slate-300 font-medium flex items-center gap-1.5 w-fit text-[11px]">
-                            <Globe className="w-3 h-3 text-cyan-400 shrink-0" />
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className="text-slate-200 flex items-center gap-1">
+                            <Globe className="w-3 h-3 text-cyan-400" />
                             {m.country || 'Venezuela'}
                           </span>
-                          <span className="text-[10px] text-slate-400 flex items-center gap-1 font-mono">
-                            <Smartphone className="w-3 h-3 text-indigo-400 shrink-0" />
-                            <span className="truncate max-w-[140px]">{m.device || 'Dispositivo Web'}</span>
+                          <span className="text-[0.68rem] text-amber-200 font-mono flex items-center gap-1 mt-0.5">
+                            <Calendar className="w-3 h-3 text-amber-400" />
+                            {formatDate(m.registeredAt)}
                           </span>
                         </td>
-
-                        {/* Plan */}
-                        <td className="py-3.5 px-3 whitespace-nowrap">
+                        <td className="py-3 px-3 whitespace-nowrap">
                           {isCarlos ? (
-                            <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase border flex items-center gap-1 w-fit bg-amber-500/20 text-amber-300 border-amber-400/50">
-                              <Star className="w-3 h-3 text-amber-400 fill-amber-400" />
-                              <span>Fundador</span>
+                            <span className="px-2 py-0.5 rounded-full text-[0.65rem] font-black bg-amber-500/20 text-amber-300 border border-amber-400/40 inline-flex items-center gap-1">
+                              <Star className="w-3 h-3 fill-amber-400" /> Fundador
                             </span>
                           ) : isElite ? (
-                            <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase border flex items-center gap-1 w-fit bg-amber-500/15 text-amber-300 border-amber-400/40">
-                              <Crown className="w-3 h-3 text-amber-400" />
-                              <span>Élite ({m.elitePlan?.planType || 'PRO'})</span>
+                            <span className="px-2 py-0.5 rounded-full text-[0.65rem] font-black bg-amber-500/15 text-amber-300 border border-amber-400/40 inline-flex items-center gap-1">
+                              <Crown className="w-3 h-3" /> Élite ({m.elitePlan?.planType || 'PRO'})
                             </span>
                           ) : (
-                            <span className="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase border flex items-center gap-1 w-fit bg-slate-800 text-slate-300 border-slate-700">
-                              <ShieldCheck className="w-3 h-3 text-cyan-400" />
-                              <span>Estándar</span>
+                            <span className="px-2 py-0.5 rounded-full text-[0.65rem] font-bold bg-slate-800 text-slate-300 border border-slate-700 inline-flex items-center gap-1">
+                              Estándar
                             </span>
                           )}
                         </td>
-
-                        {/* Dates */}
-                        <td className="py-3.5 px-3 font-mono text-slate-300 whitespace-nowrap">
-                          <div className="space-y-0.5 text-[11px]">
-                            <div className="flex items-center gap-1 text-amber-200 font-bold">
-                              <Calendar className="w-3 h-3 text-amber-400 shrink-0" />
-                              <span>
-                                {m.registeredAt
-                                  ? new Date(m.registeredAt).toLocaleDateString('es-VE', {
-                                      timeZone: 'America/Caracas',
-                                      day: '2-digit',
-                                      month: '2-digit',
-                                      year: 'numeric'
-                                    })
-                                  : 'Previo'}
-                              </span>
-                            </div>
-                            {m.lastActiveAt && (
-                              <span className="text-[10px] text-slate-400 block pl-4">
-                                Act: {new Date(m.lastActiveAt).toLocaleDateString('es-VE', {
-                                  timeZone: 'America/Caracas',
-                                  day: '2-digit',
-                                  month: '2-digit'
-                                })}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Actions */}
-                        <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                        <td className="py-3 px-3 text-center whitespace-nowrap">
                           {confirmDeleteId === m.id ? (
                             <div className="flex items-center justify-center gap-1">
                               <button
+                                type="button"
                                 onClick={() => handleConfirmDelete(m)}
                                 disabled={deletingId === m.id}
-                                className="bg-rose-600 hover:bg-rose-500 text-white font-black text-[10px] px-2.5 py-1 rounded-lg cursor-pointer"
+                                className="bg-rose-600 hover:bg-rose-500 text-white font-black text-[0.68rem] px-2.5 py-1 rounded-lg cursor-pointer"
                               >
-                                {deletingId === m.id ? 'Borrando...' : 'Confirmar'}
+                                {deletingId === m.id ? '...' : 'Confirmar'}
                               </button>
                               <button
+                                type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-[10px] px-2 py-1 rounded-lg cursor-pointer"
+                                className="bg-slate-700 text-slate-200 font-bold text-[0.68rem] px-2 py-1 rounded-lg cursor-pointer"
                               >
-                                Cancelar
+                                No
                               </button>
                             </div>
                           ) : (
                             <div className="flex items-center justify-center gap-1">
                               <button
+                                type="button"
                                 onClick={() => setSelectedDoctorForCarnet(m)}
-                                className="bg-cyan-600 hover:bg-cyan-500 text-white font-black text-[10px] px-2 py-1.5 rounded-lg cursor-pointer"
-                                title="Ver Carnet QR"
+                                className="bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[0.68rem] px-2.5 py-1.5 rounded-lg cursor-pointer"
                               >
-                                🪪 Carnet
+                                Carnet
                               </button>
                               {!isCarlos && (
                                 <>
                                   <button
+                                    type="button"
                                     onClick={() => openPlanEditor(m)}
-                                    className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/40 font-black text-[10px] px-2 py-1.5 rounded-lg cursor-pointer flex items-center gap-1"
-                                    title="Activar o editar Plan Élite"
+                                    className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/40 font-bold text-[0.68rem] px-2 py-1.5 rounded-lg cursor-pointer inline-flex items-center gap-1"
                                   >
                                     <Crown className="w-3 h-3" />
                                     <span>Plan</span>
                                   </button>
-                                  <a
-                                    href={getWelcomeWhatsAppUrl(m)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="bg-emerald-600/90 hover:bg-emerald-500 text-white font-bold text-[10px] px-2 py-1.5 rounded-lg inline-flex items-center gap-1"
-                                    title="Enviar bienvenida por WhatsApp"
-                                  >
-                                    <MessageCircle className="w-3 h-3" />
-                                  </a>
+                                  {cleanPhone && (
+                                    <a
+                                      href={getWelcomeWhatsAppUrl(m)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="bg-emerald-600 hover:bg-emerald-500 text-white p-1.5 rounded-lg inline-flex"
+                                      title="WhatsApp de bienvenida"
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                    </a>
+                                  )}
                                   <button
+                                    type="button"
                                     onClick={() => handleSendWelcomePush(m)}
                                     disabled={sendingWelcomeId === (m.id || m.email || m.fullName)}
-                                    className="bg-indigo-600/80 hover:bg-indigo-500 text-white font-bold text-[10px] px-2 py-1.5 rounded-lg cursor-pointer disabled:opacity-50"
-                                    title="Enviar Push de bienvenida"
+                                    className="bg-indigo-600 hover:bg-indigo-500 text-white p-1.5 rounded-lg cursor-pointer disabled:opacity-50"
+                                    title="Push de bienvenida"
                                   >
-                                    <Bell className="w-3 h-3" />
+                                    <Bell className="w-3.5 h-3.5" />
                                   </button>
                                   <button
+                                    type="button"
                                     onClick={() => setConfirmDeleteId(m.id)}
-                                    className="bg-rose-950/60 hover:bg-rose-700 text-rose-300 hover:text-white border border-rose-500/30 p-1.5 rounded-lg cursor-pointer"
+                                    className="bg-rose-950/70 hover:bg-rose-700 text-rose-300 hover:text-white border border-rose-500/30 p-1.5 rounded-lg cursor-pointer"
                                     title="Eliminar registro"
                                   >
-                                    <Trash2 className="w-3 h-3" />
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 </>
                               )}
@@ -969,33 +991,23 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                   })}
                 </tbody>
               </table>
-
-              {hasMore && (
-                <div className="flex justify-center pt-2">
-                  <button
-                    onClick={handleLoadMore}
-                    disabled={loadingMore}
-                    className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 font-bold text-xs rounded-xl cursor-pointer flex items-center gap-2 disabled:opacity-50"
-                  >
-                    <ChevronDown className={`w-4 h-4 ${loadingMore ? 'animate-bounce' : ''}`} />
-                    <span>{loadingMore ? 'Cargando más colegas...' : 'Cargar más médicos desde la nube'}</span>
-                  </button>
-                </div>
-              )}
             </div>
-          )}
-        </div>
 
-        {/* Footer */}
-        <div className="p-4 bg-slate-900 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
-          <span>Mostrando {filteredMedicos.length} de {computedStats.total} registros consolidados.</span>
-          <button
-            onClick={onClose}
-            className="px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl transition-colors cursor-pointer"
-          >
-            Cerrar Panel
-          </button>
-        </div>
+            {hasMore && (
+              <div className="flex justify-center pt-4">
+                <button
+                  type="button"
+                  onClick={handleLoadMore}
+                  disabled={loadingMore}
+                  className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 font-bold text-xs rounded-xl cursor-pointer flex items-center gap-2 disabled:opacity-50"
+                >
+                  <ChevronDown className={`w-4 h-4 ${loadingMore ? 'animate-bounce' : ''}`} />
+                  <span>{loadingMore ? 'Cargando...' : 'Cargar más médicos'}</span>
+                </button>
+              </div>
+            )}
+          </>
+        )}
       </div>
 
       {/* Modal: Carnet Digital */}
@@ -1008,7 +1020,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
       {/* Modal: Edit Elite Plan */}
       {editingPlanDoctor && (
-        <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[10000] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-amber-400/50 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1016,6 +1028,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                 <h3 className="text-sm font-black text-white">Gestionar Plan Élite</h3>
               </div>
               <button
+                type="button"
                 onClick={() => setEditingPlanDoctor(null)}
                 className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
               >
@@ -1028,49 +1041,43 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
               <p className="text-slate-400">{editingPlanDoctor.email || editingPlanDoctor.phone || editingPlanDoctor.idNumber}</p>
             </div>
 
-            <div className="space-y-2">
-              <label className="text-[11px] font-bold text-slate-300 uppercase">Tipo de Suscripción</label>
-              <div className="grid grid-cols-2 gap-2">
-                {[
-                  { id: '1m', label: 'Mensual (1 Mes)' },
-                  { id: '3m', label: 'Trimestral (3 Meses)' },
-                  { id: '6m', label: 'Semestral (6 Meses)' },
-                  { id: '1y', label: 'Anual (1 Año)' },
-                  { id: 'lifetime', label: 'Élite Vitalicio' },
-                  { id: 'standard', label: 'Plan Estándar' }
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setPlanTypeInput(opt.id as any)}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold border cursor-pointer transition-all ${
-                      planTypeInput === opt.id
-                        ? 'bg-amber-500 text-slate-950 border-amber-400'
-                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: '1m', label: '1 Mes' },
+                { id: '3m', label: '3 Meses' },
+                { id: '6m', label: '6 Meses' },
+                { id: '1y', label: '1 Año' },
+                { id: 'lifetime', label: 'Vitalicio' },
+                { id: 'standard', label: 'Estándar' }
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPlanTypeInput(opt.id as any)}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                    planTypeInput === opt.id
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-bold text-slate-300 uppercase">Notas del Administrador (Opcional)</label>
-              <input
-                type="text"
-                value={planNotesInput}
-                onChange={(e) => setPlanNotesInput(e.target.value)}
-                placeholder="Ej. Pago móvil verificado / Cortesía docente"
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-              />
-            </div>
+            <input
+              type="text"
+              value={planNotesInput}
+              onChange={(e) => setPlanNotesInput(e.target.value)}
+              placeholder="Notas (ej. Pago móvil verificado / Cortesía)"
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+            />
 
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEditingPlanDoctor(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold cursor-pointer"
               >
                 Cancelar
               </button>
@@ -1078,9 +1085,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                 type="button"
                 onClick={handleSaveElitePlan}
                 disabled={savingPlan}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 text-xs font-black cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer disabled:opacity-50"
               >
-                {savingPlan ? 'Guardando...' : 'Guardar Plan en Nube'}
+                {savingPlan ? 'Guardando...' : 'Guardar en Nube'}
               </button>
             </div>
           </div>
@@ -1088,4 +1095,6 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
       )}
     </div>
   );
+
+  return createPortal(modalContent, document.body);
 };
