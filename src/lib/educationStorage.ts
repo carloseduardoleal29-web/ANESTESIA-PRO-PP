@@ -994,15 +994,21 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
   // Strategy 3: Direct static JSON fallback resolved against active subpath
   const fetchStatic = async (): Promise<{ resources?: any[]; deletedIds?: string[] } | null> => {
     try {
-      const staticRes = await fetch(`${resolveAssetUrl('education_resources.json')}?t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
-      });
+      const staticRes = await fetch(
+        isStaticHost ? resolveAssetUrl('education_resources.json') : `${resolveAssetUrl('education_resources.json')}?t=${Date.now()}`,
+        isStaticHost ? { cache: 'default' } : {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+        }
+      );
       if (staticRes.ok) {
         const staticData = await staticRes.json();
         let deleted: string[] = [];
         try {
-          const delRes = await fetch(`${resolveAssetUrl('deleted_resource_ids.json')}?t=${Date.now()}`, { cache: 'no-store' });
+          const delRes = await fetch(
+            isStaticHost ? resolveAssetUrl('deleted_resource_ids.json') : `${resolveAssetUrl('deleted_resource_ids.json')}?t=${Date.now()}`,
+            isStaticHost ? { cache: 'default' } : { cache: 'no-store' }
+          );
           if (delRes.ok) {
             const delData = await delRes.json();
             if (Array.isArray(delData)) deleted = delData;

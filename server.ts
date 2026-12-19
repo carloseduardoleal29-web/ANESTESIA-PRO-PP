@@ -5682,7 +5682,7 @@ ${chunk.text}
   // ==========================================
   // APP BUILD VERSION & INSTANT ROLLOUT CHECK
   // ==========================================
-  const APP_BUILD_VERSION = "2026.12.17-perf-quota-v7";
+  const APP_BUILD_VERSION = "2026.12.19-anti-429-v18";
   app.get("/api/app-version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
@@ -5691,9 +5691,9 @@ ${chunk.text}
       success: true,
       version: APP_BUILD_VERSION,
       features: [
-        "Preanestesia Básica: Firma digital y sello digitalizado en PDF",
-        "Educación Continua: Evaluación Clínica en Tiempo Real con monitor y calificación",
-        "Optimizador PWA: Carga ultra rápida y auto-recuperación de caché"
+        "Médicos Registrados: Encabezado compacto por país y origen (Play Store / Web) con envío de Push y WhatsApp",
+        "Scroll fluido en PC y pestaña restaurada como Calculadora de Inducción Anestésica",
+        "Educación Continua: Persistencia reforzada de imágenes y carruseles en la nube"
       ]
     });
   });

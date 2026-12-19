@@ -17,10 +17,13 @@ export const HomeNotificationBanner: React.FC<HomeNotificationBannerProps> = ({ 
 
   const fetchNotification = useCallback(async () => {
     try {
-      const targetUrl = isStaticHostingEnvironment()
-        ? `${resolveAssetUrl('notifications.json')}?t=${Date.now()}`
+      const isStatic = isStaticHostingEnvironment();
+      const targetUrl = isStatic
+        ? resolveAssetUrl('notifications.json')
         : `/api/notifications?t=${Date.now()}`;
-      const res = await fetch(targetUrl, {
+      const res = await fetch(targetUrl, isStatic ? {
+        cache: 'default'
+      } : {
         cache: 'no-store',
         headers: {
           'Cache-Control': 'no-cache, no-store, must-revalidate',

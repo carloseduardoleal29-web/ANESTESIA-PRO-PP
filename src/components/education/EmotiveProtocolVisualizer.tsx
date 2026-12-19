@@ -33,6 +33,7 @@ import jsPDF from 'jspdf';
 import { ShareModal } from '../ShareModal';
 import { WhatsAppShareBanner } from '../WhatsAppShareBanner';
 import { logAdminActivity, getCanonicalAppOrigin, SHORT_APP_URL } from '../../lib/statsService';
+import { isStaticHostingEnvironment } from '../../registerServiceWorker';
 import {
   GraphicEarlyDetection,
   GraphicUterineMassage,
@@ -80,6 +81,14 @@ export const EmotiveProtocolVisualizer: React.FC<EmotiveVisualProps> = ({ onDown
       if (cached) localCache = JSON.parse(cached);
     } catch (e) {
       console.warn('Error reading local emotive images:', e);
+    }
+
+    if (Object.keys(localCache).length > 0) {
+      setCustomImages(localCache);
+    }
+
+    if (isStaticHostingEnvironment()) {
+      return;
     }
 
     fetch('/api/emotive/images')

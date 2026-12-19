@@ -1,5 +1,6 @@
 // Professional Native Push & Instant Cache-First PWA Service Worker for AnestesiaPro
-const CACHE_NAME = 'anestesiapro-pwa-v2026.12.19-cache-first-v16';
+const CACHE_NAME = 'anestesiapro-pwa-v2026.12.19-cache-first-v18';
+let swRateLimitedUntil = 0;
 const CORE_SHELL_URLS = [
   './',
   './index.html',
@@ -57,7 +58,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: serve cached shell IMMEDIATELY (0ms network wait), refresh silently in background
+  // Navigation requests: serve cached shell IMMEDIATELY (0ms network wait), refresh silently unless rate-limited
   if (event.request.mode === 'navigate') {
     event.respondWith(
       (async () => {
@@ -65,10 +66,18 @@ self.addEventListener('fetch', (event) => {
         const cachedPage =
           (await cache.match('./index.html')) ||
           (await cache.match('./')) ||
-          (await cache.match(event.request));
+          (await cache.match(event.request, { ignoreSearch: true }));
+
+        if (cachedPage && Date.now() < swRateLimitedUntil) {
+          return cachedPage;
+        }
 
         const networkUpdate = fetch(event.request)
           .then(async (networkResponse) => {
+            if (networkResponse && networkResponse.status === 429) {
+              swRateLimitedUntil = Date.now() + 5 * 60 * 1000;
+              return networkResponse;
+            }
             if (networkResponse && networkResponse.ok && networkResponse.status === 200) {
               const clone = networkResponse.clone();
               const textPreview = await networkResponse.clone().text().catch(() => '');
@@ -99,12 +108,19 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      const cachedAsset = await cache.match(event.request);
+      const cachedAsset = await cache.match(event.request, { ignoreSearch: true });
       if (cachedAsset) {
         return cachedAsset;
       }
+      if (Date.now() < swRateLimitedUntil) {
+        return Response.error();
+      }
       try {
         const networkResponse = await fetch(event.request);
+        if (networkResponse && networkResponse.status === 429) {
+          swRateLimitedUntil = Date.now() + 5 * 60 * 1000;
+          return networkResponse;
+        }
         if (networkResponse && networkResponse.ok && networkResponse.status === 200 && networkResponse.type === 'basic') {
           await cache.put(event.request, networkResponse.clone());
         }

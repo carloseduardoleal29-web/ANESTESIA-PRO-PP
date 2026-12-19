@@ -118,7 +118,10 @@ export function registerSW() {
       const pathname = window.location.pathname || '/';
       const basePath = pathname.endsWith('/') ? pathname : pathname.substring(0, pathname.lastIndexOf('/') + 1);
       const swPath = `${basePath}sw-push.js`;
-      navigator.serviceWorker.register(swPath, { scope: basePath, updateViaCache: 'defaults' })
+      navigator.serviceWorker.register(swPath, {
+        scope: basePath,
+        updateViaCache: isStaticHostingEnvironment() ? 'imports' : 'none'
+      })
         .then((registration) => {
           console.log('[AnestesiaPro SW] Service Worker registrado exitosamente:', registration.scope);
 
@@ -174,7 +177,9 @@ export async function forceAppUpdate(): Promise<void> {
   try {
     const pathname = window.location.pathname || '/';
     const basePath = pathname.endsWith('/') ? pathname : pathname.substring(0, pathname.lastIndexOf('/') + 1);
-    const probe = await fetch(`${basePath}manifest.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+    const isStatic = isStaticHostingEnvironment();
+    const probeUrl = isStatic ? `${basePath}manifest.json` : `${basePath}manifest.json?t=${Date.now()}`;
+    const probe = await fetch(probeUrl, { cache: isStatic ? 'default' : 'no-store' }).catch(() => null);
     if (!probe || !probe.ok || probe.status === 429) {
       // Do NOT wipe offline caches if the host is currently returning 429 or unreachable
       window.location.reload();
@@ -194,5 +199,9 @@ export async function forceAppUpdate(): Promise<void> {
   } catch (err) {
     console.warn('Error clearing caches:', err);
   }
-  window.location.href = window.location.origin + window.location.pathname + '?refresh=' + Date.now();
+  if (isStaticHostingEnvironment()) {
+    window.location.href = window.location.origin + window.location.pathname;
+  } else {
+    window.location.href = window.location.origin + window.location.pathname + '?refresh=' + Date.now();
+  }
 }

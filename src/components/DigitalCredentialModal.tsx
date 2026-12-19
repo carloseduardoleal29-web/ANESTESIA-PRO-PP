@@ -26,7 +26,7 @@ interface Props {
 export function DigitalCredentialModal({ user, onClose }: Props) {
   const { t } = useTranslation();
   const isCarlosLeal = user.id === 'usr_carlos_leal_admin' || user.email?.toLowerCase().includes('carloseduardoleal');
-  const avatarUrl = isCarlosLeal ? resolveAssetUrl('uploads/1790526098365_43438.jpg') : resolveAssetUrl('icon-192.png');
+  const avatarUrl = resolveAssetUrl('icon-192.png');
 
   const handleShare = async () => {
     if (navigator.share) {
