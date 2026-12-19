@@ -5,6 +5,7 @@ import { getDeletedResourceIds } from '../lib/educationStorage';
 import { requestPushPermissionAndSubscribe } from '../lib/pushNotificationService';
 import { useTranslation } from '../lib/i18nService';
 import { resolveAssetUrl } from '../lib/logoData';
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
 
 interface GlobalNotificationBannerProps {
   onOpenResource: (resourceId: string) => void;
@@ -34,6 +35,12 @@ export const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> =
     }
 
     // Show notifications to all users and administrators so sent pushes are immediately visible
+
+    // Avoid failing /api/ calls on static hosting (GitHub Pages / Cloudflare / Firebase Hosting)
+    if (isStaticHostingEnvironment()) {
+      setActiveNotification(null);
+      return;
+    }
 
     try {
       const res = await fetch(`/api/notifications?t=${Date.now()}`, {
@@ -84,8 +91,8 @@ export const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> =
     window.addEventListener('anestesiapro_push_status_changed', handlePushStatusChange);
     window.addEventListener('focus', handleUpdate);
 
-    // Poll Express server notifications every 45s (SSE/events trigger immediate refresh on publish)
-    const interval = setInterval(fetchLatestNotification, 45000);
+    // Poll Express server notifications every 45s (skip on static hosting)
+    const interval = isStaticHostingEnvironment() ? null : setInterval(fetchLatestNotification, 45000);
 
     return () => {
       window.removeEventListener('anestesiapro_new_resource_published', handleUpdate);
@@ -93,7 +100,7 @@ export const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> =
       window.removeEventListener('anestesiapro_resource_deleted', handleUpdate);
       window.removeEventListener('anestesiapro_push_status_changed', handlePushStatusChange);
       window.removeEventListener('focus', handleUpdate);
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
     };
   }, [fetchLatestNotification]);
 

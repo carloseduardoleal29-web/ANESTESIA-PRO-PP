@@ -2,10 +2,12 @@ import { DoctorUser } from '../types/user';
 import { db } from './firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { resolveAppUrl } from './statsService';
+import { resolveAssetUrl } from './logoData';
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
 import { getRegisteredUsersList } from './userRegistrationService';
 
 const LOCAL_STORAGE_KEY = 'anestesiapro_doctor_user';
-const BACKUP_USERS_URL = '/registered_users.json';
+const BACKUP_USERS_URL = 'registered_users.json';
 const USERS_COLLECTION = 'registered_users';
 
 let clientUserSvcQuotaUntil = 0;
@@ -52,23 +54,25 @@ export async function verifyCloudUserByEmail(email: string): Promise<DoctorUser 
   if (!cleanEmail) return null;
 
   // 1. Express server status endpoint (server-cached, zero wasted client Firestore reads)
-  try {
-    const res = await fetch(resolveAppUrl(`/api/users/status/${encodeURIComponent(cleanEmail)}`));
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && data.exists && data.user) {
-        const found = data.user as DoctorUser;
-        saveLocalActiveDoctor(found);
-        return found;
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAppUrl(`/api/users/status/${encodeURIComponent(cleanEmail)}`));
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.exists && data.user) {
+          const found = data.user as DoctorUser;
+          saveLocalActiveDoctor(found);
+          return found;
+        }
       }
+    } catch (e) {
+      console.warn('Server status verification fallback:', e);
     }
-  } catch (e) {
-    console.warn('Server status verification fallback:', e);
   }
 
   // 2. Respaldo estático local
   try {
-    const res = await fetch(BACKUP_USERS_URL);
+    const res = await fetch(resolveAssetUrl(BACKUP_USERS_URL));
     if (res.ok) {
       const users: DoctorUser[] = await res.json();
       const found = users.find(u => (u.email || '').toLowerCase() === cleanEmail);
@@ -87,19 +91,21 @@ export async function syncDoctorToFirestore(user: DoctorUser): Promise<void> {
   const userId = user.id || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   let serverFirestoreSaved = false;
 
-  try {
-    const res = await fetch(resolveAppUrl('/api/users/register'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...user, id: userId })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.firestorePersisted) {
-        serverFirestoreSaved = true;
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAppUrl('/api/users/register'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...user, id: userId })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.firestorePersisted) {
+          serverFirestoreSaved = true;
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   if (!serverFirestoreSaved && db && Date.now() >= clientUserSvcQuotaUntil) {
     try {
@@ -148,23 +154,25 @@ export async function registerDoctorInCloud(user: DoctorUser): Promise<DoctorUse
   saveLocalActiveDoctor(completeUser);
 
   let serverFirestoreSaved = false;
-  try {
-    const res = await fetch(resolveAppUrl('/api/users/register'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(completeUser)
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.user) {
-        saveLocalActiveDoctor(data.user);
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAppUrl('/api/users/register'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(completeUser)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.user) {
+          saveLocalActiveDoctor(data.user);
+        }
+        if (data?.firestorePersisted) {
+          serverFirestoreSaved = true;
+        }
       }
-      if (data?.firestorePersisted) {
-        serverFirestoreSaved = true;
-      }
+    } catch (e) {
+      console.warn('Server register fallback:', e);
     }
-  } catch (e) {
-    console.warn('Server register fallback:', e);
   }
 
   if (!serverFirestoreSaved && db && Date.now() >= clientUserSvcQuotaUntil) {
@@ -198,20 +206,22 @@ export async function getAllDoctors(): Promise<DoctorUser[]> {
 }
 
 export async function getNotifications(): Promise<any[]> {
-  try {
-    const res = await fetch(resolveAppUrl('/api/notifications'));
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.success && Array.isArray(data.notifications)) {
-        return data.notifications;
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAppUrl('/api/notifications'));
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.notifications)) {
+          return data.notifications;
+        }
       }
+    } catch (e) {
+      console.warn('Error fetching notifications from API:', e);
     }
-  } catch (e) {
-    console.warn('Error fetching notifications from API:', e);
   }
 
   try {
-    const res = await fetch('/notifications.json');
+    const res = await fetch(resolveAssetUrl('notifications.json'));
     if (res.ok) {
       return await res.json();
     }
@@ -222,20 +232,22 @@ export async function getNotifications(): Promise<any[]> {
 }
 
 export async function getAdminEvents(): Promise<any[]> {
-  try {
-    const res = await fetch(resolveAppUrl('/api/admin/events'));
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.success && Array.isArray(data.events)) {
-        return data.events;
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAppUrl('/api/admin/events'));
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.events)) {
+          return data.events;
+        }
       }
+    } catch (e) {
+      console.warn('Error fetching events from API:', e);
     }
-  } catch (e) {
-    console.warn('Error fetching events from API:', e);
   }
 
   try {
-    const res = await fetch('/admin_events.json');
+    const res = await fetch(resolveAssetUrl('admin_events.json'));
     if (res.ok) {
       return await res.json();
     }
@@ -255,35 +267,38 @@ export async function sendBroadcastNotification(title: string, message: string):
     badge: 'DIFUSIÓN DPC',
     author: 'Dr. Carlos Leal (Autor)',
     isPushBroadcast: true,
-    url: '/?source=push_broadcast'
+    url: './?source=push_broadcast'
   };
 
   // 1. Send via Express broadcast endpoint (updates feed + dispatches real Web Push + writes safely to Firestore)
-  try {
-    const res = await fetch(resolveAppUrl('/api/push/send-broadcast'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-author-pin': '2534'
-      },
-      body: JSON.stringify({
-        title,
-        message,
-        category: 'DIFUSIÓN DPC',
-        url: '/?source=push_broadcast'
-      })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.notification) {
-        return data.notification;
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAppUrl('/api/push/send-broadcast'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-author-pin': '2534'
+        },
+        body: JSON.stringify({
+          title,
+          message,
+          category: 'DIFUSIÓN DPC',
+          url: '/?source=push_broadcast'
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.notification) {
+          return data.notification;
+        }
       }
+    } catch (e) {
+      console.warn('Could not send broadcast via server API:', e);
     }
-  } catch (e) {
-    console.warn('Could not send broadcast via server API:', e);
   }
 
   // 2. Disparar notificación nativa de navegador / Service Worker si está soportado
+  const iconUrl = resolveAssetUrl('pwa-192x192.png');
   try {
     if ('Notification' in window) {
       if (Notification.permission === 'granted') {
@@ -291,18 +306,18 @@ export async function sendBroadcastNotification(title: string, message: string):
           navigator.serviceWorker.ready.then(registration => {
             registration.showNotification(title, {
               body: message,
-              icon: '/icon-192.png',
-              badge: '/icon-192.png',
+              icon: iconUrl,
+              badge: iconUrl,
               vibrate: [200, 100, 200]
             } as any);
           });
         } else {
-          new Notification(title, { body: message, icon: '/icon-192.png' });
+          new Notification(title, { body: message, icon: iconUrl });
         }
       } else if (Notification.permission !== 'denied') {
         Notification.requestPermission().then(permission => {
           if (permission === 'granted') {
-            new Notification(title, { body: message, icon: '/icon-192.png' });
+            new Notification(title, { body: message, icon: iconUrl });
           }
         });
       }

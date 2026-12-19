@@ -172,6 +172,15 @@ export function registerSW() {
  */
 export async function forceAppUpdate(): Promise<void> {
   try {
+    const pathname = window.location.pathname || '/';
+    const basePath = pathname.endsWith('/') ? pathname : pathname.substring(0, pathname.lastIndexOf('/') + 1);
+    const probe = await fetch(`${basePath}manifest.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+    if (!probe || !probe.ok || probe.status === 429) {
+      // Do NOT wipe offline caches if the host is currently returning 429 or unreachable
+      window.location.reload();
+      return;
+    }
+
     await clearAppCachesOnly();
     if ('serviceWorker' in navigator) {
       const registrations = await navigator.serviceWorker.getRegistrations();
@@ -184,7 +193,6 @@ export async function forceAppUpdate(): Promise<void> {
     } catch {}
   } catch (err) {
     console.warn('Error clearing caches:', err);
-  } finally {
-    window.location.href = window.location.origin + window.location.pathname + '?refresh=' + Date.now();
   }
+  window.location.href = window.location.origin + window.location.pathname + '?refresh=' + Date.now();
 }

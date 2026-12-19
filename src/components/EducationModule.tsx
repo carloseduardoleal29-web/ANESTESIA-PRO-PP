@@ -26,7 +26,9 @@ import {
   purgeAllCustomStoredResources,
   fetchServerResources,
   ensureResourceMediaLoaded,
-  deduplicateCarouselSlides 
+  deduplicateCarouselSlides,
+  isVerifiedClinicalImageUrl,
+  PROTECTED_RESOURCE_IDS
 } from '../lib/educationStorage';
 import { 
   saveCloudResource, 
@@ -5473,6 +5475,71 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
   const [resourceToEdit, setResourceToEdit] = useState<EducationalResource | null>(null);
   const [carouselSlideIndex, setCarouselSlideIndex] = useState<number>(0);
   const [brokenSingleImages, setBrokenSingleImages] = useState<Record<string, boolean>>({});
+  const attemptedCardHydrationsRef = React.useRef<Set<string>>(new Set());
+
+  const hydrateCardMedia = React.useCallback(async (res: EducationalResource): Promise<boolean> => {
+    if (!res || !res.id || res.photoDeleted) return false;
+    if (attemptedCardHydrationsRef.current.has(res.id)) return false;
+    attemptedCardHydrationsRef.current.add(res.id);
+    try {
+      const hydrated = await ensureResourceMediaLoaded(res);
+      const hasBetterMedia = Boolean(
+        hydrated &&
+        (
+          (hydrated.fileDataUrl && hydrated.fileDataUrl !== res.fileDataUrl) ||
+          (hydrated.url && hydrated.url !== res.url) ||
+          ((hydrated.images?.length || 0) > (res.images?.length || 0)) ||
+          ((hydrated.imagesData?.length || 0) > (res.imagesData?.length || 0))
+        )
+      );
+      if (hasBetterMedia) {
+        setBrokenSingleImages(prev => {
+          if (!prev[res.id]) return prev;
+          const next = { ...prev };
+          delete next[res.id];
+          return next;
+        });
+        setResources(prev => {
+          const updated = prev.map(r => (r.id === hydrated.id ? hydrated : r));
+          persistResources(updated);
+          return updated;
+        });
+        return true;
+      }
+    } catch {}
+    return false;
+  }, []);
+
+  // Gentle background auto-hydration queue for cards missing cover media (e.g., hidden Firestore slides)
+  React.useEffect(() => {
+    const candidates = resources.filter((res) => {
+      if (!res || !res.id || res.photoDeleted) return false;
+      if (attemptedCardHydrationsRef.current.has(res.id)) return false;
+      const hasAnyImages = Array.isArray(res.images) && res.images.length > 0;
+      const hasValidUrl = Boolean(res.url && isVerifiedClinicalImageUrl(res.url));
+      const hasInline = Boolean(res.fileDataUrl && res.fileDataUrl.startsWith('data:image/'));
+      const needsSlides = Boolean((res.hasCarouselSlides || res.isCarousel || res.id === 'res-1790795638296-mrl43') && !hasAnyImages);
+      const needsChunks = Boolean(res.hasMediaChunks && !hasInline);
+      const missingSingleCover = Boolean(!hasAnyImages && !hasValidUrl && !hasInline && res.category === 'infografia');
+      return needsSlides || needsChunks || missingSingleCover;
+    });
+
+    if (candidates.length === 0) return;
+
+    let cancelled = false;
+    const runQueue = async () => {
+      const batchSize = 3;
+      for (let i = 0; i < candidates.length && !cancelled; i += batchSize) {
+        const batch = candidates.slice(i, i + batchSize);
+        await Promise.all(batch.map((item) => hydrateCardMedia(item)));
+      }
+    };
+    const timer = window.setTimeout(runQueue, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [resources, hydrateCardMedia]);
   const [editSlides, setEditSlides] = useState<Array<{ id: string; url: string; file?: File; caption?: string; dataUrl?: string }>>([]);
   const [activeEditSlideIndex, setActiveEditSlideIndex] = useState<number>(0);
   const [editTitle, setEditTitle] = useState('');
@@ -5664,7 +5731,16 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         isCarousel: isMultiSlide ? true : (cleanImageUrls.length === 1 ? false : resourceToEdit.isCarousel),
         fileSize: isMultiSlide ? `${cleanImageUrls.length} láminas HD` : resourceToEdit.fileSize,
         category: (isMultiSlide && resourceToEdit.category === 'pdf') ? 'infografia' : resourceToEdit.category,
-        photoDeleted: !hasImages && !primaryUrl,
+        photoDeleted: (() => {
+          if (hasImages || primaryUrl) return false;
+          if (PROTECTED_RESOURCE_IDS.includes(resourceToEdit.id)) return false;
+          const hadExistingMedia = Boolean(
+            (Array.isArray(resourceToEdit.images) && resourceToEdit.images.length > 0) ||
+            (resourceToEdit.url && resourceToEdit.url.trim() !== '') ||
+            (resourceToEdit.fileDataUrl && resourceToEdit.fileDataUrl.startsWith('data:image/'))
+          );
+          return hadExistingMedia && editSlides.length === 0;
+        })(),
         updatedAt: new Date().toISOString()
       };
 
@@ -5734,35 +5810,18 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
   // Helper to extract photo URL of a resource (only user-uploaded photos), resolved for active subpath
   const getResourcePhoto = (res: EducationalResource): string | null => {
     if (res.photoDeleted) return null;
-    if (Array.isArray(res.images) && res.images.length === 0 && (!res.url || res.url === '') && (!res.fileDataUrl || res.fileDataUrl === '')) {
-      return null;
-    }
 
-    // 1. Primary images array (uploaded photos / carousel slides)
+    // 1. Primary images array (uploaded photos / carousel slides / verified official SVGs)
     if (Array.isArray(res.images) && res.images.length > 0 && res.images[0]) {
       const firstImg = res.images[0];
-      if (
-        typeof firstImg === 'string' &&
-        firstImg.trim() !== '' &&
-        !firstImg.startsWith('/images/') &&
-        (firstImg.startsWith('/uploads/') || firstImg.startsWith('data:image/') || firstImg.startsWith('blob:') || firstImg.startsWith('http://') || firstImg.startsWith('https://'))
-      ) {
+      if (isVerifiedClinicalImageUrl(firstImg)) {
         return resolveAssetUrl(firstImg);
       }
     }
 
-    // 2. Direct user uploaded URL (/uploads/, data:image, blob, http)
-    if (res.url && typeof res.url === 'string' && res.url.trim() !== '') {
-      if (
-        !res.url.startsWith('/images/') &&
-        (res.url.startsWith('data:image/') ||
-        res.url.startsWith('/uploads/') ||
-        res.url.startsWith('blob:') ||
-        res.url.startsWith('http://') ||
-        res.url.startsWith('https://'))
-      ) {
-        return resolveAssetUrl(res.url);
-      }
+    // 2. Direct user uploaded URL or verified official clinical SVG
+    if (isVerifiedClinicalImageUrl(res.url)) {
+      return resolveAssetUrl(res.url);
     }
 
     // 3. Base64 fallback in imagesData
@@ -5773,6 +5832,11 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     // 4. fileDataUrl
     if (res.fileDataUrl && res.fileDataUrl.startsWith('data:image')) {
       return res.fileDataUrl;
+    }
+
+    // 5. cloudImageData fallback
+    if (isVerifiedClinicalImageUrl(res.cloudImageData)) {
+      return resolveAssetUrl(res.cloudImageData);
     }
 
     return null;
@@ -8178,7 +8242,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           )}
 
           {/* Categories */}
-          <div className="flex items-center gap-1.5 overflow-x-auto w-full lg:w-auto pb-1 lg:pb-0 scrollbar-none">
+          <div className="flex flex-wrap items-center gap-1.5 w-full lg:w-auto">
             {[
               { id: 'todos', label: t('eduTabAll'), icon: Sparkles },
               { id: 'evaluacion', label: t('eduTabEval'), icon: Timer },
@@ -8401,13 +8465,14 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                   {(() => {
                     const isMultiPhoto = Boolean(res.isCarousel || (Array.isArray(res.images) && res.images.length > 1) || (Array.isArray(res.imagesData) && res.imagesData.length > 1));
                     const cardPhoto = getResourcePhoto(res);
-                    const hasMedia = isMultiPhoto || Boolean(cardPhoto);
+                    const hasCloudRecoverablePhoto = Boolean(!res.photoDeleted && (res.category === 'infografia' || res.category === 'foto' || res.hasMediaChunks));
+                    const hasMedia = isMultiPhoto || Boolean(cardPhoto) || hasCloudRecoverablePhoto;
 
                     return (
                       <div className="space-y-2">
                         {isMultiPhoto ? (
                           <div className="space-y-1.5">
-                            <CarouselCardPreview resource={res} onOpen={() => openResourceModal(res)} />
+                            <CarouselCardPreview resource={res} onOpen={() => openResourceModal(res)} onHydrateNeeded={hydrateCardMedia} />
                           </div>
                         ) : cardPhoto ? (
                           <div className="space-y-1.5">
@@ -8460,7 +8525,11 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                                         return;
                                       }
                                     }
-                                    setBrokenSingleImages((prev) => (prev[res.id] ? prev : { ...prev, [res.id]: true }));
+                                    hydrateCardMedia(res).then((recovered) => {
+                                      if (!recovered) {
+                                        setBrokenSingleImages((prev) => (prev[res.id] ? prev : { ...prev, [res.id]: true }));
+                                      }
+                                    });
                                   }}
                                 />
 
@@ -8477,6 +8546,30 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                                 </div>
                               </div>
                             )}
+                          </div>
+                        ) : hasCloudRecoverablePhoto ? (
+                          <div
+                            onClick={() => {
+                              setCarouselSlideIndex(0);
+                              openResourceModal(res);
+                            }}
+                            className="rounded-2xl overflow-hidden border border-cyan-500/35 p-4 cursor-pointer bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 shadow-sm hover:border-cyan-400 transition-all flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center shrink-0 text-cyan-300">
+                                <ImageIcon className="w-5 h-5" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-black uppercase tracking-wider text-cyan-300 block">
+                                  Infografía Clínica HD
+                                </span>
+                                <p className="text-xs font-bold text-white truncate">{res.title}</p>
+                              </div>
+                            </div>
+                            <span className="shrink-0 text-[11px] font-black text-cyan-300 bg-cyan-950/90 border border-cyan-500/40 px-2.5 py-1 rounded-lg flex items-center gap-1">
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Ver</span>
+                            </span>
                           </div>
                         ) : null}
 

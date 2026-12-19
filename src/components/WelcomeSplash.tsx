@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 const WELCOME_SESSION_KEY = 'ap_welcome_played_v2';
 
@@ -10,21 +10,22 @@ export const WelcomeSplash: React.FC = () => {
       if (params.get('tab') || params.get('shortcut_module') || params.get('privacidad') === '1') {
         return false;
       }
-      if (sessionStorage.getItem(WELCOME_SESSION_KEY) === '1') {
-        return false;
-      }
-      sessionStorage.setItem(WELCOME_SESSION_KEY, '1');
-      return true;
+      return sessionStorage.getItem(WELCOME_SESSION_KEY) !== '1';
     } catch {
       return false;
     }
   });
 
   const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
 
   const dismiss = () => {
-    if (closing) return;
+    if (closingRef.current) return;
+    closingRef.current = true;
     setClosing(true);
+    try {
+      sessionStorage.setItem(WELCOME_SESSION_KEY, '1');
+    } catch {}
     window.setTimeout(() => {
       setVisible(false);
     }, 280);
@@ -32,9 +33,12 @@ export const WelcomeSplash: React.FC = () => {
 
   useEffect(() => {
     if (!visible) return;
+    try {
+      sessionStorage.setItem(WELCOME_SESSION_KEY, '1');
+    } catch {}
     const timer = window.setTimeout(() => {
       dismiss();
-    }, 950);
+    }, 1450);
     return () => window.clearTimeout(timer);
   }, [visible]);
 

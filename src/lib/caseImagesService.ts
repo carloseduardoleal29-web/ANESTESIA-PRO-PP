@@ -1,5 +1,6 @@
 // Service for managing custom clinical case images in AnestesiaPro
 // Allows Dr. Carlos Leal (Admin) to upload, replace, or hide images per case
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
 
 export interface CustomCaseImage {
   imageUrl?: string;
@@ -28,6 +29,7 @@ try {
 }
 
 export async function fetchCustomCaseImages(): Promise<Record<string, CustomCaseImage>> {
+  if (isStaticHostingEnvironment()) return cachedImages;
   try {
     const res = await fetch('/api/case-images', { credentials: 'same-origin' });
     if (res.ok) {

@@ -1,5 +1,7 @@
 // Web Push Notification Service for AnestesiaPro PWA
 // Enables background push notifications to users' mobile phones and desktop devices.
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
+import { resolveAssetUrl } from './logoData';
 
 export interface PushSubscriber {
   endpoint: string;
@@ -119,21 +121,23 @@ export async function requestPushPermissionAndSubscribe(
       try {
         let reg = await navigator.serviceWorker.getRegistration();
         if (!reg) {
-          reg = await navigator.serviceWorker.register('/sw-push.js', { scope: '/', updateViaCache: 'none' });
+          reg = await navigator.serviceWorker.register(resolveAssetUrl('sw-push.js'), { updateViaCache: 'none' });
         }
         await navigator.serviceWorker.ready;
 
         if (reg && reg.pushManager) {
           // Always fetch current server VAPID public key to verify existing subscription matches
           let applicationServerKey: Uint8Array | undefined;
-          try {
-            const vRes = await fetch('/api/push/vapid-key', { cache: 'no-store' });
-            const vData = await vRes.json();
-            if (vData.success && vData.publicKey) {
-              applicationServerKey = urlBase64ToUint8Array(vData.publicKey);
+          if (!isStaticHostingEnvironment()) {
+            try {
+              const vRes = await fetch('/api/push/vapid-key', { cache: 'no-store' });
+              const vData = await vRes.json();
+              if (vData.success && vData.publicKey) {
+                applicationServerKey = urlBase64ToUint8Array(vData.publicKey);
+              }
+            } catch (vErr) {
+              console.warn('[Push Service] VAPID key fetch notice:', vErr);
             }
-          } catch (vErr) {
-            console.warn('[Push Service] VAPID key fetch notice:', vErr);
           }
 
           let sub = await reg.pushManager.getSubscription();

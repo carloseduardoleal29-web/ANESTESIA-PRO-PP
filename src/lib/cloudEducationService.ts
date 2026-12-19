@@ -203,26 +203,32 @@ export async function loadCarouselSlides(
     const snapshot = await getDocs(slidesCol);
     if (snapshot.empty) return null;
 
-    const slides: { index: number; imageUrl: string; imageData?: string; caption?: string }[] = [];
+    const byIndex = new Map<number, { index: number; imageUrl: string; imageData?: string; caption?: string }>();
     snapshot.forEach((d) => {
       const data = d.data();
       if (typeof data.index === 'number') {
-        slides.push({
+        const candidate = {
           index: data.index,
           imageUrl: data.imageUrl || '',
           imageData: data.imageData || '',
           caption: data.caption || ''
-        });
+        };
+        const prev = byIndex.get(data.index);
+        const candHasData = Boolean(candidate.imageData?.startsWith('data:') || candidate.imageUrl?.startsWith('data:'));
+        const prevHasData = Boolean(prev?.imageData?.startsWith('data:') || prev?.imageUrl?.startsWith('data:'));
+        if (!prev || (candHasData && !prevHasData)) {
+          byIndex.set(data.index, candidate);
+        }
       }
     });
 
-    slides.sort((a, b) => a.index - b.index);
+    const slides = Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
     return {
       images: slides.map(s => {
         if (s.imageData && s.imageData.startsWith('data:')) return s.imageData;
         if (s.imageUrl) return s.imageUrl;
         return s.imageData || '';
-      }),
+      }).filter(Boolean),
       imagesData: slides.map(s => {
         if (s.imageData && s.imageData.startsWith('data:')) return s.imageData;
         if (s.imageUrl && s.imageUrl.startsWith('data:')) return s.imageUrl;
@@ -476,17 +482,23 @@ export async function getCloudResources(forceRefresh = false): Promise<{ resourc
       filtered.map(async (item) => {
         let hydrated = { ...item };
         try {
-          if (item.hasCarouselSlides && (!Array.isArray(item.images) || item.images.length <= 1)) {
+          const shouldHydrateSlides = Boolean(
+            (item.hasCarouselSlides || item.isCarousel || item.id === 'res-1790795638296-mrl43') &&
+            (!Array.isArray(item.images) || item.images.length <= 1)
+          );
+          if (shouldHydrateSlides) {
             const slidesData = await withTimeout(loadCarouselSlides(item.id), 2500, null);
             if (slidesData && slidesData.images.length > 0) {
               hydrated.images = slidesData.images;
+              hydrated.hasCarouselSlides = true;
+              hydrated.isCarousel = slidesData.images.length > 1 || Boolean(hydrated.isCarousel);
               if (slidesData.imagesData.length > 0) {
                 hydrated.imagesData = slidesData.imagesData;
               }
               if (slidesData.captions.length > 0) {
                 hydrated.imageCaptions = slidesData.captions;
               }
-              if (!hydrated.url && slidesData.images[0]) {
+              if ((!hydrated.url || hydrated.url.startsWith('/uploads/')) && slidesData.images[0]) {
                 hydrated.url = slidesData.images[0];
               }
             }

@@ -49,7 +49,7 @@ export const DeveloperFooter: React.FC<DeveloperFooterProps> = ({
   };
 
   return (
-    <footer className="w-full bg-gradient-to-b from-slate-950 via-[#071322] to-[#040b17] border-t border-sky-900/40 text-slate-300 py-8 px-4 sm:px-6 relative overflow-hidden">
+    <footer className="hidden md:block w-full bg-gradient-to-b from-slate-950 via-[#071322] to-[#040b17] border-t border-sky-900/40 text-slate-300 py-8 px-4 sm:px-6 relative overflow-hidden">
       {/* Background ambient lighting */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-96 h-32 bg-sky-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-0 right-0 w-80 h-40 bg-cyan-500/5 rounded-full blur-3xl pointer-events-none" />

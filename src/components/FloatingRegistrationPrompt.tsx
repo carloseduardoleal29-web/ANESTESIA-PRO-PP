@@ -219,7 +219,7 @@ export function FloatingRegistrationPrompt() {
 
       {/* Minimized state: Glowing, animated floating button */}
       {isMinimized ? (
-        <aside aria-label="Aviso de registro y carnet digital" className="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 pb-[env(safe-area-inset-bottom)] z-40">
+        <aside aria-label="Aviso de registro y carnet digital" className="fixed bottom-[76px] right-3 md:bottom-6 md:right-6 pb-[env(safe-area-inset-bottom)] z-30">
           <button
             onClick={() => {
               setIsMinimized(false);
@@ -252,7 +252,7 @@ export function FloatingRegistrationPrompt() {
         </aside>
       ) : (
         /* Expanded banner card: Play Store compliant & non-blocking */
-        <aside aria-label="Aviso de registro y carnet digital" className={`fixed bottom-3 left-3 right-3 sm:left-auto sm:right-6 sm:bottom-6 pb-[env(safe-area-inset-bottom)] z-40 sm:max-w-md animate-fade-in ${showPulseAnimation ? 'ring-4 ring-amber-400 animate-pulse rounded-3xl' : ''}`}>
+        <aside aria-label="Aviso de registro y carnet digital" className={`fixed bottom-[76px] left-3 right-3 md:left-auto md:right-6 md:bottom-6 pb-[env(safe-area-inset-bottom)] z-30 md:max-w-md animate-fade-in ${showPulseAnimation ? 'ring-4 ring-amber-400 animate-pulse rounded-3xl' : ''}`}>
           <div className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-[#0a192f] to-indigo-950 border-2 border-cyan-400/80 rounded-3xl p-4 sm:p-5 shadow-2xl shadow-cyan-950/90 ring-1 ring-cyan-500/50 backdrop-blur-xl">
             <div className="absolute top-0 right-0 -mt-8 -mr-8 w-36 h-36 bg-cyan-500/20 rounded-full blur-2xl pointer-events-none"></div>
             <div className="absolute bottom-0 left-0 -mb-8 -ml-8 w-36 h-36 bg-indigo-500/20 rounded-full blur-2xl pointer-events-none"></div>

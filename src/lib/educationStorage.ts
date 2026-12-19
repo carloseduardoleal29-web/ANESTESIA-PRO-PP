@@ -113,46 +113,87 @@ export function deduplicateCarouselSlides(list: string[]): string[] {
   return unique.length > 0 ? unique : valid;
 }
 
+const VERIFIED_ROOT_SVGS = new Set([
+  '/cppd_aminofilina_infografia.svg',
+  '/fona_infografia.svg',
+  '/orexina_neuroquimica_infografia.svg',
+  '/peng_bloqueo_infografia.svg',
+  '/vortex_enfoque_infografia.svg'
+]);
+
+export function isVerifiedClinicalImageUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (
+    trimmed.includes('fisiopatologia_arteriopatia') ||
+    trimmed.includes('mala_conexion_trofoblastica') ||
+    trimmed === '/images/emotive_vdrape.jpg' ||
+    trimmed === '/images/bakri_balloon.jpg' ||
+    trimmed === '/images/bimanual_massage.jpg'
+  ) {
+    return false;
+  }
+  if (VERIFIED_ROOT_SVGS.has(trimmed)) return true;
+  if (trimmed.startsWith('/images/') && trimmed.endsWith('.svg')) return true;
+  return (
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://')
+  );
+}
+
 export function sanitizeResource(item: any): any {
   if (!item || typeof item !== 'object') return item;
   
   let cleanUrl = item.url || '';
-  if (typeof cleanUrl === 'string' && (cleanUrl.startsWith('/images/') || cleanUrl.includes('fisiopatologia_arteriopatia') || cleanUrl.includes('mala_conexion_trofoblastica'))) {
-    cleanUrl = '';
+  if (typeof cleanUrl === 'string' && cleanUrl.trim() !== '') {
+    const trimmed = cleanUrl.trim();
+    const isPdf = trimmed.endsWith('.pdf') || trimmed.startsWith('data:application/pdf');
+    if (!isPdf && !isVerifiedClinicalImageUrl(trimmed)) {
+      cleanUrl = '';
+    }
   }
 
   let cleanImages: string[] = [];
   if (Array.isArray(item.images)) {
-    cleanImages = item.images.filter((img: any) => 
-      typeof img === 'string' && 
-      img.trim() !== '' && 
-      !img.startsWith('/images/') &&
-      (img.startsWith('/uploads/') || img.startsWith('data:image/') || img.startsWith('blob:') || img.startsWith('http://') || img.startsWith('https://'))
-    );
+    cleanImages = item.images.filter((img: any) => isVerifiedClinicalImageUrl(img));
     cleanImages = deduplicateCarouselSlides(cleanImages);
   }
 
   let cleanImagesData: string[] = [];
   if (Array.isArray(item.imagesData)) {
-    cleanImagesData = item.imagesData.filter((img: any) => 
-      typeof img === 'string' && 
-      img.trim() !== '' && 
-      !img.startsWith('/images/') &&
-      (img.startsWith('data:image/') || img.startsWith('/uploads/'))
+    cleanImagesData = item.imagesData.filter((img: any) =>
+      typeof img === 'string' &&
+      img.trim() !== '' &&
+      (img.startsWith('data:image/') || isVerifiedClinicalImageUrl(img))
     );
     cleanImagesData = deduplicateCarouselSlides(cleanImagesData);
   }
 
   let cleanFileDataUrl = item.fileDataUrl || '';
-  if (typeof cleanFileDataUrl === 'string' && cleanFileDataUrl.startsWith('/images/')) {
+  if (
+    typeof cleanFileDataUrl === 'string' &&
+    cleanFileDataUrl.trim() !== '' &&
+    !cleanFileDataUrl.startsWith('data:') &&
+    !cleanFileDataUrl.endsWith('.pdf') &&
+    !isVerifiedClinicalImageUrl(cleanFileDataUrl)
+  ) {
     cleanFileDataUrl = '';
+  }
+
+  let cleanCloudImageData = typeof item.cloudImageData === 'string' ? item.cloudImageData : '';
+  if (cleanCloudImageData && !isVerifiedClinicalImageUrl(cleanCloudImageData)) {
+    cleanCloudImageData = '';
   }
 
   if (!cleanUrl && cleanImages.length > 0) {
     cleanUrl = cleanImages[0];
   }
 
-  const isCarousel = Boolean(item.isCarousel || cleanImages.length > 1 || cleanImagesData.length > 1);
+  const isCarousel = Boolean(item.isCarousel || item.hasCarouselSlides || cleanImages.length > 1 || cleanImagesData.length > 1);
   const fileSize = isCarousel && cleanImages.length > 1 ? `${cleanImages.length} láminas HD` : item.fileSize;
 
   return {
@@ -162,6 +203,7 @@ export function sanitizeResource(item: any): any {
     imagesData: cleanImagesData,
     imageCaptions: item.imageCaptions,
     fileDataUrl: cleanFileDataUrl,
+    ...(cleanCloudImageData ? { cloudImageData: cleanCloudImageData } : {}),
     isCarousel,
     fileSize
   };
@@ -609,27 +651,58 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
       if (existing) {
         const hasServerImages = Array.isArray(item.images) && item.images.length > 0;
         const hasServerUrl = Boolean(item.url && item.url.trim() !== '');
-        const isPhotoDeleted = Boolean(item.photoDeleted || (!hasServerImages && !hasServerUrl));
+        const existingHasVerifiedMedia = Boolean(
+          (Array.isArray(existing.images) && existing.images.length > 0) ||
+          (existing.url && isVerifiedClinicalImageUrl(existing.url))
+        );
+        const isProtectedWithMedia = protectedSet.has(item.id) && existingHasVerifiedMedia;
+        const isPhotoDeleted = isProtectedWithMedia ? false : Boolean(item.photoDeleted);
 
         const existingImages = Array.isArray(existing.images) ? existing.images : [];
         const serverImages = Array.isArray(item.images) ? item.images : [];
         const resolvedImages = isPhotoDeleted
           ? []
-          : (serverImages.length >= existingImages.length ? (hasServerImages ? serverImages : existingImages) : existingImages);
+          : (hasServerImages && serverImages.length >= existingImages.length
+              ? serverImages
+              : (existingImages.length > 0 ? existingImages : serverImages));
+
+        const existingImagesData = Array.isArray(existing.imagesData) ? existing.imagesData : [];
+        const serverImagesData = Array.isArray(item.imagesData) ? item.imagesData : [];
+        const resolvedImagesData = isPhotoDeleted
+          ? []
+          : (serverImagesData.length > 0 ? serverImagesData : existingImagesData);
 
         const existingCaptions = Array.isArray(existing.imageCaptions) ? existing.imageCaptions : [];
         const serverCaptions = Array.isArray(item.imageCaptions) ? item.imageCaptions : [];
         const resolvedCaptions = serverCaptions.length >= existingCaptions.length ? serverCaptions : existingCaptions;
 
+        const resolvedCloudImageData = isPhotoDeleted
+          ? ''
+          : (item.cloudImageData || existing.cloudImageData || '');
+
+        const resolvedFileDataUrl = isPhotoDeleted
+          ? ''
+          : (item.fileDataUrl || existing.fileDataUrl || '');
+
+        const resolvedUrl = isPhotoDeleted
+          ? ''
+          : (hasServerUrl
+              ? item.url
+              : (resolvedImages.length > 0
+                  ? resolvedImages[0]
+                  : (existing.url || resolvedCloudImageData || '')));
+
         map.set(item.id, {
           ...existing,
-          ...item, // Server overrides built-in defaults
-          url: isPhotoDeleted ? '' : (item.url || (resolvedImages.length > 0 ? resolvedImages[0] : '')),
-          images: isPhotoDeleted ? [] : resolvedImages,
-          imagesData: isPhotoDeleted ? [] : (Array.isArray(item.imagesData) ? item.imagesData : (existing.imagesData || [])),
+          ...item, // Server overrides built-in defaults for metadata
+          url: resolvedUrl,
+          images: resolvedImages,
+          imagesData: resolvedImagesData,
           imageCaptions: isPhotoDeleted ? [] : (resolvedCaptions.length > 0 ? resolvedCaptions : undefined),
-          isCarousel: Boolean(item.isCarousel || existing.isCarousel || resolvedImages.length > 1),
-          fileDataUrl: isPhotoDeleted ? '' : (item.fileDataUrl || ''),
+          isCarousel: isPhotoDeleted ? false : Boolean(item.isCarousel || existing.isCarousel || resolvedImages.length > 1 || resolvedImagesData.length > 1),
+          hasCarouselSlides: Boolean(item.hasCarouselSlides || existing.hasCarouselSlides),
+          fileDataUrl: resolvedFileDataUrl,
+          ...(resolvedCloudImageData ? { cloudImageData: resolvedCloudImageData } : {}),
           photoDeleted: isPhotoDeleted,
           updatedAt: item.updatedAt || existing.updatedAt || new Date().toISOString()
         });
@@ -653,7 +726,12 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
 
       const existing = map.get(item.id);
       if (existing) {
-        const isPhotoDeleted = Boolean(existing.photoDeleted || item.photoDeleted);
+        const existingHasVerifiedMedia = Boolean(
+          (Array.isArray(existing.images) && existing.images.length > 0) ||
+          (existing.url && isVerifiedClinicalImageUrl(existing.url))
+        );
+        const isProtectedWithMedia = protectedSet.has(item.id) && existingHasVerifiedMedia;
+        const isPhotoDeleted = isProtectedWithMedia ? false : Boolean(existing.photoDeleted || item.photoDeleted);
         if (isPhotoDeleted) {
           map.set(item.id, {
             ...existing,
@@ -739,14 +817,23 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
  * This guarantees devices ALWAYS receive synced resources in any browser, phone, PC or network condition.
  */
 export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
-  if (!resource || !resource.id) return resource;
+  if (!resource || !resource.id || resource.photoDeleted) return resource;
+
   const hasInlineData = typeof resource.fileDataUrl === 'string' && resource.fileDataUrl.startsWith('data:');
+  const hasInlineImagesData = Array.isArray(resource.imagesData) && resource.imagesData.some((d: any) => typeof d === 'string' && d.startsWith('data:'));
+  const hasCloudInline = typeof resource.cloudImageData === 'string' && resource.cloudImageData.startsWith('data:image/');
+
+  if (hasCloudInline && !hasInlineData && !resource.isCarousel) {
+    resource = {
+      ...resource,
+      fileDataUrl: resource.cloudImageData,
+      url: resource.url || resource.cloudImageData
+    };
+  }
+
   const isUploadsUrl = typeof resource.url === 'string' && resource.url.startsWith('/uploads/');
   const firstCarouselSlide = Array.isArray(resource.images) && resource.images[0] ? resource.images[0] : null;
-  const needsCarouselRecovery = Boolean(
-    (resource.hasCarouselSlides || resource.isCarousel) &&
-    (!Array.isArray(resource.images) || resource.images.length === 0)
-  );
+  const isFirstSlideUploads = typeof firstCarouselSlide === 'string' && firstCarouselSlide.startsWith('/uploads/');
 
   // Check if /uploads/ file exists on server/static host (resolved against active subpath)
   let diskFileExists = false;
@@ -757,7 +844,7 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
     } catch {
       diskFileExists = false;
     }
-  } else if (typeof firstCarouselSlide === 'string' && firstCarouselSlide.startsWith('/uploads/')) {
+  } else if (isFirstSlideUploads) {
     try {
       const headRes = await fetch(resolveAssetUrl(firstCarouselSlide), { method: 'HEAD', cache: 'no-store' });
       diskFileExists = headRes.ok;
@@ -766,7 +853,18 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
     }
   }
 
-  if ((diskFileExists && !needsCarouselRecovery) || (hasInlineData && !isUploadsUrl && !needsCarouselRecovery)) {
+  const needsCarouselRecovery = Boolean(
+    !hasInlineImagesData &&
+    (
+      resource.hasCarouselSlides ||
+      resource.isCarousel ||
+      (Array.isArray(resource.images) && resource.images.length > 0) ||
+      (!diskFileExists && !hasInlineData && (!resource.url || isUploadsUrl) && resource.category === 'infografia')
+    ) &&
+    (!Array.isArray(resource.images) || resource.images.length === 0 || (isFirstSlideUploads && !diskFileExists))
+  );
+
+  if ((diskFileExists && !needsCarouselRecovery) || ((hasInlineData || hasInlineImagesData) && !isUploadsUrl && !needsCarouselRecovery)) {
     return resource;
   }
 
@@ -792,32 +890,35 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
     } catch {}
   }
 
-  // Direct Firestore carousel_slides fallback
-  if (needsCarouselRecovery || isStaticHostingEnvironment()) {
-    if (needsCarouselRecovery) {
-      const slidesData = await loadCarouselSlides(resource.id).catch(() => null);
-      if (slidesData && slidesData.images.length > 0) {
-        return {
-          ...resource,
-          images: slidesData.images,
-          imagesData: slidesData.imagesData,
-          imageCaptions: slidesData.captions.length ? slidesData.captions : resource.imageCaptions,
-          url: slidesData.images[0] || resource.url
-        };
-      }
+  // Direct Firestore carousel_slides fallback (also when /uploads/ slides 404 on static hosts)
+  if (needsCarouselRecovery) {
+    const slidesData = await loadCarouselSlides(resource.id).catch(() => null);
+    if (slidesData && (slidesData.images.length > 0 || slidesData.imagesData.length > 0)) {
+      const resolvedSlides = slidesData.images.length > 0 ? slidesData.images : slidesData.imagesData;
+      return {
+        ...resource,
+        images: resolvedSlides,
+        imagesData: slidesData.imagesData.length > 0 ? slidesData.imagesData : resource.imagesData,
+        imageCaptions: slidesData.captions.length ? slidesData.captions : resource.imageCaptions,
+        url: resolvedSlides[0] || resource.url
+      };
     }
+  }
 
-    // Direct Firestore chunk fallback
-    if (resource.hasMediaChunks) {
-      const fullMedia = await loadMediaChunks(resource.id).catch(() => null);
-      if (fullMedia) {
-        return {
-          ...resource,
-          fileDataUrl: fullMedia,
-          url: isUploadsUrl ? fullMedia : (resource.url || fullMedia),
-          videoUrl: resource.category === 'reel' ? fullMedia : resource.videoUrl
-        };
-      }
+  // Direct Firestore chunk fallback (also recover missing single infographics/photos/reels whose /uploads/ file 404s)
+  const shouldTryChunks = Boolean(
+    resource.hasMediaChunks ||
+    (!hasInlineData && !diskFileExists && (isUploadsUrl || !resource.url || resource.category === 'infografia' || resource.category === 'foto' || resource.category === 'reel'))
+  );
+  if (shouldTryChunks) {
+    const fullMedia = await loadMediaChunks(resource.id).catch(() => null);
+    if (fullMedia) {
+      return {
+        ...resource,
+        fileDataUrl: fullMedia,
+        url: isUploadsUrl || !resource.url ? fullMedia : resource.url,
+        videoUrl: resource.category === 'reel' ? fullMedia : resource.videoUrl
+      };
     }
   }
 
@@ -941,15 +1042,26 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
             const sanitizedCaptions = Array.isArray(sanitized.imageCaptions) ? sanitized.imageCaptions : [];
             const resolvedCaptions = existingCaptions.length >= sanitizedCaptions.length ? existingCaptions : sanitizedCaptions;
 
+            const hasValidMergedMedia = Boolean(
+              resolvedImages.length > 0 ||
+              isVerifiedClinicalImageUrl(existing.url) ||
+              isVerifiedClinicalImageUrl(sanitized.url)
+            );
+            const resolvedPhotoDeleted = (protectedSet.has(sanitized.id) && hasValidMergedMedia)
+              ? false
+              : Boolean(existing.photoDeleted && sanitized.photoDeleted);
+
             mergedMap.set(sanitized.id, {
               ...sanitized,
               ...existing,
-              url: existing.url || sanitized.url || (resolvedImages[0] || ''),
+              url: isVerifiedClinicalImageUrl(existing.url) ? existing.url : (sanitized.url || existing.url || (resolvedImages[0] || '')),
               images: resolvedImages,
               imagesData: (existing.imagesData && existing.imagesData.length > 0) ? existing.imagesData : sanitized.imagesData,
               imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
               isCarousel: Boolean(sanitized.isCarousel || existing.isCarousel || resolvedImages.length > 1),
-              fileDataUrl: existing.fileDataUrl || sanitized.fileDataUrl
+              hasCarouselSlides: Boolean(sanitized.hasCarouselSlides || existing.hasCarouselSlides),
+              fileDataUrl: existing.fileDataUrl || sanitized.fileDataUrl,
+              photoDeleted: resolvedPhotoDeleted
             });
           }
         }

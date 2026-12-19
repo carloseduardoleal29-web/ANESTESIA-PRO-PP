@@ -42,6 +42,7 @@ import { EliteAccessGate } from './components/EliteAccessGate';
 import { ModuleErrorBoundary } from './components/ErrorBoundary';
 import { useTranslation } from './lib/i18nService';
 import { WelcomeSplash } from './components/WelcomeSplash';
+import { MobileBottomNav } from './components/MobileBottomNav';
 
 export default function App() {
   const { t } = useTranslation();
@@ -517,7 +518,7 @@ export default function App() {
       />
 
       {/* Main Content Area - Total Fault Isolation with ModuleErrorBoundary */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-2.5 py-3 sm:px-4 sm:py-4 md:p-6 pb-28 md:pb-12 min-w-0 overflow-x-hidden">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-2.5 py-2.5 sm:px-4 sm:py-4 md:p-6 pb-24 md:pb-12 min-w-0 overflow-x-hidden">
         {activeTab === 'inicio' && (
           <ModuleErrorBoundary moduleName="Panel Principal">
             <HomeModule 
@@ -769,6 +770,18 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Native Mobile Bottom Navigation Bar (< md only) */}
+      <MobileBottomNav
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        onOpenShare={() => setShowShareModal(true)}
+        onOpenDeveloper={() => setShowDeveloperModal(true)}
+        onOpenPrivacy={(sec = 'privacidad') => {
+          setPrivacyModalSection(sec);
+          setShowPrivacyModal(true);
+        }}
+      />
 
       {/* Persistent Offline & Quirófano Status Indicator */}
       <OfflineIndicator />

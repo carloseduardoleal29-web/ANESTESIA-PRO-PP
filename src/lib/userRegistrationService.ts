@@ -2,6 +2,7 @@ import { RegisteredUser, ElitePlanConfig, RegistrationStatsSummary, InstallSourc
 import { db, doc, setDoc, getDocs, collection, deleteDoc, getDoc, query, where, orderBy, limit, startAfter, getCountFromServer, serverTimestamp } from './firebase';
 import { resolveAppUrl } from './statsService';
 import { getCurrentPushEndpoint } from './pushNotificationService';
+import { isStaticHostingEnvironment } from '../registerServiceWorker';
 
 export type { RegisteredUser, ElitePlanConfig, RegistrationStatsSummary, InstallSource, AppLanguage };
 
@@ -651,18 +652,20 @@ export async function lookupUserProfileInCloud(identifier: string, forceCloud: b
 
   // 1. Express backend lookup (supports force=true for immediate license verification)
   let serverCheckedCloud = false;
-  try {
-    const res = await fetch(resolveAppUrl(`/api/users/status/${encodeURIComponent(raw)}?force=${forceCloud ? 'true' : 'false'}&_t=${Date.now()}`));
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && data.exists && data.user) {
-        return data.user as RegisteredUser;
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const res = await fetch(resolveAppUrl(`/api/users/status/${encodeURIComponent(raw)}?force=${forceCloud ? 'true' : 'false'}&_t=${Date.now()}`));
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.exists && data.user) {
+          return data.user as RegisteredUser;
+        }
+        if (data.success && data.cloudChecked) {
+          serverCheckedCloud = true;
+        }
       }
-      if (data.success && data.cloudChecked) {
-        serverCheckedCloud = true;
-      }
-    }
-  } catch {}
+    } catch {}
+  }
 
   if (isCarlosIdentifier) {
     return buildMasterCarlosProfile();
@@ -793,26 +796,28 @@ export async function syncLocalProfileToCloudFirestore(profile?: RegisteredUser 
 
   try {
     // 1. Upload to server backup first (Express handles disk + compact Firestore write)
-    try {
-      const srvRes = await fetch(resolveAppUrl('/api/users/register'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(finalUser)
-      });
-      if (srvRes.ok) {
-        const srvData = await srvRes.json();
-        if (srvData.success && srvData.user) {
-          serverSynced = true;
-          serverFirestoreSaved = Boolean(srvData.firestorePersisted);
-          finalUser = {
-            ...finalUser,
-            ...srvData.user,
-            elitePlan: pickBestElitePlan(srvData.user.elitePlan, finalUser.elitePlan)
-          };
-          saveStoredUserProfile(finalUser);
+    if (!isStaticHostingEnvironment()) {
+      try {
+        const srvRes = await fetch(resolveAppUrl('/api/users/register'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(finalUser)
+        });
+        if (srvRes.ok) {
+          const srvData = await srvRes.json();
+          if (srvData.success && srvData.user) {
+            serverSynced = true;
+            serverFirestoreSaved = Boolean(srvData.firestorePersisted);
+            finalUser = {
+              ...finalUser,
+              ...srvData.user,
+              elitePlan: pickBestElitePlan(srvData.user.elitePlan, finalUser.elitePlan)
+            };
+            saveStoredUserProfile(finalUser);
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
     // 2. Fallback direct Cloud Firestore write ONLY if Express server did not already persist it
     if (db && !serverFirestoreSaved && Date.now() >= clientUserFirestoreQuotaUntil) {
@@ -1244,29 +1249,31 @@ export async function registerUserProfile(formData: {
     pushEndpoint = await getCurrentPushEndpoint();
   } catch {}
 
-  try {
-    const serverRes = await fetch(resolveAppUrl('/api/users/register'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...userPayload, ...(pushEndpoint ? { pushEndpoint } : {}) })
-    });
-    if (serverRes.ok) {
-      const serverData = await serverRes.json();
-      if (serverData.success && serverData.user) {
-        serverSaved = true;
-        serverFirestoreSaved = Boolean(serverData.firestorePersisted);
-        if (typeof serverData.isNewUser === 'boolean') {
-          isNewUser = serverData.isNewUser;
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const serverRes = await fetch(resolveAppUrl('/api/users/register'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...userPayload, ...(pushEndpoint ? { pushEndpoint } : {}) })
+      });
+      if (serverRes.ok) {
+        const serverData = await serverRes.json();
+        if (serverData.success && serverData.user) {
+          serverSaved = true;
+          serverFirestoreSaved = Boolean(serverData.firestorePersisted);
+          if (typeof serverData.isNewUser === 'boolean') {
+            isNewUser = serverData.isNewUser;
+          }
+          const mergedPlan = pickBestElitePlan(serverData.user.elitePlan, userPayload.elitePlan);
+          userPayload.id = serverData.user.id;
+          Object.assign(userPayload, serverData.user);
+          userPayload.elitePlan = mergedPlan;
+          saveStoredUserProfile(userPayload);
         }
-        const mergedPlan = pickBestElitePlan(serverData.user.elitePlan, userPayload.elitePlan);
-        userPayload.id = serverData.user.id;
-        Object.assign(userPayload, serverData.user);
-        userPayload.elitePlan = mergedPlan;
-        saveStoredUserProfile(userPayload);
       }
+    } catch (srvErr) {
+      console.warn('[AnestesiaPro User] Server registration notice:', srvErr);
     }
-  } catch (srvErr) {
-    console.warn('[AnestesiaPro User] Server registration notice:', srvErr);
   }
 
   // 3. GARANTIZA ESCRITURA DIRECTA EN COLECCIÓN CANÓNICA DE CLOUD FIRESTORE (si el servidor no lo persistió o como refuerzo único)
@@ -2198,20 +2205,22 @@ export async function deleteAdminUser(userId: string, pin: string = '2534'): Pro
  */
 export async function getGlobalRegistrationSettings(): Promise<{ requireRegistration: boolean }> {
   // 1. Try API first (fast and authoritative from Express server)
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2000);
-    const res = await fetch('/api/admin/settings', { signal: controller.signal });
-    clearTimeout(timeoutId);
-    const data = await res.json();
-    if (data.success && data.settings && typeof data.settings.requireRegistration === 'boolean') {
-      const val = !!data.settings.requireRegistration;
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('anestesiapro_require_registration', String(val));
+  if (!isStaticHostingEnvironment()) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2000);
+      const res = await fetch('/api/admin/settings', { signal: controller.signal });
+      clearTimeout(timeoutId);
+      const data = await res.json();
+      if (data.success && data.settings && typeof data.settings.requireRegistration === 'boolean') {
+        const val = !!data.settings.requireRegistration;
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('anestesiapro_require_registration', String(val));
+        }
+        return { requireRegistration: val };
       }
-      return { requireRegistration: val };
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   // 2. Try Cloud Firestore with quota guard ONLY if Express backend failed
   if (db && Date.now() >= clientUserFirestoreQuotaUntil) {

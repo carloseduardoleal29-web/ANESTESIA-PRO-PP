@@ -299,7 +299,7 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
   };
 
   return (
-    <div className="space-y-6 animate-fadeIn pb-8">
+    <div className="space-y-4 sm:space-y-6 animate-fadeIn pb-4 sm:pb-8">
       {/* BLINKING NOTIFICATION BANNER */}
       <HomeNotificationBanner
         onOpenResource={(resourceId) => {
@@ -363,115 +363,6 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
           </div>
         </div>
       </div>
-
-      {/* TOP DESCARGAS & TOP MÓDULOS */}
-      <div className="bg-slate-900/95 border border-slate-800/90 hover:border-slate-700/80 rounded-2xl p-3 sm:p-3.5 shadow-md text-slate-200">
-        <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/80">
-          <div className="flex items-center gap-2">
-            <span className="p-1 bg-amber-500/10 text-amber-400 rounded-lg border border-amber-500/30">
-              <Trophy className="w-3.5 h-3.5" />
-            </span>
-            <span className="text-xs font-black uppercase tracking-wider text-slate-200">
-              {t('homeCommunityViewsTitle')}
-            </span>
-          </div>
-          <span className="text-[10px] text-slate-400 bg-slate-950 px-2 py-0.5 rounded-md border border-slate-800 font-mono">
-            En vivo
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
-          <div className="bg-slate-950/60 rounded-xl p-2 border border-slate-800/60 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold text-cyan-400 px-1 py-0.5">
-              <span className="flex items-center gap-1.5">
-                <Download className="w-3 h-3 text-cyan-400" />
-                Top Archivos / Guías Más Descargadas
-              </span>
-            </div>
-            <div className="space-y-0.5">
-              {statsData.topDownloads.map((item, idx) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    if (item.educationId && onSelectEducationResource) {
-                      onSelectEducationResource(item.educationId);
-                      setActiveTab('educacion');
-                    } else if (item.tab) {
-                      setActiveTab(item.tab);
-                    }
-                  }}
-                  className="w-full text-left flex items-center justify-between px-2 py-1 rounded-lg hover:bg-slate-800/70 transition-colors group cursor-pointer"
-                >
-                  <div className="flex items-center gap-1.5 truncate pr-2">
-                    <span className="text-xs shrink-0">
-                      {idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'}
-                    </span>
-                    <span className="truncate text-slate-300 group-hover:text-cyan-300 text-[11px] font-medium">
-                      {item.title}
-                    </span>
-                  </div>
-                  <span className="shrink-0 text-[10px] font-semibold text-slate-400 bg-slate-900 px-1.5 py-0.2 rounded border border-slate-800">
-                    {item.count} descargas
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="bg-slate-950/60 rounded-xl p-2 border border-slate-800/60 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold text-amber-400 px-1 py-0.5">
-              <span className="flex items-center gap-1.5">
-                <Eye className="w-3 h-3 text-amber-400" />
-                Top Módulos Más Visitados
-              </span>
-            </div>
-            <div className="space-y-0.5">
-              {statsData.topModules.map((item, idx) => (
-                <button
-                  key={item.key}
-                  onClick={() => setActiveTab(item.tab)}
-                  className="w-full text-left flex items-center justify-between px-2 py-1 rounded-lg hover:bg-slate-800/70 transition-colors group cursor-pointer"
-                >
-                  <div className="flex items-center gap-1.5 truncate pr-2">
-                    <span className="text-xs shrink-0">
-                      {idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'}
-                    </span>
-                    <span className="truncate text-slate-300 group-hover:text-amber-300 text-[11px] font-medium">
-                      {item.label}
-                    </span>
-                  </div>
-                  <span className="shrink-0 text-[10px] font-semibold text-slate-400 bg-slate-900 px-1.5 py-0.2 rounded border border-slate-800">
-                    {item.count} visitas
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ANIMATED GOLDEN BANNER FOR PLAN ÉLITE */}
-      <AnimatedEliteBanner 
-        onOpenPlanElite={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_plan_elite_modal'))}
-        isEliteActive={isEliteActive}
-      />
-
-      {/* WHATSAPP RECOMMENDATION & BENEFITS BANNER */}
-      <WhatsAppShareBanner
-        title="AnestesiaPro • Suite Clínica 2026"
-        description="Plataforma médica unificada creada por el Dr. Carlos Leal: Evaluación preanestésica con informe PDF, Vía Aérea VORTEX, Calculadoras de inducción, Protocolo Preeclampsia E-MOTIVE y Simulador Virtual."
-        shareText={`🩺 *AnestesiaPro • Suite de Quirófano 2026*
-👨‍⚕️ Plataforma médica creada por el Dr. Carlos Leal para anestesiología y emergencias.
-
-⚡ *Módulos y herramientas principales:*
-• Evaluación preanestésica digital con informe médico oficial en PDF.
-• 15 Calculadoras: Inducción por peso, TIVA, gasometría y dosis pediátricas.
-• Protocolos críticos: Vía Aérea VORTEX, Hemorragia E-MOTIVE y Preeclampsia ACOG.
-• Vademécum farmacológico completo (100% offline).
-
-📲 Úsala gratis en quirófano o guardia:`}
-        theme="amber"
-      />
 
       {/* REORGANIZED MAIN MENU GRID (2 PER ROW ON MOBILE / 3 PER ROW ON TABLET & DESKTOP) */}
       <div className="space-y-3">
@@ -643,8 +534,121 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
           })}
         </div>
 
+        {/* ANIMATED GOLDEN BANNER FOR PLAN ÉLITE */}
+        <div className="mt-4">
+          <AnimatedEliteBanner 
+            onOpenPlanElite={() => window.dispatchEvent(new CustomEvent('anestesiapro_open_plan_elite_modal'))}
+            isEliteActive={isEliteActive}
+          />
+        </div>
+
+        {/* TOP DESCARGAS & TOP MÓDULOS */}
+        <div className="mt-4 bg-slate-900/95 border border-slate-800/90 hover:border-slate-700/80 rounded-2xl p-3 sm:p-3.5 shadow-md text-slate-200">
+          <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/80">
+            <div className="flex items-center gap-2">
+              <span className="p-1 bg-amber-500/10 text-amber-400 rounded-lg border border-amber-500/30">
+                <Trophy className="w-3.5 h-3.5" />
+              </span>
+              <span className="text-xs font-black uppercase tracking-wider text-slate-200">
+                {t('homeCommunityViewsTitle')}
+              </span>
+            </div>
+            <span className="text-[10px] text-slate-400 bg-slate-950 px-2 py-0.5 rounded-md border border-slate-800 font-mono">
+              En vivo
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+            <div className="bg-slate-950/60 rounded-xl p-2 border border-slate-800/60 space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-bold text-cyan-400 px-1 py-0.5">
+                <span className="flex items-center gap-1.5">
+                  <Download className="w-3 h-3 text-cyan-400" />
+                  Top Archivos / Guías Más Descargadas
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {statsData.topDownloads.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      if (item.educationId && onSelectEducationResource) {
+                        onSelectEducationResource(item.educationId);
+                        setActiveTab('educacion');
+                      } else if (item.tab) {
+                        setActiveTab(item.tab);
+                      }
+                    }}
+                    className="w-full text-left flex items-center justify-between px-2 py-1 rounded-lg hover:bg-slate-800/70 transition-colors group cursor-pointer"
+                  >
+                    <div className="flex items-center gap-1.5 truncate pr-2">
+                      <span className="text-xs shrink-0">
+                        {idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'}
+                      </span>
+                      <span className="truncate text-slate-300 group-hover:text-cyan-300 text-[11px] font-medium">
+                        {item.title}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-semibold text-slate-400 bg-slate-900 px-1.5 py-0.2 rounded border border-slate-800">
+                      {item.count} descargas
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-slate-950/60 rounded-xl p-2 border border-slate-800/60 space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-bold text-amber-400 px-1 py-0.5">
+                <span className="flex items-center gap-1.5">
+                  <Eye className="w-3 h-3 text-amber-400" />
+                  Top Módulos Más Visitados
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {statsData.topModules.map((item, idx) => (
+                  <button
+                    key={item.key}
+                    onClick={() => setActiveTab(item.tab)}
+                    className="w-full text-left flex items-center justify-between px-2 py-1 rounded-lg hover:bg-slate-800/70 transition-colors group cursor-pointer"
+                  >
+                    <div className="flex items-center gap-1.5 truncate pr-2">
+                      <span className="text-xs shrink-0">
+                        {idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'}
+                      </span>
+                      <span className="truncate text-slate-300 group-hover:text-amber-300 text-[11px] font-medium">
+                        {item.label}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-semibold text-slate-400 bg-slate-900 px-1.5 py-0.2 rounded border border-slate-800">
+                      {item.count} visitas
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* WHATSAPP RECOMMENDATION & BENEFITS BANNER */}
+        <div className="mt-4">
+          <WhatsAppShareBanner
+            title="AnestesiaPro • Suite Clínica 2026"
+            description="Plataforma médica unificada creada por el Dr. Carlos Leal: Evaluación preanestésica con informe PDF, Vía Aérea VORTEX, Calculadoras de inducción, Protocolo Preeclampsia E-MOTIVE y Simulador Virtual."
+            shareText={`🩺 *AnestesiaPro • Suite de Quirófano 2026*
+👨‍⚕️ Plataforma médica creada por el Dr. Carlos Leal para anestesiología y emergencias.
+
+⚡ *Módulos y herramientas principales:*
+• Evaluación preanestésica digital con informe médico oficial en PDF.
+• 15 Calculadoras: Inducción por peso, TIVA, gasometría y dosis pediátricas.
+• Protocolos críticos: Vía Aérea VORTEX, Hemorragia E-MOTIVE y Preeclampsia ACOG.
+• Vademécum farmacológico completo (100% offline).
+
+📲 Úsala gratis en quirófano o guardia:`}
+            theme="amber"
+          />
+        </div>
+
         {/* Contacto Directo & Sugerencias Banner */}
-        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-cyan-500/30 rounded-3xl p-6 shadow-xl text-white space-y-3 mt-6">
+        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-cyan-500/30 rounded-3xl p-5 sm:p-6 shadow-xl text-white space-y-3 mt-4">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3 text-center sm:text-left">
               <div className="p-3 bg-cyan-500/10 text-cyan-400 rounded-2xl border border-cyan-500/30 shrink-0">
