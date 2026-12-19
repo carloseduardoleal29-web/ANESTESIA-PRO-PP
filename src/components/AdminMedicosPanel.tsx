@@ -18,11 +18,13 @@ import {
   exportUsersToCSV,
   exportUsersToJSON,
   getWelcomeWhatsAppUrl,
+  normalizePhoneForWhatsApp,
   isCarlosAdminUser
 } from '../lib/userRegistrationService';
 import { resolveAppUrl } from '../lib/statsService';
 import { isStaticHostingEnvironment } from '../registerServiceWorker';
 import { DigitalCredentialModal } from './DigitalCredentialModal';
+import { saveCloudNotification } from '../lib/cloudEducationService';
 import {
   requestPushPermissionAndSubscribe,
   triggerTestPushNotification,
@@ -35,7 +37,51 @@ interface AdminMedicosPanelProps {
   onClose: () => void;
 }
 
-type SegmentFilter = 'all' | 'real_colleagues' | 'elite' | 'standard' | 'android';
+type SegmentFilter = 'all' | 'real_colleagues' | 'play_store' | 'web' | 'pwa' | 'whatsapp' | 'elite' | 'standard';
+
+type OriginKind = 'play_store' | 'pwa' | 'web';
+
+function getDoctorOrigin(m: RegisteredUser): OriginKind {
+  if (m.installSource === 'play_store') return 'play_store';
+  if (m.installSource === 'pwa' || m.isInstalledPWA) return 'pwa';
+  return 'web';
+}
+
+function getDoctorDeviceLabel(m: RegisteredUser): string {
+  const plat = (m.platform || '').toLowerCase();
+  const dev = (m.device || '').toLowerCase();
+  if (plat === 'android' || dev.includes('android')) return 'Android';
+  if (plat === 'ios' || dev.includes('iphone') || dev.includes('ipad') || dev.includes('ios')) return 'iOS';
+  if (plat === 'pc' || dev.includes('pc') || dev.includes('windows') || dev.includes('mac')) return 'PC';
+  return '';
+}
+
+function renderOriginBadge(m: RegisteredUser) {
+  const origin = getDoctorOrigin(m);
+  const device = getDoctorDeviceLabel(m);
+  if (origin === 'play_store') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 whitespace-nowrap">
+        <Smartphone className="w-3 h-3" />
+        Play Store{device ? ` • ${device}` : ''}
+      </span>
+    );
+  }
+  if (origin === 'pwa') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/40 whitespace-nowrap">
+        <Smartphone className="w-3 h-3" />
+        App PWA{device ? ` • ${device}` : ''}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-bold bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap">
+      <Globe className="w-3 h-3 text-sky-400" />
+      Web{device ? ` • ${device}` : ''}
+    </span>
+  );
+}
 
 export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, onClose }) => {
   const [medicos, setMedicos] = useState<RegisteredUser[]>(() => getCachedRealRegisteredUsers());
@@ -51,6 +97,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [segmentFilter, setSegmentFilter] = useState<SegmentFilter>('all');
+  const [countryFilter, setCountryFilter] = useState<string>('all');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
 
@@ -59,6 +106,12 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
   const [isActivatingPush, setIsActivatingPush] = useState<boolean>(false);
   const [isSendingTestPush, setIsSendingTestPush] = useState<boolean>(false);
   const [sendingWelcomeId, setSendingWelcomeId] = useState<string | null>(null);
+
+  // Direct Push / WhatsApp message composer state
+  const [messageDoctor, setMessageDoctor] = useState<RegisteredUser | null>(null);
+  const [messageTitle, setMessageTitle] = useState<string>('');
+  const [messageBody, setMessageBody] = useState<string>('');
+  const [sendingMessage, setSendingMessage] = useState<boolean>(false);
 
   // Elite Plan editor modal state
   const [editingPlanDoctor, setEditingPlanDoctor] = useState<RegisteredUser | null>(null);
@@ -123,7 +176,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (editingPlanDoctor) {
+        if (messageDoctor) {
+          setMessageDoctor(null);
+        } else if (editingPlanDoctor) {
           setEditingPlanDoctor(null);
         } else if (selectedDoctorForCarnet) {
           setSelectedDoctorForCarnet(null);
@@ -231,21 +286,55 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
     }
   };
 
-  const handleSendWelcomePush = async (doctor: RegisteredUser) => {
-    const key = doctor.id || doctor.email || doctor.fullName;
+  const openMessageComposer = (doctor: RegisteredUser) => {
+    setMessageDoctor(doctor);
+    setMessageTitle(`Mensaje de AnestesiaPro — Dr(a). ${doctor.fullName}`);
+    setMessageBody(
+      `Estimado(a) Dr(a). ${doctor.fullName}, gracias por formar parte de AnestesiaPro. Tu Carnet Digital está activo y tienes acceso a Preanestesia, Vía Aérea, Calculadoras y Educación Continua.`
+    );
+  };
+
+  const handleSendDirectPush = async () => {
+    if (!messageDoctor) return;
+    const key = messageDoctor.id || messageDoctor.email || messageDoctor.fullName;
+    setSendingMessage(true);
     setSendingWelcomeId(key);
     try {
-      const res = await sendWelcomePushFromAdmin({
-        id: doctor.id,
-        email: doctor.email,
-        fullName: doctor.fullName,
-        specialty: doctor.specialty,
-        pin: '2534'
+      const title = messageTitle.trim() || `Mensaje de AnestesiaPro`;
+      const body = messageBody.trim() || `Hola Dr(a). ${messageDoctor.fullName}, tienes un nuevo aviso en AnestesiaPro.`;
+      let serverOk = false;
+
+      if (!isStaticHostingEnvironment()) {
+        const res = await sendWelcomePushFromAdmin({
+          id: messageDoctor.id,
+          email: messageDoctor.email,
+          fullName: messageDoctor.fullName,
+          specialty: messageDoctor.specialty,
+          pin: '2534'
+        });
+        serverOk = res.success;
+      }
+
+      const cloudOk = await saveCloudNotification({
+        id: `notif-doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title,
+        message: body,
+        date: new Date().toISOString().split('T')[0],
+        badge: 'DIRECTO',
+        author: 'Dr. Carlos Eduardo Leal',
+        isPushBroadcast: false
       });
-      showToast(res.success ? 'ok' : 'err', res.message);
+
+      if (serverOk || cloudOk) {
+        showToast('ok', `Push enviado para ${messageDoctor.fullName}.`);
+        setMessageDoctor(null);
+      } else {
+        showToast('err', 'No se pudo entregar el Push en este momento.');
+      }
     } catch (err: any) {
       showToast('err', err?.message || 'Error enviando Push.');
     } finally {
+      setSendingMessage(false);
       setSendingWelcomeId(null);
     }
   };
@@ -333,24 +422,46 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
   const computedStats = useMemo(() => {
     const colleagues = medicos.filter((m) => !isCarlosAdminUser(m)).length;
     const elite = medicos.filter((m) => !isCarlosAdminUser(m) && m.elitePlan?.status === 'active').length;
+    const playStore = medicos.filter((m) => getDoctorOrigin(m) === 'play_store').length;
+    const pwa = medicos.filter((m) => getDoctorOrigin(m) === 'pwa').length;
+    const web = medicos.filter((m) => getDoctorOrigin(m) === 'web').length;
+    const withWhatsApp = medicos.filter((m) => Boolean(normalizePhoneForWhatsApp(m.phone, m.country))).length;
     const withEmail = medicos.filter((m) => !isCarlosAdminUser(m) && m.email && !m.email.endsWith('@anestesiapro.app')).length;
-    const countries = new Set(medicos.map((m) => m.country).filter(Boolean)).size;
-    return { total: medicos.length, colleagues, elite, withEmail, countries };
+
+    const countryMap = new Map<string, number>();
+    medicos.forEach((m) => {
+      const c = (m.country || 'Sin país').trim();
+      countryMap.set(c, (countryMap.get(c) || 0) + 1);
+    });
+    const countryBreakdown = Array.from(countryMap.entries())
+      .map(([country, count]) => ({ country, count }))
+      .sort((a, b) => b.count - a.count || a.country.localeCompare(b.country));
+
+    return {
+      total: medicos.length,
+      colleagues,
+      elite,
+      playStore,
+      pwa,
+      web,
+      withWhatsApp,
+      withEmail,
+      countries: countryBreakdown.length,
+      countryBreakdown
+    };
   }, [medicos]);
 
   const filteredMedicos = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return medicos.filter((m) => {
+      if (countryFilter !== 'all' && (m.country || 'Sin país').trim() !== countryFilter) return false;
       if (segmentFilter === 'real_colleagues' && isCarlosAdminUser(m)) return false;
       if (segmentFilter === 'elite' && m.elitePlan?.status !== 'active') return false;
       if (segmentFilter === 'standard' && (m.elitePlan?.status === 'active' || isCarlosAdminUser(m))) return false;
-      if (segmentFilter === 'android') {
-        const isPS =
-          m.installSource === 'play_store' ||
-          m.platform === 'android' ||
-          (m.device || '').toLowerCase().includes('android');
-        if (!isPS) return false;
-      }
+      if (segmentFilter === 'play_store' && getDoctorOrigin(m) !== 'play_store') return false;
+      if (segmentFilter === 'pwa' && getDoctorOrigin(m) !== 'pwa') return false;
+      if (segmentFilter === 'web' && getDoctorOrigin(m) !== 'web') return false;
+      if (segmentFilter === 'whatsapp' && !normalizePhoneForWhatsApp(m.phone, m.country)) return false;
 
       if (!q) return true;
       return (
@@ -363,7 +474,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
         (m.workplace && m.workplace.toLowerCase().includes(q))
       );
     });
-  }, [medicos, searchQuery, segmentFilter]);
+  }, [medicos, searchQuery, segmentFilter, countryFilter]);
 
   const formatDate = (raw?: string) => {
     if (!raw) return 'Sin fecha';
@@ -554,58 +665,98 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
         </div>
       )}
 
-      {/* Compact inline KPI + Search + Filter bar */}
-      <div className="shrink-0 bg-slate-950 border-b border-slate-800 px-3 sm:px-5 py-2.5 flex flex-col lg:flex-row lg:items-center gap-2.5">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar nombre, cédula, correo, teléfono o centro..."
-            className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
-              aria-label="Limpiar búsqueda"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+      {/* Compact Header Summary: Origin (Play Store vs Web/PWA), Countries & Search */}
+      <div className="shrink-0 bg-slate-950 border-b border-slate-800 px-3 sm:px-5 py-2.5 space-y-2">
+        {/* Row 1: Canal (Play Store / Web / App PWA) + WhatsApp + Countries KPIs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {([
+            { id: 'all', label: 'Todos', count: computedStats.total, accent: 'border-cyan-400 bg-cyan-400 text-slate-950', idle: 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800', icon: Users },
+            { id: 'play_store', label: 'Play Store', count: computedStats.playStore, accent: 'border-emerald-400 bg-emerald-500 text-slate-950', idle: 'border-emerald-500/35 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-950/60', icon: Smartphone },
+            { id: 'web', label: 'Web', count: computedStats.web, accent: 'border-sky-400 bg-sky-400 text-slate-950', idle: 'border-sky-500/35 bg-sky-950/35 text-sky-200 hover:bg-sky-950/60', icon: Globe },
+            ...(computedStats.pwa > 0
+              ? [{ id: 'pwa' as SegmentFilter, label: 'App PWA', count: computedStats.pwa, accent: 'border-indigo-400 bg-indigo-400 text-slate-950', idle: 'border-indigo-500/35 bg-indigo-950/35 text-indigo-200 hover:bg-indigo-950/60', icon: Smartphone }]
+              : []),
+            { id: 'whatsapp', label: 'Con WhatsApp', count: computedStats.withWhatsApp, accent: 'border-emerald-300 bg-emerald-400 text-slate-950', idle: 'border-slate-700 bg-slate-900 text-emerald-300 hover:bg-slate-800', icon: MessageCircle },
+            { id: 'real_colleagues', label: 'Colegas', count: computedStats.colleagues, accent: 'border-amber-300 bg-amber-400 text-slate-950', idle: 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800', icon: Stethoscope },
+            { id: 'elite', label: 'Élite', count: computedStats.elite, accent: 'border-amber-300 bg-amber-400 text-slate-950', idle: 'border-slate-700 bg-slate-900 text-amber-300 hover:bg-slate-800', icon: Crown }
+          ] as Array<{ id: SegmentFilter; label: string; count: number; accent: string; idle: string; icon: React.ComponentType<{ className?: string }> }>).map((item) => {
+            const Icon = item.icon;
+            const active = segmentFilter === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSegmentFilter(item.id)}
+                className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-[0.7rem] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                  active ? item.accent : item.idle
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{item.label}</span>
+                <span className={`px-1.5 py-0.2 rounded-md text-[0.65rem] font-black ${
+                  active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-white'
+                }`}>
+                  {item.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {([
-            { id: 'all', label: `Todos (${computedStats.total})` },
-            { id: 'real_colleagues', label: `Colegas (${computedStats.colleagues})` },
-            { id: 'elite', label: `Élite (${computedStats.elite})` },
-            { id: 'standard', label: 'Estándar' },
-            { id: 'android', label: 'Android' }
-          ] as { id: SegmentFilter; label: string }[]).map((f) => (
+        {/* Row 2: País filter pills + Search bar */}
+        <div className="flex flex-col md:flex-row md:items-center gap-2">
+          <div className="relative flex-1 md:max-w-sm">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar médico, cédula, país, correo o WhatsApp..."
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-8 pr-8 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Limpiar búsqueda"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="shrink-0 text-[0.66rem] font-bold text-slate-400 flex items-center gap-1 pr-0.5">
+              <Globe className="w-3.5 h-3.5 text-cyan-400" />
+              País:
+            </span>
             <button
-              key={f.id}
               type="button"
-              onClick={() => setSegmentFilter(f.id)}
-              className={`px-2.5 py-1.5 rounded-lg text-[0.7rem] font-bold cursor-pointer border whitespace-nowrap transition-colors ${
-                segmentFilter === f.id
+              onClick={() => setCountryFilter('all')}
+              className={`shrink-0 px-2.5 py-1 rounded-lg text-[0.68rem] font-bold border cursor-pointer whitespace-nowrap ${
+                countryFilter === 'all'
                   ? 'bg-cyan-400 text-slate-950 border-cyan-300'
                   : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
               }`}
             >
-              {f.label}
+              Todos ({computedStats.countries})
             </button>
-          ))}
-
-          <span className="hidden xl:inline-flex items-center gap-1 text-[0.7rem] text-slate-400 pl-2">
-            <Mail className="w-3.5 h-3.5 text-cyan-400" />
-            {computedStats.withEmail} correos reales
-            <span className="mx-1">•</span>
-            <Globe className="w-3.5 h-3.5 text-amber-400" />
-            {computedStats.countries} {computedStats.countries === 1 ? 'país' : 'países'}
-          </span>
+            {computedStats.countryBreakdown.map((c) => (
+              <button
+                key={c.country}
+                type="button"
+                onClick={() => setCountryFilter(countryFilter === c.country ? 'all' : c.country)}
+                className={`shrink-0 px-2.5 py-1 rounded-lg text-[0.68rem] font-bold border cursor-pointer whitespace-nowrap ${
+                  countryFilter === c.country
+                    ? 'bg-amber-400 text-slate-950 border-amber-300'
+                    : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
+                }`}
+              >
+                {c.country} ({c.count})
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -620,16 +771,17 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
           <div className="py-12 text-center space-y-2 max-w-md mx-auto bg-slate-900/70 border border-slate-800 rounded-2xl p-6">
             <Users className="w-10 h-10 text-slate-500 mx-auto" />
             <p className="text-sm font-bold text-slate-200">
-              {searchQuery || segmentFilter !== 'all'
+              {searchQuery || segmentFilter !== 'all' || countryFilter !== 'all'
                 ? 'No hay médicos que coincidan con este filtro.'
                 : 'Aún no hay colegas registrados.'}
             </p>
-            {(searchQuery || segmentFilter !== 'all') && (
+            {(searchQuery || segmentFilter !== 'all' || countryFilter !== 'all') && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setSegmentFilter('all');
+                  setCountryFilter('all');
                 }}
                 className="mt-2 px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold text-xs cursor-pointer"
               >
@@ -645,7 +797,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                 const isCarlos = isCarlosAdminUser(m);
                 const isElite = m.elitePlan?.status === 'active';
                 const realEmail = m.email && !m.email.endsWith('@anestesiapro.app') ? m.email : '';
-                const cleanPhone = (m.phone || '').replace(/\D/g, '');
+                const waPhone = normalizePhoneForWhatsApp(m.phone, m.country);
 
                 return (
                   <article
@@ -689,6 +841,19 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                       )}
                     </div>
 
+                    {/* País & Origen (Play Store / App PWA / Web) strip */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.65rem] font-bold bg-slate-800/90 text-white border border-slate-700">
+                        <Globe className="w-3 h-3 text-cyan-400" />
+                        {m.country || 'Sin país'}
+                      </span>
+                      {renderOriginBadge(m)}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.62rem] font-mono text-amber-200 bg-slate-900 border border-slate-800 ml-auto">
+                        <Calendar className="w-3 h-3 text-amber-400" />
+                        {formatDate(m.registeredAt)}
+                      </span>
+                    </div>
+
                     <div className="grid grid-cols-1 gap-1.5 text-xs text-slate-200 bg-slate-950/60 border border-slate-800/80 rounded-xl p-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-slate-400 flex items-center gap-1.5">
@@ -709,9 +874,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                           <span>{realEmail}</span>
                         </a>
                       )}
-                      {cleanPhone && (
+                      {waPhone ? (
                         <a
-                          href={`https://wa.me/${cleanPhone}`}
+                          href={getWelcomeWhatsAppUrl(m)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex items-center gap-1.5 text-emerald-300 hover:underline font-mono"
@@ -719,17 +884,12 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                           <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                           <span>{m.phone}</span>
                         </a>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-slate-500 text-[0.7rem]">
+                          <Phone className="w-3.5 h-3.5 shrink-0" />
+                          <span>Sin número de WhatsApp</span>
+                        </div>
                       )}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[0.68rem] text-slate-400">
-                        <span className="inline-flex items-center gap-1">
-                          <Globe className="w-3 h-3 text-cyan-400" />
-                          {m.country || 'Venezuela'}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-mono">
-                          <Calendar className="w-3 h-3 text-amber-400" />
-                          {formatDate(m.registeredAt)}
-                        </span>
-                      </div>
                     </div>
 
                     {confirmDeleteId === m.id ? (
@@ -752,10 +912,31 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                       </div>
                     ) : (
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {waPhone && (
+                          <a
+                            href={getWelcomeWhatsAppUrl(m)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 min-w-[96px] py-2 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openMessageComposer(m)}
+                          disabled={sendingWelcomeId === (m.id || m.email || m.fullName)}
+                          className="flex-1 min-w-[78px] py-2 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                          title="Enviar notificación Push o redactar mensaje"
+                        >
+                          <Bell className="w-3.5 h-3.5" />
+                          <span>Push</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => setSelectedDoctorForCarnet(m)}
-                          className="flex-1 min-w-[90px] py-2 px-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                          className="py-2 px-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <ShieldCheck className="w-3.5 h-3.5" />
                           <span>Carnet</span>
@@ -769,26 +950,6 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                             >
                               <Crown className="w-3.5 h-3.5" />
                               <span>Plan</span>
-                            </button>
-                            {cleanPhone && (
-                              <a
-                                href={getWelcomeWhatsAppUrl(m)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="py-2 px-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs flex items-center gap-1"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" />
-                                <span>WA</span>
-                              </a>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleSendWelcomePush(m)}
-                              disabled={sendingWelcomeId === (m.id || m.email || m.fullName)}
-                              className="p-2 rounded-xl bg-indigo-600/80 text-white cursor-pointer disabled:opacity-50"
-                              title="Enviar Push de bienvenida"
-                            >
-                              <Bell className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
@@ -827,7 +988,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                     const isCarlos = isCarlosAdminUser(m);
                     const isElite = m.elitePlan?.status === 'active';
                     const realEmail = m.email && !m.email.endsWith('@anestesiapro.app') ? m.email : '';
-                    const cleanPhone = (m.phone || '').replace(/\D/g, '');
+                    const waPhone = normalizePhoneForWhatsApp(m.phone, m.country);
 
                     return (
                       <tr key={m.id || idx} className="hover:bg-slate-800/40 transition-colors">
@@ -841,12 +1002,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                             }`}>
                               {(m.fullName || 'M').charAt(0).toUpperCase()}
                             </div>
-                            <div className="min-w-0">
+                            <div className="min-w-0 space-y-0.5">
                               <span className="font-bold text-white block leading-tight">{m.fullName}</span>
-                              <span className="text-[0.65rem] text-slate-400 inline-flex items-center gap-1">
-                                <Smartphone className="w-3 h-3 text-indigo-400" />
-                                {isCarlos ? 'Autor y Fundador' : m.installSource === 'play_store' ? 'Play Store' : m.isInstalledPWA ? 'App PWA' : 'Web'}
-                              </span>
+                              {renderOriginBadge(m)}
                             </div>
                           </div>
                         </td>
@@ -875,9 +1033,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                               <span>{realEmail}</span>
                             </a>
                           )}
-                          {cleanPhone && (
+                          {waPhone ? (
                             <a
-                              href={`https://wa.me/${cleanPhone}`}
+                              href={getWelcomeWhatsAppUrl(m)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-emerald-300 hover:underline flex items-center gap-1 font-mono text-[0.72rem]"
@@ -885,15 +1043,14 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                               <Phone className="w-3 h-3 shrink-0" />
                               <span>{m.phone}</span>
                             </a>
-                          )}
-                          {!realEmail && !cleanPhone && (
-                            <span className="text-[0.68rem] text-slate-500">Sin contacto</span>
+                          ) : (
+                            <span className="text-[0.66rem] text-slate-500 block">Sin WhatsApp</span>
                           )}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
-                          <span className="text-slate-200 flex items-center gap-1">
+                          <span className="text-white font-semibold flex items-center gap-1">
                             <Globe className="w-3 h-3 text-cyan-400" />
-                            {m.country || 'Venezuela'}
+                            {m.country || 'Sin país'}
                           </span>
                           <span className="text-[0.68rem] text-amber-200 font-mono flex items-center gap-1 mt-0.5">
                             <Calendar className="w-3 h-3 text-amber-400" />
@@ -936,10 +1093,32 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                             </div>
                           ) : (
                             <div className="flex items-center justify-center gap-1">
+                              {waPhone && (
+                                <a
+                                  href={getWelcomeWhatsAppUrl(m)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[0.68rem] px-2 py-1.5 rounded-lg inline-flex items-center gap-1"
+                                  title="Enviar WhatsApp"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>WA</span>
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openMessageComposer(m)}
+                                disabled={sendingWelcomeId === (m.id || m.email || m.fullName)}
+                                className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[0.68rem] px-2 py-1.5 rounded-lg cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                                title="Enviar Push o mensaje directo"
+                              >
+                                <Bell className="w-3.5 h-3.5" />
+                                <span>Push</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setSelectedDoctorForCarnet(m)}
-                                className="bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[0.68rem] px-2.5 py-1.5 rounded-lg cursor-pointer"
+                                className="bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[0.68rem] px-2 py-1.5 rounded-lg cursor-pointer"
                               >
                                 Carnet
                               </button>
@@ -952,26 +1131,6 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                                   >
                                     <Crown className="w-3 h-3" />
                                     <span>Plan</span>
-                                  </button>
-                                  {cleanPhone && (
-                                    <a
-                                      href={getWelcomeWhatsAppUrl(m)}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="bg-emerald-600 hover:bg-emerald-500 text-white p-1.5 rounded-lg inline-flex"
-                                      title="WhatsApp de bienvenida"
-                                    >
-                                      <MessageCircle className="w-3.5 h-3.5" />
-                                    </a>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSendWelcomePush(m)}
-                                    disabled={sendingWelcomeId === (m.id || m.email || m.fullName)}
-                                    className="bg-indigo-600 hover:bg-indigo-500 text-white p-1.5 rounded-lg cursor-pointer disabled:opacity-50"
-                                    title="Push de bienvenida"
-                                  >
-                                    <Bell className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"
@@ -1088,6 +1247,92 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                 className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer disabled:opacity-50"
               >
                 {savingPlan ? 'Guardando...' : 'Guardar en Nube'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Send Direct Push / WhatsApp Message */}
+      {messageDoctor && (
+        <div className="fixed inset-0 z-[10000] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-indigo-400/50 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bell className="w-5 h-5 text-indigo-400 shrink-0" />
+                <h3 className="text-sm font-black text-white truncate">Enviar Push / Mensaje</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMessageDoctor(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs space-y-1">
+              <p className="font-bold text-white">{messageDoctor.fullName}</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-slate-300 inline-flex items-center gap-1">
+                  <Globe className="w-3 h-3 text-cyan-400" />
+                  {messageDoctor.country || 'Sin país'}
+                </span>
+                {renderOriginBadge(messageDoctor)}
+              </div>
+              {messageDoctor.phone && (
+                <p className="text-emerald-300 font-mono">{messageDoctor.phone}</p>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[0.68rem] font-bold text-slate-400 mb-1">Título del Push</label>
+                <input
+                  type="text"
+                  value={messageTitle}
+                  onChange={(e) => setMessageTitle(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[0.68rem] font-bold text-slate-400 mb-1">Mensaje</label>
+                <textarea
+                  rows={4}
+                  value={messageBody}
+                  onChange={(e) => setMessageBody(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-400 resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMessageDoctor(null)}
+                className="px-3 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold cursor-pointer"
+              >
+                Cerrar
+              </button>
+              {normalizePhoneForWhatsApp(messageDoctor.phone, messageDoctor.country) && (
+                <a
+                  href={getWelcomeWhatsAppUrl(messageDoctor, messageBody)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Abrir WhatsApp</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={handleSendDirectPush}
+                disabled={sendingMessage}
+                className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-black cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>{sendingMessage ? 'Enviando...' : 'Enviar Push'}</span>
               </button>
             </div>
           </div>

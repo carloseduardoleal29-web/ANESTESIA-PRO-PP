@@ -121,6 +121,16 @@ const VERIFIED_ROOT_SVGS = new Set([
   '/vortex_enfoque_infografia.svg'
 ]);
 
+export function isEphemeralUploadUrl(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  return /^\/uploads\/(\d{10,}_|media_|edu_)/.test(trimmed);
+}
+
+export function isDurableClinicalImageUrl(url: unknown): url is string {
+  return isVerifiedClinicalImageUrl(url) && !isEphemeralUploadUrl(url);
+}
+
 export function isVerifiedClinicalImageUrl(url: unknown): url is string {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
@@ -185,7 +195,7 @@ export function sanitizeResource(item: any): any {
   }
 
   let cleanCloudImageData = typeof item.cloudImageData === 'string' ? item.cloudImageData : '';
-  if (cleanCloudImageData && !isVerifiedClinicalImageUrl(cleanCloudImageData)) {
+  if (cleanCloudImageData && !isDurableClinicalImageUrl(cleanCloudImageData)) {
     cleanCloudImageData = '';
   }
 
@@ -660,11 +670,15 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
 
         const existingImages = Array.isArray(existing.images) ? existing.images : [];
         const serverImages = Array.isArray(item.images) ? item.images : [];
+        const existingDurableImgs = existingImages.filter((u: any) => isDurableClinicalImageUrl(u));
+        const serverDurableImgs = serverImages.filter((u: any) => isDurableClinicalImageUrl(u));
         const resolvedImages = isPhotoDeleted
           ? []
-          : (hasServerImages && serverImages.length >= existingImages.length
-              ? serverImages
-              : (existingImages.length > 0 ? existingImages : serverImages));
+          : (serverDurableImgs.length > 0 && serverDurableImgs.length >= existingDurableImgs.length
+              ? serverDurableImgs
+              : (existingDurableImgs.length > 0
+                  ? existingDurableImgs
+                  : (hasServerImages && serverImages.length >= existingImages.length ? serverImages : existingImages)));
 
         const existingImagesData = Array.isArray(existing.imagesData) ? existing.imagesData : [];
         const serverImagesData = Array.isArray(item.imagesData) ? item.imagesData : [];
@@ -684,13 +698,17 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
           ? ''
           : (item.fileDataUrl || existing.fileDataUrl || '');
 
+        const serverHasDurableUrl = Boolean(item.url && !isEphemeralUploadUrl(item.url));
+        const existingHasDurableUrl = Boolean(existing.url && !isEphemeralUploadUrl(existing.url));
         const resolvedUrl = isPhotoDeleted
           ? ''
-          : (hasServerUrl
+          : (serverHasDurableUrl
               ? item.url
-              : (resolvedImages.length > 0
+              : (resolvedImages.length > 0 && !isEphemeralUploadUrl(resolvedImages[0])
                   ? resolvedImages[0]
-                  : (existing.url || resolvedCloudImageData || '')));
+                  : (existingHasDurableUrl
+                      ? existing.url
+                      : (resolvedCloudImageData || item.url || existing.url || ''))));
 
         map.set(item.id, {
           ...existing,
@@ -832,24 +850,29 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
   }
 
   const isUploadsUrl = typeof resource.url === 'string' && resource.url.startsWith('/uploads/');
+  const isEphemeralUrl = isEphemeralUploadUrl(resource.url);
   const firstCarouselSlide = Array.isArray(resource.images) && resource.images[0] ? resource.images[0] : null;
   const isFirstSlideUploads = typeof firstCarouselSlide === 'string' && firstCarouselSlide.startsWith('/uploads/');
+  const isFirstSlideEphemeral = isEphemeralUploadUrl(firstCarouselSlide);
 
-  // Check if /uploads/ file exists on server/static host (resolved against active subpath)
+  // Check if /uploads/ file exists on server/static host (skip wasteful 404 HEADs for known-ephemeral URLs on static hosts)
   let diskFileExists = false;
-  if (isUploadsUrl) {
-    try {
-      const headRes = await fetch(resolveAssetUrl(resource.url), { method: 'HEAD', cache: 'no-store' });
-      diskFileExists = headRes.ok;
-    } catch {
-      diskFileExists = false;
-    }
-  } else if (isFirstSlideUploads) {
-    try {
-      const headRes = await fetch(resolveAssetUrl(firstCarouselSlide), { method: 'HEAD', cache: 'no-store' });
-      diskFileExists = headRes.ok;
-    } catch {
-      diskFileExists = false;
+  const skipStaticHead = isStaticHostingEnvironment() && (isEphemeralUrl || isFirstSlideEphemeral);
+  if (!skipStaticHead) {
+    if (isUploadsUrl) {
+      try {
+        const headRes = await fetch(resolveAssetUrl(resource.url), { method: 'HEAD', cache: 'no-store' });
+        diskFileExists = headRes.ok;
+      } catch {
+        diskFileExists = false;
+      }
+    } else if (isFirstSlideUploads) {
+      try {
+        const headRes = await fetch(resolveAssetUrl(firstCarouselSlide), { method: 'HEAD', cache: 'no-store' });
+        diskFileExists = headRes.ok;
+      } catch {
+        diskFileExists = false;
+      }
     }
   }
 
@@ -861,7 +884,7 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
       (Array.isArray(resource.images) && resource.images.length > 0) ||
       (!diskFileExists && !hasInlineData && (!resource.url || isUploadsUrl) && resource.category === 'infografia')
     ) &&
-    (!Array.isArray(resource.images) || resource.images.length === 0 || (isFirstSlideUploads && !diskFileExists))
+    (!Array.isArray(resource.images) || resource.images.length === 0 || (isFirstSlideUploads && !diskFileExists) || isFirstSlideEphemeral)
   );
 
   if ((diskFileExists && !needsCarouselRecovery) || ((hasInlineData || hasInlineImagesData) && !isUploadsUrl && !needsCarouselRecovery)) {
@@ -1036,7 +1059,13 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
           } else {
             const existingImages = Array.isArray(existing.images) ? existing.images : [];
             const sanitizedImages = Array.isArray(sanitized.images) ? sanitized.images : [];
-            const resolvedImages = existingImages.length >= sanitizedImages.length ? existingImages : sanitizedImages;
+            const existingDurable = existingImages.filter((u: any) => isDurableClinicalImageUrl(u));
+            const sanitizedDurable = sanitizedImages.filter((u: any) => isDurableClinicalImageUrl(u));
+            const resolvedImages = (existingDurable.length > 0 && existingDurable.length >= sanitizedDurable.length)
+              ? existingDurable
+              : (sanitizedDurable.length > 0
+                  ? sanitizedDurable
+                  : (existingImages.length >= sanitizedImages.length ? existingImages : sanitizedImages));
 
             const existingCaptions = Array.isArray(existing.imageCaptions) ? existing.imageCaptions : [];
             const sanitizedCaptions = Array.isArray(sanitized.imageCaptions) ? sanitized.imageCaptions : [];
@@ -1044,17 +1073,26 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
 
             const hasValidMergedMedia = Boolean(
               resolvedImages.length > 0 ||
-              isVerifiedClinicalImageUrl(existing.url) ||
-              isVerifiedClinicalImageUrl(sanitized.url)
+              isDurableClinicalImageUrl(existing.url) ||
+              isDurableClinicalImageUrl(sanitized.url)
             );
             const resolvedPhotoDeleted = (protectedSet.has(sanitized.id) && hasValidMergedMedia)
               ? false
               : Boolean(existing.photoDeleted && sanitized.photoDeleted);
 
+            const resolvedUrl = (() => {
+              if (isDurableClinicalImageUrl(existing.url)) return existing.url;
+              if (typeof existing.url === 'string' && existing.url.startsWith('https://')) return existing.url;
+              if (isDurableClinicalImageUrl(sanitized.url)) return sanitized.url;
+              if (typeof sanitized.url === 'string' && sanitized.url.startsWith('https://')) return sanitized.url;
+              if (resolvedImages.length > 0 && isDurableClinicalImageUrl(resolvedImages[0])) return resolvedImages[0];
+              return sanitized.url || existing.url || (resolvedImages[0] || '');
+            })();
+
             mergedMap.set(sanitized.id, {
               ...sanitized,
               ...existing,
-              url: isVerifiedClinicalImageUrl(existing.url) ? existing.url : (sanitized.url || existing.url || (resolvedImages[0] || '')),
+              url: resolvedUrl,
               images: resolvedImages,
               imagesData: (existing.imagesData && existing.imagesData.length > 0) ? existing.imagesData : sanitized.imagesData,
               imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,

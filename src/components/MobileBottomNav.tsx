@@ -51,7 +51,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   }> = [
     { id: 'inicio', label: 'Inicio', icon: Home },
     { id: 'preanestesia', label: 'Preanest.', icon: FileText },
-    { id: 'calculadora', label: 'Dosis', icon: Calculator },
+    { id: 'calculadora', label: lang === 'en' ? 'Induction' : lang === 'pt' ? 'Indução' : 'Inducción', icon: Calculator },
     { id: 'viaAerea', label: 'Vía Aérea', icon: Wind }
   ];
 
@@ -131,7 +131,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 >
                   <Icon className="w-[19px] h-[19px] stroke-[2.2]" />
                 </span>
-                <span className="text-[0.64rem] font-bold leading-none tracking-tight whitespace-nowrap">
+                <span className="text-[0.58rem] sm:text-[0.64rem] font-bold leading-none tracking-tight whitespace-nowrap">
                   {tab.label}
                 </span>
               </button>

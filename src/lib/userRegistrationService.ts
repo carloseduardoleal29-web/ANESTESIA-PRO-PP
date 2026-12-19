@@ -2450,12 +2450,60 @@ export function exportUsersToJSON(users: RegisteredUser[]): void {
   URL.revokeObjectURL(url);
 }
 
+const COUNTRY_DIAL_CODES: Record<string, string> = {
+  venezuela: '58',
+  colombia: '57',
+  mexico: '52',
+  méxico: '52',
+  espana: '34',
+  españa: '34',
+  argentina: '54',
+  chile: '56',
+  peru: '51',
+  perú: '51',
+  ecuador: '593',
+  dominicana: '1',
+  panama: '507',
+  panamá: '507',
+  'costa rica': '506',
+  guatemala: '502',
+  bolivia: '591',
+  uruguay: '598',
+  paraguay: '595',
+  honduras: '504',
+  'el salvador': '503',
+  nicaragua: '505',
+  brasil: '55',
+  brazil: '55',
+  'estados unidos': '1',
+  usa: '1',
+  'united states': '1'
+};
+
+export function normalizePhoneForWhatsApp(phone?: string, country?: string): string {
+  const digits = (phone || '').replace(/[^0-9]/g, '');
+  if (!digits || digits.length < 7) return '';
+  if (digits.startsWith('00')) return digits.slice(2);
+  if (digits.startsWith('0') && digits.length >= 10 && digits.length <= 11) {
+    const c = (country || '').toLowerCase();
+    for (const [key, code] of Object.entries(COUNTRY_DIAL_CODES)) {
+      if (c.includes(key)) {
+        return code + digits.slice(1);
+      }
+    }
+    return '58' + digits.slice(1);
+  }
+  return digits;
+}
+
 /**
  * Formats a personalized welcome WhatsApp message URL for a newly registered colleague
  */
-export function getWelcomeWhatsAppUrl(user: RegisteredUser): string {
-  const cleanPhone = (user.phone || '').replace(/[^0-9]/g, '');
-  const message = `🩺 *¡Bienvenido(a) a AnestesiaPro, Dr(a). ${user.fullName}!*
+export function getWelcomeWhatsAppUrl(user: RegisteredUser, customText?: string): string {
+  const cleanPhone = normalizePhoneForWhatsApp(user.phone, user.country);
+  const message = customText && customText.trim()
+    ? customText.trim()
+    : `🩺 *¡Bienvenido(a) a AnestesiaPro, Dr(a). ${user.fullName}!*
 
 Estimado(a) colega, se ha activado exitosamente tu *Carnet Médico Digital* en AnestesiaPro.
 
@@ -2488,7 +2536,7 @@ _Dirección Médica de AnestesiaPro (Dr. Carlos Leal)._`;
  */
 export function getAdminNotificationWhatsAppUrl(user: RegisteredUser): string {
   const adminPhone = '584243291438'; // Dr. Carlos Leal WhatsApp
-  const userCleanPhone = (user.phone || '').replace(/[^0-9]/g, '');
+  const userCleanPhone = normalizePhoneForWhatsApp(user.phone, user.country);
   
   const message = `🚨 *¡NUEVO COLEGA REGISTRADO EN ANESTESIAPRO!*
 

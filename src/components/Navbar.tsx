@@ -25,9 +25,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { t, lang } = useTranslation();
   const shortNavLabel = (id: TabType, fallback: string) => {
-    if (id === 'calculadora') {
-      return lang === 'en' ? 'Calculators' : lang === 'pt' ? 'Calculadoras' : 'Calculadoras';
-    }
     if (id === 'vademecum') {
       return lang === 'en' ? 'Formulary' : lang === 'pt' ? 'Vademécum' : 'Vademécum';
     }

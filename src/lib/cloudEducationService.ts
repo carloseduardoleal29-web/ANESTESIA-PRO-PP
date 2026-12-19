@@ -191,8 +191,14 @@ async function saveCarouselSlides(
   return count;
 }
 
+export function isEphemeralUploadUrl(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  return /^\/uploads\/(\d{10,}_|media_|edu_)/.test(trimmed);
+}
+
 /**
- * Load carousel slides from subcollection
+ * Load carousel slides from subcollection (deduplicated by content fingerprint, skipping dead ephemeral /uploads/ URLs when real data exists)
  */
 export async function loadCarouselSlides(
   resourceId: string
@@ -222,19 +228,43 @@ export async function loadCarouselSlides(
       }
     });
 
-    const slides = Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
+    const sortedSlides = Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
+    const resolveSlide = (s: { imageUrl: string; imageData?: string }) => {
+      if (s.imageData && s.imageData.startsWith('data:')) return s.imageData;
+      if (s.imageUrl && s.imageUrl.startsWith('data:')) return s.imageUrl;
+      return s.imageUrl || s.imageData || '';
+    };
+
+    const hasAnyDurable = sortedSlides.some((s) => {
+      const val = resolveSlide(s);
+      return Boolean(val && !isEphemeralUploadUrl(val));
+    });
+
+    // Deduplicate by content fingerprint so repeated slide_0..slide_79 mounts collapse cleanly
+    const seen = new Set<string>();
+    const cleanSlides: Array<{ val: string; data: string; caption: string }> = [];
+    for (const s of sortedSlides) {
+      const val = resolveSlide(s);
+      if (!val) continue;
+      if (hasAnyDurable && isEphemeralUploadUrl(val)) continue;
+      const key = val.length > 500
+        ? `${val.length}_${val.slice(0, 90)}_${val.slice(Math.floor(val.length / 2), Math.floor(val.length / 2) + 60)}_${val.slice(-90)}`
+        : val;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleanSlides.push({
+        val,
+        data: (s.imageData && s.imageData.startsWith('data:')) ? s.imageData : (val.startsWith('data:') ? val : ''),
+        caption: s.caption || ''
+      });
+    }
+
+    if (cleanSlides.length === 0) return null;
+
     return {
-      images: slides.map(s => {
-        if (s.imageData && s.imageData.startsWith('data:')) return s.imageData;
-        if (s.imageUrl) return s.imageUrl;
-        return s.imageData || '';
-      }).filter(Boolean),
-      imagesData: slides.map(s => {
-        if (s.imageData && s.imageData.startsWith('data:')) return s.imageData;
-        if (s.imageUrl && s.imageUrl.startsWith('data:')) return s.imageUrl;
-        return s.imageData || s.imageUrl || '';
-      }).filter(Boolean),
-      captions: slides.map(s => s.caption || '')
+      images: cleanSlides.map(s => s.val),
+      imagesData: cleanSlides.map(s => s.data).filter(Boolean),
+      captions: cleanSlides.map((s, idx) => s.caption || `Lámina ${idx + 1}`)
     };
   } catch (err) {
     markClientQuotaExceeded(err);
@@ -296,12 +326,16 @@ export async function saveCloudResource(resource: CloudResourceRecord): Promise<
             console.warn(`[Firestore] Warning saving media chunks for ${resource.id}:`, chunkErr);
           }
         }
-        // Always strip oversized base64 from parent doc so parent doc NEVER violates 1 MiB limit
-        payload.fileDataUrl = (payload.url && !payload.url.startsWith('data:')) ? payload.url : '';
+        // Preserve compact inline data (<580KB) if chunks failed so single images are never lost!
+        if (!hasMediaChunks && payload.fileDataUrl.length <= 580000) {
+          // Keep payload.fileDataUrl intact so the parent doc still carries the real media safely under 1 MiB
+        } else {
+          payload.fileDataUrl = (payload.url && !payload.url.startsWith('data:') && !isEphemeralUploadUrl(payload.url)) ? payload.url : '';
+        }
       }
 
       if (payload.url && payload.url.startsWith('data:') && payload.url.length > MAX_INLINE_MEDIA_SIZE) {
-        payload.url = '';
+        payload.url = hasMediaChunks ? '' : (payload.url.length <= 580000 ? payload.url : '');
       }
       if (payload.videoUrl && payload.videoUrl.startsWith('data:') && payload.videoUrl.length > MAX_INLINE_MEDIA_SIZE) {
         payload.videoUrl = '';
@@ -318,20 +352,20 @@ export async function saveCloudResource(resource: CloudResourceRecord): Promise<
           const rawImagesData = payload.imagesData || [];
           const captions = payload.imageCaptions || [];
           
-          const savedSlidesCount = await withTimeout(saveCarouselSlides(payload.id, rawImages, rawImagesData, captions), 20000, 0);
+          const savedSlidesCount = await withTimeout(saveCarouselSlides(payload.id, rawImages, rawImagesData, captions), 25000, 0);
           hasCarouselSlides = savedSlidesCount > 0 || hasCarouselSlides;
           payload.hasCarouselSlides = hasCarouselSlides;
 
-          // Keep compact non-data URLs (or only first <=320KB preview) on parent doc
-          const compactUrls = rawImages.filter(u => typeof u === 'string' && (!u.startsWith('data:') || u.length <= MAX_INLINE_MEDIA_SIZE));
+          // Keep durable non-ephemeral URLs or compact <=320KB preview on parent doc
+          const durableUrls = rawImages.filter(u => typeof u === 'string' && !isEphemeralUploadUrl(u) && (!u.startsWith('data:') || u.length <= MAX_INLINE_MEDIA_SIZE));
           const firstData = (rawImagesData[0] && rawImagesData[0].startsWith('data:') && rawImagesData[0].length <= MAX_INLINE_MEDIA_SIZE)
             ? rawImagesData[0]
             : ((rawImages[0]?.startsWith('data:') && rawImages[0].length <= MAX_INLINE_MEDIA_SIZE) ? rawImages[0] : '');
-          const firstUrl = compactUrls[0] || firstData || '';
+          const firstUrl = durableUrls[0] || firstData || '';
 
-          payload.images = compactUrls.length > 0 ? compactUrls.slice(0, 20) : (firstUrl ? [firstUrl] : []);
+          payload.images = durableUrls.length > 0 ? durableUrls.slice(0, 20) : (firstUrl ? [firstUrl] : []);
           payload.imagesData = firstData ? [firstData] : [];
-          if (!payload.url && firstUrl) {
+          if ((!payload.url || isEphemeralUploadUrl(payload.url)) && firstUrl) {
             payload.url = firstUrl;
           }
           if (!payload.fileDataUrl && firstData) {
@@ -477,29 +511,36 @@ export async function getCloudResources(forceRefresh = false): Promise<{ resourc
 
     const filtered = rawList.filter(item => !deletedIds.includes(item.id) || PROTECTED_CORE_IDS.has(item.id));
 
-    // Hydrate only carousel slides if parent doc only has 0-1 slides
+    // Hydrate carousel slides if parent doc has <= 1 slide OR holds dead ephemeral /uploads/ URLs
     const hydratedList = await Promise.all(
       filtered.map(async (item) => {
         let hydrated = { ...item };
         try {
+          const hasEphemeralFirst = Boolean(
+            isEphemeralUploadUrl(item.url) ||
+            (Array.isArray(item.images) && item.images.some(u => isEphemeralUploadUrl(u)))
+          );
           const shouldHydrateSlides = Boolean(
             (item.hasCarouselSlides || item.isCarousel || item.id === 'res-1790795638296-mrl43') &&
-            (!Array.isArray(item.images) || item.images.length <= 1)
+            (!Array.isArray(item.images) || item.images.length <= 1 || hasEphemeralFirst)
           );
           if (shouldHydrateSlides) {
-            const slidesData = await withTimeout(loadCarouselSlides(item.id), 2500, null);
+            const slidesData = await withTimeout(loadCarouselSlides(item.id), 3000, null);
             if (slidesData && slidesData.images.length > 0) {
-              hydrated.images = slidesData.images;
-              hydrated.hasCarouselSlides = true;
-              hydrated.isCarousel = slidesData.images.length > 1 || Boolean(hydrated.isCarousel);
-              if (slidesData.imagesData.length > 0) {
-                hydrated.imagesData = slidesData.imagesData;
-              }
-              if (slidesData.captions.length > 0) {
-                hydrated.imageCaptions = slidesData.captions;
-              }
-              if ((!hydrated.url || hydrated.url.startsWith('/uploads/')) && slidesData.images[0]) {
-                hydrated.url = slidesData.images[0];
+              const slidesAreDurable = slidesData.images.some(u => !isEphemeralUploadUrl(u));
+              if (slidesAreDurable || !Array.isArray(hydrated.images) || hydrated.images.length === 0) {
+                hydrated.images = slidesData.images;
+                hydrated.hasCarouselSlides = true;
+                hydrated.isCarousel = slidesData.images.length > 1 || Boolean(hydrated.isCarousel);
+                if (slidesData.imagesData.length > 0) {
+                  hydrated.imagesData = slidesData.imagesData;
+                }
+                if (slidesData.captions.length > 0) {
+                  hydrated.imageCaptions = slidesData.captions;
+                }
+                if ((!hydrated.url || hydrated.url.startsWith('/uploads/')) && slidesData.images[0]) {
+                  hydrated.url = slidesData.images[0];
+                }
               }
             }
           }

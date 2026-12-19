@@ -866,7 +866,7 @@
     "mediaChunksCount": 0,
     "hasCarouselSlides": true,
     "category": "infografia",
-    "url": "",
+    "url": "/uploads/laringoespasmo_slide_1.jpg",
     "id": "res-1790795638296-mrl43",
     "title": "Laringoespamo en anestesia",
     "createdAt": "2026-09-30T19:13:59.065Z",
@@ -879,11 +879,18 @@
     "updatedAt": "2026-12-17T10:18:54.936Z",
     "fileName": "162194.jpg",
     "isCommunity": true,
-    "images": [],
+    "images": [
+      "/uploads/laringoespasmo_slide_1.jpg",
+      "/uploads/laringoespasmo_slide_2.jpg"
+    ],
     "fileDataUrl": "",
-    "fileSize": "296 KB (Foto HD optimizada)",
+    "fileSize": "2 láminas HD",
     "imagesData": [],
-    "hasIndexedDBMedia": true
+    "hasIndexedDBMedia": true,
+    "imageCaptions": [
+      "Laringoespasmo en anestesia — Lámina 1",
+      "Laringoespasmo en anestesia — Lámina 2"
+    ]
   },
   {
     "photoDeleted": false,

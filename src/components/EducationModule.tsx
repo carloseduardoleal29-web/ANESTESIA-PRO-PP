@@ -28,6 +28,8 @@ import {
   ensureResourceMediaLoaded,
   deduplicateCarouselSlides,
   isVerifiedClinicalImageUrl,
+  isEphemeralUploadUrl,
+  isDurableClinicalImageUrl,
   PROTECTED_RESOURCE_IDS
 } from '../lib/educationStorage';
 import { 
@@ -5516,11 +5518,20 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       if (!res || !res.id || res.photoDeleted) return false;
       if (attemptedCardHydrationsRef.current.has(res.id)) return false;
       const hasAnyImages = Array.isArray(res.images) && res.images.length > 0;
-      const hasValidUrl = Boolean(res.url && isVerifiedClinicalImageUrl(res.url));
-      const hasInline = Boolean(res.fileDataUrl && res.fileDataUrl.startsWith('data:image/'));
-      const needsSlides = Boolean((res.hasCarouselSlides || res.isCarousel || res.id === 'res-1790795638296-mrl43') && !hasAnyImages);
-      const needsChunks = Boolean(res.hasMediaChunks && !hasInline);
-      const missingSingleCover = Boolean(!hasAnyImages && !hasValidUrl && !hasInline && res.category === 'infografia');
+      const hasDurableImage = Boolean(
+        (Array.isArray(res.images) && res.images.some(u => isDurableClinicalImageUrl(u))) ||
+        isDurableClinicalImageUrl(res.url) ||
+        (res.fileDataUrl && res.fileDataUrl.startsWith('data:image/'))
+      );
+      const hasEphemeralOnly = Boolean(
+        !hasDurableImage && (
+          isEphemeralUploadUrl(res.url) ||
+          (Array.isArray(res.images) && res.images.some(u => isEphemeralUploadUrl(u)))
+        )
+      );
+      const needsSlides = Boolean((res.hasCarouselSlides || res.isCarousel || res.id === 'res-1790795638296-mrl43') && (!hasAnyImages || hasEphemeralOnly));
+      const needsChunks = Boolean(res.hasMediaChunks && !res.fileDataUrl?.startsWith('data:image/'));
+      const missingSingleCover = Boolean(!hasDurableImage && (res.category === 'infografia' || hasEphemeralOnly));
       return needsSlides || needsChunks || missingSingleCover;
     });
 
@@ -5678,30 +5689,37 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         }
 
         if (slide.file) {
-          try {
-            const formData = new FormData();
-            formData.append('file', slide.file);
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 6000);
-            const uploadRes = await fetch('/api/upload', {
-              method: 'POST',
-              headers: {
-                'x-author-pin': '2534',
-                'x-client-app': 'anestesiapro'
-              },
-              body: formData,
-              signal: controller.signal
-            });
-            clearTimeout(timer);
-            if (uploadRes.ok) {
-              const uploadData = await uploadRes.json();
-              if (uploadData.success && uploadData.url) {
-                finalImageUrls.push(uploadData.url);
-                continue;
+          // Always prefer durable compressed dataUrl so images persist permanently in Firestore across deploys/restarts
+          if (slide.dataUrl && slide.dataUrl.startsWith('data:image/')) {
+            finalImageUrls.push(slide.dataUrl);
+            continue;
+          }
+          if (!isStaticHostingEnvironment()) {
+            try {
+              const formData = new FormData();
+              formData.append('file', slide.file);
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 6000);
+              const uploadRes = await fetch('/api/upload', {
+                method: 'POST',
+                headers: {
+                  'x-author-pin': '2534',
+                  'x-client-app': 'anestesiapro'
+                },
+                body: formData,
+                signal: controller.signal
+              });
+              clearTimeout(timer);
+              if (uploadRes.ok) {
+                const uploadData = await uploadRes.json();
+                if (uploadData.success && uploadData.url) {
+                  finalImageUrls.push(uploadData.url);
+                  continue;
+                }
               }
+            } catch (uploadErr) {
+              console.warn(`Upload fallback for slide ${i}:`, uploadErr);
             }
-          } catch (uploadErr) {
-            console.warn(`Upload fallback for slide ${i}:`, uploadErr);
           }
           finalImageUrls.push(slide.dataUrl || slide.url);
         } else {
@@ -5767,33 +5785,39 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         : '✅ ¡Recurso y foto actualizados exitosamente!');
       setTimeout(() => setToastMessage(null), 4000);
 
-      // 2. Transmit to server first (fall back to client Firestore only if server didn't sync)
+      // 2. Transmit to server (if not static) and always ensure durable Firestore backup
       (async () => {
         let serverCloudSynced = false;
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 5000);
-          const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceToEdit.id)}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-author-pin': '2534'
-            },
-            body: JSON.stringify(updatedPayload),
-            signal: controller.signal
-          });
-          clearTimeout(timer);
-          if (putRes.ok) {
-            const putData = await putRes.json().catch(() => null);
-            serverCloudSynced = Boolean(putData?.cloudSynced);
+        if (!isStaticHostingEnvironment()) {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 5000);
+            const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceToEdit.id)}`, {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-author-pin': '2534'
+              },
+              body: JSON.stringify(updatedPayload),
+              signal: controller.signal
+            });
+            clearTimeout(timer);
+            if (putRes.ok) {
+              const putData = await putRes.json().catch(() => null);
+              serverCloudSynced = Boolean(putData?.cloudSynced);
+            }
+          } catch (srvErr) {
+            console.warn('[AnestesiaPro] Background server PUT note:', srvErr);
           }
-        } catch (srvErr) {
-          console.warn('[AnestesiaPro] Background server PUT note:', srvErr);
         }
 
         if (!serverCloudSynced) {
           try {
-            saveCloudResource(updatedPayload);
+            const ok = await saveCloudResource(updatedPayload);
+            if (!ok) {
+              setToastMessage('⚠️ Guardado en tu equipo; toca "Sincronizar" para asegurar respaldo en la nube.');
+              setTimeout(() => setToastMessage(null), 5000);
+            }
           } catch (cloudErr) {
             console.warn('[AnestesiaPro Cloud] Background Cloud Firestore note:', cloudErr);
           }
@@ -5870,8 +5894,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         let finalUrl = item.dataUrl;
         if (item.dataUrl) rawBase64s.push(item.dataUrl);
 
-        try {
-          if (item.file) {
+        // Keep durable compressed dataUrl directly in Firestore so photos survive deploys & container restarts
+        if ((!finalUrl || !finalUrl.startsWith('data:image/')) && !isStaticHostingEnvironment() && item.file) {
+          try {
             const formData = new FormData();
             formData.append('file', item.file);
             const controller = new AbortController();
@@ -5892,9 +5917,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                 finalUrl = uData.url;
               }
             }
+          } catch (uErr) {
+            console.warn('Direct upload server warning, using dataUrl fallback:', uErr);
           }
-        } catch (uErr) {
-          console.warn('Direct upload server warning, using dataUrl fallback:', uErr);
         }
 
         if (finalUrl) uploadedUrls.push(finalUrl);
@@ -5906,10 +5931,10 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         return;
       }
 
-      const isMulti = uploadedUrls.length > 1 || (Array.isArray(target.images) && target.images.length > 1);
+      const existingDurable = (Array.isArray(target.images) ? target.images : []).filter(u => isDurableClinicalImageUrl(u));
       const combinedRaw = filesArray.length > 1 
         ? uploadedUrls 
-        : [...(Array.isArray(target.images) && target.images.length > 0 ? target.images : (target.url ? [target.url] : [])), ...uploadedUrls];
+        : [...(existingDurable.length > 0 ? existingDurable : (isDurableClinicalImageUrl(target.url) ? [target.url] : [])), ...uploadedUrls];
       const combinedImages = deduplicateCarouselSlides(combinedRaw);
       const cleanBase64s = deduplicateCarouselSlides(rawBase64s);
 
@@ -5920,12 +5945,20 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         images: combinedImages,
         imagesData: cleanBase64s.length > 0 ? cleanBase64s : target.imagesData,
         isCarousel: combinedImages.length > 1,
+        hasCarouselSlides: combinedImages.length > 1,
         fileSize: combinedImages.length > 1 ? `${combinedImages.length} láminas HD` : target.fileSize,
         category: (combinedImages.length > 1 && target.category === 'pdf') ? 'infografia' : target.category,
-        photoDeleted: false
+        photoDeleted: false,
+        updatedAt: new Date().toISOString()
       };
 
       // 1. Update state and persistence IMMEDIATELY (<20ms)
+      setBrokenSingleImages(prev => {
+        if (!prev[resourceId]) return prev;
+        const next = { ...prev };
+        delete next[resourceId];
+        return next;
+      });
       setResources(prev => {
         const updated = prev.map(r => r.id === resourceId ? updatedPayload : r);
         persistResources(updated);
@@ -5938,17 +5971,14 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       }
 
       window.dispatchEvent(new CustomEvent('anestesiapro_new_resource_published'));
-      setToastMessage(combinedImages.length > 1 
-        ? `✅ ¡Carrusel de ${combinedImages.length} láminas subido con éxito!` 
-        : '✅ Foto subida y guardada exitosamente.');
-      setTimeout(() => setToastMessage(null), 3500);
+      setToastMessage('⏳ Guardando y respaldando en la nube...');
 
-      // 2. Transmit update to server first (fall back to client Firestore only if server didn't sync)
-      (async () => {
-        let serverCloudSynced = false;
+      // 2. Persist directly to Cloud Firestore (and Express API if available) and confirm real success
+      let cloudSaved = false;
+      if (!isStaticHostingEnvironment()) {
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 6000);
+          const timer = setTimeout(() => controller.abort(), 8000);
           const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceId)}`, {
             method: 'PUT',
             headers: {
@@ -5962,16 +5992,25 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           clearTimeout(timer);
           if (putRes.ok) {
             const putData = await putRes.json().catch(() => null);
-            serverCloudSynced = Boolean(putData?.cloudSynced);
+            cloudSaved = Boolean(putData?.cloudSynced);
           }
-        } catch (srvErr) {}
+        } catch {}
+      }
 
-        if (!serverCloudSynced) {
-          try {
-            saveCloudResource(updatedPayload);
-          } catch (e) {}
-        }
-      })();
+      if (!cloudSaved) {
+        try {
+          cloudSaved = await saveCloudResource(updatedPayload);
+        } catch {}
+      }
+
+      setToastMessage(
+        cloudSaved
+          ? (combinedImages.length > 1
+              ? `✅ ¡Carrusel de ${combinedImages.length} láminas respaldado permanentemente en la nube!`
+              : '✅ Foto guardada y respaldada permanentemente en la nube.')
+          : '⚠️ Foto guardada localmente. Toca "Sincronizar Nube" con buena conexión para respaldarla.'
+      );
+      setTimeout(() => setToastMessage(null), 5000);
     } catch (err) {
       console.error('Error uploading photo/carousel:', err);
       setToastMessage('Error al subir fotos.');
@@ -6258,7 +6297,29 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             ctx.fillStyle = '#FFFFFF';
             ctx.fillRect(0, 0, width, height);
             ctx.drawImage(img, 0, 0, width, height);
-            const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            // Iteratively fit compressed JPEG <= 290,000 chars (~215 KB) so every image persists natively in Firestore forever
+            const MAX_CLOUD_DATA_URL_CHARS = 290000;
+            let compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            const steps: Array<{ dim: number; q: number }> = [
+              { dim: 1280, q: 0.70 },
+              { dim: 1080, q: 0.64 },
+              { dim: 960, q: 0.56 },
+              { dim: 820, q: 0.48 }
+            ];
+            for (const step of steps) {
+              if (compressedDataUrl.length <= MAX_CLOUD_DATA_URL_CHARS) break;
+              const ratio = Math.min(1, step.dim / Math.max(img.width, img.height));
+              const sw = Math.max(1, Math.round(img.width * ratio));
+              const sh = Math.max(1, Math.round(img.height * ratio));
+              canvas.width = sw;
+              canvas.height = sh;
+              const sCtx = canvas.getContext('2d');
+              if (!sCtx) break;
+              sCtx.fillStyle = '#FFFFFF';
+              sCtx.fillRect(0, 0, sw, sh);
+              sCtx.drawImage(img, 0, 0, sw, sh);
+              compressedDataUrl = canvas.toDataURL('image/jpeg', step.q);
+            }
             const sizeKb = Math.round((compressedDataUrl.length * 3) / 4 / 1024);
 
             let blobResolved = false;
@@ -7158,6 +7219,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     fileName: string,
     onProgress?: (msg: string) => void
   ): Promise<string | null> => {
+    if (isStaticHostingEnvironment()) return null;
     const CHUNK_THRESHOLD = 2.5 * 1024 * 1024;
     if (file.size <= CHUNK_THRESHOLD) {
       try {
@@ -7266,11 +7328,17 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         ? parsedTags
         : ['#EducaciónContinua', '#AnestesiaPro', '#PublicacionOficial'];
 
-      // 1. SUBIDA RESILIENTE DE ARCHIVOS AL SERVIDOR (FormData <= 4.5MB o bloques /api/upload/chunk > 4.5MB)
+      // 1. Only upload non-image heavy files (PDF/video/PPTX) to Express server; images ALWAYS keep durable cloud dataUrl in Firestore
       const uploadedUrls = new Map<string, string>();
+      const IMAGE_EXTS_CHECK = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg', 'avif', 'heic', 'heif', 'tiff', 'tif'];
       for (let i = 0; i < queuedFiles.length; i++) {
         const qf = queuedFiles[i];
-        if (qf.file) {
+        const isImg = qf.type.startsWith('image/') || IMAGE_EXTS_CHECK.includes((qf.extension || '').toLowerCase());
+        const hasDurableDataUrl = Boolean(qf.dataUrl && qf.dataUrl.startsWith('data:image/'));
+        if (isImg && hasDurableDataUrl) {
+          continue; // Never replace durable Firestore image bytes with ephemeral /uploads/ disk paths!
+        }
+        if (qf.file && !isStaticHostingEnvironment()) {
           try {
             setCompressingProgress(`Subiendo al servidor (${i + 1}/${queuedFiles.length}): ${qf.name}...`);
             const srvUrl = await uploadFileResilient(qf.file, qf.name, msg => setCompressingProgress(msg));
@@ -7454,38 +7522,40 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
       for (const item of itemsToUpload) {
         let itemCloudSynced = false;
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 30000);
-          const res = await fetch('/api/education/resources', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-author-pin': '2534'
-            },
-            body: JSON.stringify({
-              resources: [item],
-              authorPin: '2534'
-            }),
-            signal: controller.signal
-          });
-          clearTimeout(timer);
+        if (!isStaticHostingEnvironment()) {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 30000);
+            const res = await fetch('/api/education/resources', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-author-pin': '2534'
+              },
+              body: JSON.stringify({
+                resources: [item],
+                authorPin: '2534'
+              }),
+              signal: controller.signal
+            });
+            clearTimeout(timer);
 
-          if (res.ok) {
-            const data = await res.json();
-            if (data.success) {
-              if (data.cloudSynced) {
-                cloudSyncSuccess = true;
-                itemCloudSynced = true;
-              }
-              if (Array.isArray(data.allResources)) {
-                serverSyncSuccess = true;
-                lastServerItems = data.allResources as EducationalResource[];
+            if (res.ok) {
+              const data = await res.json();
+              if (data.success) {
+                if (data.cloudSynced) {
+                  cloudSyncSuccess = true;
+                  itemCloudSynced = true;
+                }
+                if (Array.isArray(data.allResources)) {
+                  serverSyncSuccess = true;
+                  lastServerItems = data.allResources as EducationalResource[];
+                }
               }
             }
+          } catch (fetchErr) {
+            console.warn('[AnestesiaPro] Server publish note:', fetchErr);
           }
-        } catch (fetchErr) {
-          console.warn('[AnestesiaPro] Server publish note:', fetchErr);
         }
         if (!itemCloudSynced) {
           fallbackCloudItems.push(item);
@@ -8489,8 +8559,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                                     <ImageIcon className="w-5 h-5" />
                                   </div>
                                   <div className="min-w-0">
-                                    <span className="text-[10px] font-black uppercase tracking-wider text-cyan-300 block">
-                                      Infografía Clínica HD
+                                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 block">
+                                      {isAdmin ? 'Imagen no disponible — Súbela de nuevo' : 'Infografía Clínica HD'}
                                     </span>
                                     <p className="text-xs font-bold text-white truncate">{res.title}</p>
                                   </div>
@@ -8560,8 +8630,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                                 <ImageIcon className="w-5 h-5" />
                               </div>
                               <div className="min-w-0">
-                                <span className="text-[10px] font-black uppercase tracking-wider text-cyan-300 block">
-                                  Infografía Clínica HD
+                                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 block">
+                                  {isAdmin ? 'Falta imagen en la nube — Súbela abajo' : 'Infografía Clínica HD'}
                                 </span>
                                 <p className="text-xs font-bold text-white truncate">{res.title}</p>
                               </div>

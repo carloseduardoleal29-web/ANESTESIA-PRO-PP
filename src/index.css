@@ -25,7 +25,6 @@ html {
   width: 100%;
   max-width: 100%;
   overflow-x: clip;
-  overflow-x: hidden !important;
   touch-action: manipulation;
 }
 
@@ -87,9 +86,7 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
   overflow-x: clip;
-  overflow-x: hidden !important;
   overscroll-behavior-x: none;
-  overscroll-behavior-y: contain;
   position: relative;
   margin: 0;
   padding: 0;
@@ -105,7 +102,6 @@ body {
   width: 100%;
   max-width: 100%;
   overflow-x: clip;
-  overflow-x: hidden !important;
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;

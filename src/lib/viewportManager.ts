@@ -34,13 +34,13 @@ export function lockViewportFraming(): void {
     if (document.documentElement) {
       document.documentElement.style.width = '100%';
       document.documentElement.style.maxWidth = '100%';
-      document.documentElement.style.overflowX = 'hidden';
+      document.documentElement.style.overflowX = 'clip';
     }
 
     if (document.body) {
       document.body.style.width = '100%';
       document.body.style.maxWidth = '100%';
-      document.body.style.overflowX = 'hidden';
+      document.body.style.overflowX = 'clip';
     }
 
     // Reset any unintentional horizontal scroll drift
