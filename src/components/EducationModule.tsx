@@ -40,6 +40,7 @@ import {
   subscribeToEducationManifest,
   fetchCloudResourceById,
   loadCarouselSlides,
+  deleteResourceSubcollections,
   type EducationManifest
 } from '../lib/cloudEducationService';
 import { forceAppUpdate, isStaticHostingEnvironment } from '../registerServiceWorker';
@@ -5058,6 +5059,17 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     return null;
   });
 
+  const CORE_INTERACTIVE_PROTOCOL_IDS = React.useMemo(() => new Set<string>([
+    'res-bloqueo-peng-cadera-2026',
+    'res-preeclampsia-eclampsia-enfoque-anestesiologico',
+    'res-protocolo-emotive-hemorragia-posparto-2026',
+    'res-enfoque-vortex-via-aerea-dificil',
+    'res-orexina-interruptor-despertar-2026',
+    'res-guia-eras-cesarea-2025',
+    'res-fona-cricotiroidotomia',
+    'res-aminofilina-teofilina-cppd'
+  ]), []);
+
   useEffect(() => {
     if (initialResourceId) {
       const q = initialResourceId.toLowerCase().trim();
@@ -5067,15 +5079,15 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         r.id.toLowerCase().includes(q) ||
         r.title.toLowerCase().includes(q)
       );
-      if (found) {
+      if (found && selectedResource?.id !== found.id) {
         openResourceModal(found);
       }
     }
-  }, [initialResourceId, resources]);
+  }, [initialResourceId, resources, selectedResource?.id]);
 
   // Auto-sync open modal with fresh resources if richer data (e.g. 9-slide carousel) is loaded
   useEffect(() => {
-    if (selectedResource && selectedResource.id) {
+    if (selectedResource && selectedResource.id && !CORE_INTERACTIVE_PROTOCOL_IDS.has(selectedResource.id)) {
       const updated = resources.find(r => r.id === selectedResource.id);
       if (updated) {
         const currentCount = selectedResource.images?.length || 0;
@@ -5085,15 +5097,18 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         }
       }
     }
-  }, [resources, selectedResource?.id]);
+  }, [resources, selectedResource?.id, CORE_INTERACTIVE_PROTOCOL_IDS]);
 
   const [videoPlaybackError, setVideoPlaybackError] = useState<boolean>(false);
 
   const openResourceModal = (res: EducationalResource) => {
+    const isCoreInteractive = Boolean(res && CORE_INTERACTIVE_PROTOCOL_IDS.has(res.id));
     let target = res;
-    const fresh = resources.find(r => r.id === res.id);
-    if (fresh && (fresh.images?.length || 0) > (target.images?.length || 0)) {
-      target = fresh;
+    if (!isCoreInteractive) {
+      const fresh = resources.find(r => r.id === res.id);
+      if (fresh && (fresh.images?.length || 0) > (target.images?.length || 0)) {
+        target = fresh;
+      }
     }
     setVideoPlaybackError(false);
     setSelectedResource(target);
@@ -5102,21 +5117,23 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         if (updatedStats) updateStatsSafely(updatedStats);
       }).catch(() => {});
 
-      ensureResourceMediaLoaded(target).then(hydrated => {
-        if (
-          hydrated &&
-          (hydrated.fileDataUrl !== target.fileDataUrl ||
-            hydrated.url !== target.url ||
-            (hydrated.images?.length || 0) > (target.images?.length || 0))
-        ) {
-          setSelectedResource(prev => (prev && prev.id === hydrated.id ? hydrated : prev));
-          setResources(prev => {
-            const updated = prev.map(r => (r.id === hydrated.id ? hydrated : r));
-            persistResources(updated);
-            return updated;
-          });
-        }
-      }).catch(() => {});
+      if (!isCoreInteractive) {
+        ensureResourceMediaLoaded(target).then(hydrated => {
+          if (
+            hydrated &&
+            (hydrated.fileDataUrl !== target.fileDataUrl ||
+              hydrated.url !== target.url ||
+              (hydrated.images?.length || 0) > (target.images?.length || 0))
+          ) {
+            setSelectedResource(prev => (prev && prev.id === hydrated.id ? hydrated : prev));
+            setResources(prev => {
+              const updated = prev.map(r => (r.id === hydrated.id ? hydrated : r));
+              persistResources(updated);
+              return updated;
+            });
+          }
+        }).catch(() => {});
+      }
     }
   };
 
@@ -5549,7 +5566,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
   // Gentle background auto-hydration queue strictly for cards declaring Firestore subcollection media or ephemeral URLs
   React.useEffect(() => {
     const candidates = resources.filter((res) => {
-      if (!res || !res.id || res.photoDeleted) return false;
+      if (!res || !res.id || res.photoDeleted || CORE_INTERACTIVE_PROTOCOL_IDS.has(res.id)) return false;
       if (attemptedCardHydrationsRef.current.has(res.id)) return false;
       const hasAnyImages = Array.isArray(res.images) && res.images.length > 0;
       const hasDurableImage = Boolean(
@@ -5565,7 +5582,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           (Array.isArray(res.images) && res.images.some(u => isEphemeralUploadUrl(u)))
         )
       );
-      const needsSlides = Boolean((res.hasCarouselSlides || res.isCarousel || res.id === 'res-1790795638296-mrl43') && (!hasAnyImages || hasEphemeralOnly));
+      const needsSlides = Boolean(res.isCarousel && res.hasCarouselSlides && (!hasAnyImages || hasEphemeralOnly));
       const needsChunks = Boolean(res.hasMediaChunks && !res.fileDataUrl?.startsWith('data:image/'));
       return needsSlides || needsChunks || hasEphemeralOnly;
     });
@@ -5803,12 +5820,12 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         cloudImageData: primaryBase64 || (primaryUrl.startsWith('data:image/') ? primaryUrl : ''),
         images: hasImages ? cleanImageUrls : [],
         imagesData: cleanBase64List.length > 0 ? cleanBase64List : (hasImages ? cleanImageUrls.filter(u => typeof u === 'string' && u.startsWith('data:')) : []),
-        imageCaptions: isMultiSlide ? cleanCaptions : undefined,
+        imageCaptions: isMultiSlide ? cleanCaptions : [],
         isCarousel: isMultiSlide,
         hasCarouselSlides: isMultiSlide,
         carouselSlidesCount: isMultiSlide ? cleanImageUrls.length : 0,
         replaceImages: true,
-        fileSize: isMultiSlide ? `${cleanImageUrls.length} láminas HD` : resourceToEdit.fileSize,
+        fileSize: isMultiSlide ? `${cleanImageUrls.length} láminas HD` : (hasImages ? '1 lámina HD' : resourceToEdit.fileSize),
         category: (isMultiSlide && resourceToEdit.category === 'pdf') ? 'infografia' : resourceToEdit.category,
         photoDeleted: (() => {
           if (hasImages) return false;
@@ -5885,6 +5902,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           } catch (cloudErr) {
             console.warn('[AnestesiaPro Cloud] Background Cloud Firestore note:', cloudErr);
           }
+        }
+        if (!isMultiSlide) {
+          deleteResourceSubcollections(resourceToEdit.id, { keepSlidesCount: 0, keepChunks: false }).catch(() => {});
         }
         if (cloudOk) {
           setResources(prev => {
@@ -6027,10 +6047,12 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         cloudImageData: finalCoverDataUrl,
         images: [finalCoverDataUrl],
         imagesData: finalCoverDataUrl.startsWith('data:image/') ? [finalCoverDataUrl] : [],
-        imageCaptions: undefined,
+        imageCaptions: [],
         isCarousel: false,
         hasCarouselSlides: false,
         carouselSlidesCount: 0,
+        hasMediaChunks: false,
+        fileSize: '1 lámina HD',
         replaceImages: true,
         photoDeleted: false,
         updatedAt: new Date().toISOString()
@@ -6085,6 +6107,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           try {
             cloudSaved = await saveCloudResource(updatedPayload, true);
           } catch {}
+        } else if (target.isCarousel || (target as any).hasCarouselSlides) {
+          deleteResourceSubcollections(resourceId, { keepSlidesCount: 0, keepChunks: false }).catch(() => {});
         }
 
         setResources(prev => {
@@ -6172,16 +6196,35 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         return;
       }
 
-      const existingDurable = (Array.isArray(target.images) ? target.images : []).filter(u => isDurableClinicalImageUrl(u));
-      const existingDurableData = (Array.isArray(target.imagesData) ? target.imagesData : []).filter(u => typeof u === 'string' && u.startsWith('data:image/'));
-      const combinedRaw = filesArray.length > 1 
-        ? uploadedUrls 
-        : [...(existingDurable.length > 0 ? existingDurable : (isDurableClinicalImageUrl(target.url) ? [target.url] : [])), ...uploadedUrls];
+      const canAppendExisting = !target.photoDeleted && !brokenSingleImages[resourceId];
+      const existingDurable = canAppendExisting
+        ? (Array.isArray(target.images) ? target.images : []).filter(u => isDurableClinicalImageUrl(u))
+        : [];
+      const existingDurableData = canAppendExisting
+        ? (Array.isArray(target.imagesData) ? target.imagesData : []).filter(u => typeof u === 'string' && u.startsWith('data:image/'))
+        : [];
+      const existingSingleBase = existingDurable.length > 0
+        ? existingDurable
+        : (canAppendExisting && isDurableClinicalImageUrl(target.url) ? [target.url] : []);
+
+      // If uploading multiple slides OR there is no valid existing cover, replace cleanly with the newly uploaded photo(s).
+      // Otherwise keep arrays strictly aligned so the new photo never gets overwritten by stale cloudImageData.
+      const shouldReplaceAll = filesArray.length > 1 || existingSingleBase.length === 0;
+      const combinedRaw = shouldReplaceAll
+        ? uploadedUrls
+        : [...existingSingleBase, ...uploadedUrls];
       const combinedImages = deduplicateCarouselSlides(combinedRaw);
-      const combinedBase64Raw = filesArray.length > 1
+      const combinedBase64Raw = shouldReplaceAll
         ? rawBase64s
-        : [...existingDurableData, ...rawBase64s];
+        : (existingDurableData.length === existingSingleBase.length
+            ? [...existingDurableData, ...rawBase64s]
+            : rawBase64s);
       const cleanBase64s = deduplicateCarouselSlides(combinedBase64Raw);
+      const alignedPrimaryCover = shouldReplaceAll
+        ? (cleanBase64s[0] || combinedImages[0] || uploadedUrls[0])
+        : (existingDurableData.length === existingSingleBase.length
+            ? (cleanBase64s[0] || combinedImages[0] || '')
+            : (combinedImages[0] || ''));
 
       const existingExternalArticleUrl = target.externalUrl || (
         target.url && /^https?:\/\//i.test(target.url) && !isRenderableImageUrl(target.url)
@@ -6196,15 +6239,16 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         ...target,
         externalUrl: existingExternalArticleUrl,
         url: existingExternalArticleUrl || combinedImages[0] || uploadedUrls[0],
-        fileDataUrl: preservedPdfDataUrl || cleanBase64s[0] || target.fileDataUrl,
-        cloudImageData: cleanBase64s[0] || combinedImages[0] || uploadedUrls[0],
+        fileDataUrl: preservedPdfDataUrl || alignedPrimaryCover || '',
+        cloudImageData: alignedPrimaryCover || '',
         images: combinedImages,
-        imagesData: cleanBase64s.length > 0 ? cleanBase64s : target.imagesData,
+        imagesData: cleanBase64s.length === combinedImages.length ? cleanBase64s : [],
+        imageCaptions: combinedImages.length > 1 ? target.imageCaptions : [],
         isCarousel: combinedImages.length > 1,
         hasCarouselSlides: combinedImages.length > 1,
         carouselSlidesCount: combinedImages.length > 1 ? combinedImages.length : 0,
         replaceImages: true,
-        fileSize: combinedImages.length > 1 ? `${combinedImages.length} láminas HD` : target.fileSize,
+        fileSize: combinedImages.length > 1 ? `${combinedImages.length} láminas HD` : '1 lámina HD',
         category: (combinedImages.length > 1 && target.category === 'pdf') ? 'infografia' : target.category,
         photoDeleted: false,
         updatedAt: new Date().toISOString()
@@ -10490,17 +10534,8 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                     </div>
                   )}
                 </div>
-              ) : (selectedResource.isCarousel || (selectedResource.images && selectedResource.images.length > 1)) ? (
-                /* 2. CAROUSEL / ALBUM VIEWER */
-                <div className="space-y-4">
-                  <InstagramCarouselViewer
-                    resource={selectedResource}
-                    onDownload={handleDownload}
-                    isAdmin={isAdmin}
-                    onTriggerPush={handleSendResourcePush}
-                  />
-                </div>
               ) : selectedResource.id === 'res-bloqueo-peng-cadera-2026' ? (
+                /* 2. INTERACTIVE CORE PROTOCOLS (ALWAYS TAKE PRECEDENCE OVER CAROUSEL/IMAGE VIEWER) */
                 <div className="space-y-4">
                   <PengBlockVisualizer
                     onDownload={() => downloadOriginalPengImage()}
@@ -10508,7 +10543,6 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                   />
                 </div>
               ) : selectedResource.id === 'res-preeclampsia-eclampsia-enfoque-anestesiologico' ? (
-                /* 3. INTERACTIVE CORE PROTOCOLS */
                 <div className="space-y-4">
                   <PreeclampsiaProtocolVisualizer onDownload={() => handleDownload(selectedResource)} />
                 </div>
@@ -10553,6 +10587,16 @@ ${selectedResource.description ? `\n⚡ *Resumen clínico:*\n${selectedResource.
                       </button>
                     </div>
                   </div>
+                </div>
+              ) : (selectedResource.isCarousel || (selectedResource.images && selectedResource.images.length > 1)) ? (
+                /* 3. CAROUSEL / ALBUM VIEWER */
+                <div className="space-y-4">
+                  <InstagramCarouselViewer
+                    resource={selectedResource}
+                    onDownload={handleDownload}
+                    isAdmin={isAdmin}
+                    onTriggerPush={handleSendResourcePush}
+                  />
                 </div>
               ) : (selectedResource.category === 'infografia' ||
                 selectedResource.category === 'foto' ||

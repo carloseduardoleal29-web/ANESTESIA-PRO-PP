@@ -756,8 +756,9 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
           ? serverCaptions
           : (serverCaptions.length >= existingCaptions.length ? serverCaptions : existingCaptions);
 
-        const resolvedCloudImageData = item.cloudImageData || existing.cloudImageData || '';
-        const resolvedFileDataUrl = item.fileDataUrl || existing.fileDataUrl || '';
+        const serverReplacedPhoto = Boolean(serverHasTimestamp && (item.replaceImages || (item.url && existing.url && item.url !== existing.url)));
+        const resolvedCloudImageData = item.cloudImageData || (serverReplacedPhoto ? '' : (existing.cloudImageData || ''));
+        const resolvedFileDataUrl = item.fileDataUrl || (serverReplacedPhoto ? '' : (existing.fileDataUrl || ''));
 
         const serverHasDurableUrl = Boolean(item.url && !isEphemeralUploadUrl(item.url));
         const existingHasDurableUrl = Boolean(existing.url && !isEphemeralUploadUrl(existing.url));
@@ -848,7 +849,8 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
 
         // If local is strictly newer (edited on this device just now):
         if (localIsNewer) {
-          const resolvedCloudImageData = item.cloudImageData || existing.cloudImageData || '';
+          const localReplacedPhoto = Boolean(item.replaceImages || (item.url && existing.url && item.url !== existing.url));
+          const resolvedCloudImageData = item.cloudImageData || (localReplacedPhoto ? '' : (existing.cloudImageData || ''));
           const localHasExplicitImages = Array.isArray(item.images);
           const resolvedImages = localHasExplicitImages ? localImages : existingImages;
           const resolvedImagesData = Array.isArray(item.imagesData) && item.imagesData.length > 0
@@ -880,14 +882,15 @@ export function mergeResources(builtin: any[], local: any[], server: any[], remo
           const resolvedCaptions = (serverIsNewer && existing.isCarousel === false)
             ? []
             : (existingCaptions.length >= localCaptions.length ? existingCaptions : localCaptions);
-          const resolvedCloudImageData = existing.cloudImageData || item.cloudImageData || '';
+          const serverReplacedPhoto = Boolean(serverIsNewer && (existing.replaceImages || (existing.url && item.url && existing.url !== item.url)));
+          const resolvedCloudImageData = existing.cloudImageData || (serverReplacedPhoto ? '' : (item.cloudImageData || ''));
           const resolvedImagesData = (Array.isArray(existing.imagesData) && existing.imagesData.length > 0)
             ? existing.imagesData
-            : ((serverIsNewer && existing.isCarousel === false && existing.cloudImageData)
+            : ((serverIsNewer && (existing.isCarousel === false || serverReplacedPhoto))
                 ? []
                 : ((Array.isArray(item.imagesData) && item.imagesData.length > 0) ? item.imagesData : []));
 
-          const resolvedFileDataUrl = existing.fileDataUrl || item.fileDataUrl || '';
+          const resolvedFileDataUrl = existing.fileDataUrl || (serverReplacedPhoto ? '' : (item.fileDataUrl || ''));
           const resolvedUrl = existing.url || item.url || (resolvedCloudImageData || (resolvedImages.length > 0 ? resolvedImages[0] : (resolvedImagesData.length > 0 ? resolvedImagesData[0] : '')));
 
           map.set(item.id, {
@@ -974,8 +977,7 @@ export async function ensureResourceMediaLoaded(resource: any): Promise<any> {
     (
       resource.hasCarouselSlides ||
       resource.isCarousel ||
-      (Array.isArray(resource.images) && resource.images.length > 0) ||
-      (!diskFileExists && !hasInlineData && (!resource.url || isUploadsUrl) && resource.category === 'infografia')
+      (Array.isArray(resource.images) && resource.images.length > 1)
     ) &&
     (!Array.isArray(resource.images) || resource.images.length === 0 || (isFirstSlideUploads && !diskFileExists) || isFirstSlideEphemeral)
   );
@@ -1217,11 +1219,15 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
             const winner = incomingIsNewer ? sanitized : existing;
             const fallback = incomingIsNewer ? existing : sanitized;
 
+            const winnerReplacedPhoto = Boolean(incomingIsNewer && (sanitized.replaceImages || (sanitized.url && existing.url && sanitized.url !== existing.url)));
             const preferredImages = incomingIsNewer
               ? (sanitizedDurable.length > 0 ? sanitizedDurable : (sanitizedImages.length > 0 ? sanitizedImages : (sanitized.cloudImageData && !sanitized.isCarousel ? [] : resolvedImages)))
               : resolvedImages;
 
-            const resolvedCloudImageData = winner.cloudImageData || fallback.cloudImageData || '';
+            const resolvedCloudImageData = winner.cloudImageData || (winnerReplacedPhoto ? '' : (fallback.cloudImageData || ''));
+            const winnerCaptions = (incomingIsNewer && sanitized.isCarousel === false)
+              ? []
+              : resolvedCaptions;
 
             const resolvedUrl = incomingIsNewer
               ? (isDurableClinicalImageUrl(sanitized.url) ? sanitized.url
@@ -1242,13 +1248,13 @@ export async function fetchServerResources(forceCloud = false): Promise<{ resour
               ...winner,
               url: resolvedUrl,
               images: preferredImages,
-              imagesData: (winner.imagesData && winner.imagesData.length > 0) ? winner.imagesData : (winner.isCarousel === false && winner.cloudImageData ? [] : fallback.imagesData),
-              imageCaptions: resolvedCaptions.length > 0 ? resolvedCaptions : undefined,
+              imagesData: (winner.imagesData && winner.imagesData.length > 0) ? winner.imagesData : (winner.isCarousel === false && (winner.cloudImageData || winnerReplacedPhoto) ? [] : fallback.imagesData),
+              imageCaptions: winnerCaptions.length > 0 ? winnerCaptions : undefined,
               isCarousel: Boolean(preferredImages.length > 1 || (incomingIsNewer ? sanitized.isCarousel : (sanitized.isCarousel || existing.isCarousel))),
               hasCarouselSlides: incomingIsNewer
                 ? Boolean(sanitized.hasCarouselSlides || preferredImages.length > 1)
                 : Boolean(sanitized.hasCarouselSlides || existing.hasCarouselSlides || preferredImages.length > 1),
-              fileDataUrl: winner.fileDataUrl || fallback.fileDataUrl,
+              fileDataUrl: winner.fileDataUrl || (winnerReplacedPhoto ? '' : fallback.fileDataUrl),
               ...(resolvedCloudImageData ? { cloudImageData: resolvedCloudImageData } : {}),
               photoDeleted: false
             });

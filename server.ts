@@ -1358,10 +1358,11 @@ async function startServer() {
                     ? (incomingImages.length > 0 ? incomingImages : (item.cloudImageData && !item.isCarousel ? [] : existingImages))
                     : (incomingImages.length >= existingImages.length && incomingImages.length > 0 ? incomingImages : existingImages));
 
+              const incomingReplacedPhoto = Boolean(incomingIsNewer && (item.replaceImages || (item.url && existing.url && item.url !== existing.url)));
               const resolvedCloudImageData = item.photoDeleted
                 ? ""
                 : (incomingIsNewer
-                    ? (item.cloudImageData || existing.cloudImageData || "")
+                    ? (item.cloudImageData || (incomingReplacedPhoto ? "" : (existing.cloudImageData || "")))
                     : (existing.cloudImageData || item.cloudImageData || ""));
 
               map.set(item.id, {
@@ -2066,9 +2067,19 @@ async function startServer() {
         existingResources[idx] = {
           ...existingItem,
           ...mergedUpdate,
-          cloudImageData: updates.photoDeleted ? "" : (mergedUpdate.cloudImageData || existingItem.cloudImageData || ""),
+          cloudImageData: updates.photoDeleted
+            ? ""
+            : (updates.replaceImages ? (mergedUpdate.cloudImageData || "") : (mergedUpdate.cloudImageData || existingItem.cloudImageData || "")),
           images: updates.photoDeleted ? [] : resolvedImages,
           imagesData: [],
+          imageCaptions: updates.photoDeleted
+            ? []
+            : (Array.isArray(updates.imageCaptions)
+                ? updates.imageCaptions
+                : (updates.replaceImages && !isCarousel ? [] : existingItem.imageCaptions)),
+          fileSize: (updates.replaceImages && !isCarousel && typeof existingItem.fileSize === "string" && /láminas/i.test(existingItem.fileSize))
+            ? "1 lámina HD"
+            : (mergedUpdate.fileSize || existingItem.fileSize),
           isCarousel: updates.photoDeleted
             ? false
             : (updates.replaceImages ? Boolean(mergedUpdate.isCarousel || resolvedImages.length > 1) : Boolean(mergedUpdate.isCarousel || existingItem.isCarousel || resolvedImages.length > 1))

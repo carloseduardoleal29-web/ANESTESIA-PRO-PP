@@ -1,7 +1,7 @@
 {
-  "visits": 2350,
-  "uniqueDevices": 236,
-  "appInstalls": 214,
+  "visits": 2527,
+  "uniqueDevices": 240,
+  "appInstalls": 215,
   "totalDownloads": 1362,
   "itemDownloads": {
     "res-modulo-preanestesia-consultado": 164,
@@ -99,14 +99,14 @@
     "res-1797337452798-reha9": 0
   },
   "moduleVisits": {
-    "inicio": 161809,
+    "inicio": 161845,
     "preanestesia": 46307,
     "viaAerea": 53676,
     "escalas": 29484,
     "indiceShock": 40068,
     "calculadora": 34965,
     "vademecum": 26082,
-    "educacion": 60484,
+    "educacion": 60485,
     "calculadoras_avanzadas": 33075,
     "simulador": 26460,
     "crisis": 31185,
@@ -116,19 +116,19 @@
   },
   "devices": {
     "Smartphone (Móvil) 📱": 1,
-    "Computadora PC (Windows) 💻": 52,
+    "Computadora PC (Windows) 💻": 62,
     "Tablet / iPad 📲": 1,
     "Tablet 📲": 12,
     "iPhone (Apple) 📱": 1,
-    "Computadora / PC 💻": 170,
+    "Computadora / PC 💻": 220,
     "Smartphone Android 📱": 8
   },
   "locations": {
-    "🇻🇪 Venezuela": 54,
+    "🇻🇪 Venezuela": 64,
     "🇦🇷 Argentina": 13,
     "🇲🇽 México": 41,
     "🇪🇸 España": 23,
-    "🇺🇸 Estados Unidos": 36,
+    "🇺🇸 Estados Unidos": 86,
     "🇨🇴 Colombia": 47,
     "🇻🇪 Venezuela / Latinoamérica": 1
   },
