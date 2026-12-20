@@ -7,7 +7,8 @@ import {
   Activity, 
   Calculator, 
   BookOpen, 
-  GraduationCap 
+  GraduationCap,
+  HeartHandshake
 } from 'lucide-react';
 import { TabType } from '../types';
 import { useTranslation } from '../lib/i18nService';
@@ -101,6 +102,17 @@ export const Navbar: React.FC<NavbarProps> = ({
       inactiveStyle: 'bg-[#2b1f06] hover:bg-[#423009] text-amber-200 border border-amber-500/40',
       activeGradient: 'bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-black shadow-lg shadow-amber-500/30 ring-2 ring-amber-300',
       iconColor: 'text-amber-300'
+    },
+    {
+      id: 'preeclampsia',
+      label: 'Preeclampsia',
+      fullLabel: 'Protocolo Obstétrico & Preeclampsia (MgSO4)',
+      icon: HeartHandshake,
+      badge: 'MgSO4',
+      badgeColor: 'bg-rose-400 text-slate-950 font-black shadow-sm',
+      inactiveStyle: 'bg-[#360d20] hover:bg-[#521431] text-rose-200 border border-rose-500/40',
+      activeGradient: 'bg-gradient-to-r from-rose-500 via-pink-600 to-indigo-600 text-white font-black shadow-lg shadow-rose-500/30 ring-2 ring-rose-300',
+      iconColor: 'text-rose-300'
     },
     {
       id: 'vademecum',

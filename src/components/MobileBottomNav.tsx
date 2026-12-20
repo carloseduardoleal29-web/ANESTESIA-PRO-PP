@@ -18,7 +18,8 @@ import {
   User,
   Crown,
   Sparkles,
-  Download
+  Download,
+  HeartHandshake
 } from 'lucide-react';
 import { TabType } from '../types';
 import { SUPPORTED_LANGUAGES, useTranslation } from '../lib/i18nService';
@@ -42,7 +43,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   const { lang, setLanguage, t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const isMoreActive = ['escalas', 'indiceShock', 'vademecum', 'educacion'].includes(activeTab);
+  const isMoreActive = ['escalas', 'indiceShock', 'preeclampsia', 'vademecum', 'educacion'].includes(activeTab);
 
   const primaryTabs: Array<{
     id: TabType;
@@ -77,6 +78,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       icon: Activity,
       accent: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
       badge: '1:1:1'
+    },
+    {
+      id: 'preeclampsia',
+      label: 'Preeclampsia (MgSO₄)',
+      desc: 'Protocolo obstétrico, calculadora y Atlas HD',
+      icon: HeartHandshake,
+      accent: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+      badge: 'ACOG'
     },
     {
       id: 'vademecum',

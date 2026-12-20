@@ -1,4 +1,4 @@
-export type TabType = 'inicio' | 'preanestesia' | 'viaAerea' | 'escalas' | 'calculadora' | 'vademecum' | 'educacion' | 'indiceShock';
+export type TabType = 'inicio' | 'preanestesia' | 'viaAerea' | 'escalas' | 'calculadora' | 'vademecum' | 'educacion' | 'indiceShock' | 'preeclampsia';
 
 export interface EducationalResource {
   id: string;

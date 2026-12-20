@@ -60,7 +60,7 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     getGlobalStats().then((stats) => {
       const itemD = stats.itemDownloads || {};
       const downloadMap: Record<string, { title: string; category: string; tab?: TabType; educationId?: string }> = {
-        'res-preeclampsia-eclampsia-enfoque-anestesiologico': { title: 'Guía & Atlas Preeclampsia 2026', category: 'PDF Guía', tab: 'educacion', educationId: 'res-preeclampsia-eclampsia-enfoque-anestesiologico' },
+        'res-preeclampsia-eclampsia-enfoque-anestesiologico': { title: 'Guía & Atlas Preeclampsia 2026', category: 'Módulo Clínico', tab: 'preeclampsia' },
         'res-guia-eras-cesarea-2025': { title: 'Guía ERAS Cesárea 2025', category: 'PDF Oficial', tab: 'educacion', educationId: 'res-guia-eras-cesarea-2025' },
         'res-modulo-preanestesia-consultado': { title: 'Evaluación Preanestésica Oficial', category: 'Formulario', tab: 'preanestesia' },
         'res-protocolo-emotive-hemorragia-posparto-2026': { title: 'Protocolo E-MOTIVE (HPP)', category: 'PDF Guía', tab: 'educacion', educationId: 'res-protocolo-emotive-hemorragia-posparto-2026' },
@@ -118,6 +118,11 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
   ];
 
   const handleNovedadClick = (item: { id: string; type: string }) => {
+    if (item.id === 'res-preeclampsia-eclampsia-enfoque-anestesiologico' || item.id === 'preeclampsia') {
+      setActiveTab('preeclampsia');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (item.type === 'tab') {
       setActiveTab(item.id as TabType);
     } else {
@@ -289,10 +294,8 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
     } else if (card.customAction === 'preanestesia_elite') {
       window.dispatchEvent(new CustomEvent('anestesiapro_open_preanestesia_elite'));
     } else if (card.customAction === 'preeclampsia') {
-      if (onSelectEducationResource) {
-        onSelectEducationResource('res-preeclampsia-eclampsia-enfoque-anestesiologico');
-      }
-      setActiveTab('educacion');
+      setActiveTab('preeclampsia');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (card.tabId) {
       setActiveTab(card.tabId as TabType);
     }
@@ -571,7 +574,10 @@ export const HomeModule: React.FC<HomeModuleProps> = ({ setActiveTab, onSelectEd
                   <button
                     key={item.id}
                     onClick={() => {
-                      if (item.educationId && onSelectEducationResource) {
+                      if (item.tab === 'preeclampsia' || item.id === 'res-preeclampsia-eclampsia-enfoque-anestesiologico') {
+                        setActiveTab('preeclampsia');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      } else if (item.educationId && onSelectEducationResource) {
                         onSelectEducationResource(item.educationId);
                         setActiveTab('educacion');
                       } else if (item.tab) {

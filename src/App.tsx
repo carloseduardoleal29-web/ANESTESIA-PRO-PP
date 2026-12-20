@@ -10,6 +10,7 @@ import { CalculatorModule } from './components/CalculatorModule';
 import { VademecumModule } from './components/VademecumModule';
 import { EducationModule } from './components/EducationModule';
 import { ShockIndexModule } from './components/ShockIndexModule';
+import { PreeclampsiaModule } from './components/PreeclampsiaModule';
 import { OfflineIndicator } from './components/OfflinePWAControls';
 import { GlobalNotificationBanner } from './components/GlobalNotificationBanner';
 import { ViewportFramingAssistant } from './components/ViewportFramingAssistant';
@@ -301,9 +302,14 @@ export default function App() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const recurso = params.get('recurso');
-      if (recurso) return 'educacion';
+      if (recurso) {
+        if (recurso === 'preeclampsia' || recurso.toLowerCase().includes('preeclampsia')) {
+          return 'preeclampsia';
+        }
+        return 'educacion';
+      }
       const tab = params.get('tab') as TabType;
-      if (tab && ['inicio', 'preanestesia', 'viaAerea', 'escalas', 'calculadora', 'vademecum', 'educacion', 'indiceShock'].includes(tab)) {
+      if (tab && ['inicio', 'preanestesia', 'viaAerea', 'escalas', 'calculadora', 'vademecum', 'educacion', 'indiceShock', 'preeclampsia'].includes(tab)) {
         return tab;
       }
     }
@@ -315,8 +321,8 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const recurso = params.get('recurso');
       if (recurso) {
-        if (recurso === 'preeclampsia' || recurso.includes('preeclampsia')) {
-          return 'res-preeclampsia-eclampsia-enfoque-anestesiologico';
+        if (recurso === 'preeclampsia' || recurso.toLowerCase().includes('preeclampsia')) {
+          return null;
         }
         if (recurso === 'emotive' || recurso.includes('emotive')) {
           return 'res-protocolo-emotive-hemorragia-posparto-2026';
@@ -324,7 +330,22 @@ export default function App() {
         return recurso;
       }
     }
+    return null;
   });
+
+  const isPreeclampsiaRouteId = (id?: string | null) =>
+    Boolean(id && (id === 'preeclampsia' || id === 'res-preeclampsia-eclampsia-enfoque-anestesiologico' || id.toLowerCase().includes('preeclampsia')));
+
+  const handleOpenResourceOrModule = (id: string) => {
+    if (isPreeclampsiaRouteId(id)) {
+      setSelectedEducationId(null);
+      setActiveTab('preeclampsia');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setSelectedEducationId(id);
+    setActiveTab('educacion');
+  };
 
   // Sync global visit & auto-restore/sync any locally saved doctor registration on initial startup
   useEffect(() => {
@@ -464,10 +485,7 @@ export default function App() {
       {/* Top Header */}
       <Header 
         setActiveTab={setActiveTab} 
-        onSelectEducationResource={(id) => {
-          setSelectedEducationId(id);
-          setActiveTab('educacion');
-        }} 
+        onSelectEducationResource={handleOpenResourceOrModule} 
       />
 
       <AnimatedBanner onOpenDeveloperModal={() => setShowDeveloperModal(true)} />
@@ -508,10 +526,7 @@ export default function App() {
 
       {/* Global Clinical Update & Notification Banner */}
       <GlobalNotificationBanner
-        onOpenResource={(resId) => {
-          setSelectedEducationId(resId);
-          setActiveTab('educacion');
-        }}
+        onOpenResource={handleOpenResourceOrModule}
         onNavigateToEducation={() => {
           setActiveTab('educacion');
         }}
@@ -523,7 +538,7 @@ export default function App() {
           <ModuleErrorBoundary moduleName="Panel Principal">
             <HomeModule 
               setActiveTab={setActiveTab} 
-              onSelectEducationResource={(resId) => setSelectedEducationId(resId)} 
+              onSelectEducationResource={handleOpenResourceOrModule} 
             />
           </ModuleErrorBoundary>
         )}
@@ -555,6 +570,11 @@ export default function App() {
         {activeTab === 'vademecum' && (
           <ModuleErrorBoundary moduleName="Vademécum Anestésico">
             <VademecumModule />
+          </ModuleErrorBoundary>
+        )}
+        {activeTab === 'preeclampsia' && (
+          <ModuleErrorBoundary moduleName="Protocolo Obstétrico & Preeclampsia">
+            <PreeclampsiaModule onBack={() => setActiveTab('inicio')} />
           </ModuleErrorBoundary>
         )}
         {activeTab === 'educacion' && (
