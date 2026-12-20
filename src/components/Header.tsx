@@ -895,55 +895,98 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
         </div>
       )}
 
-      {/* MAIN HEADER — Native compact App Bar on mobile (< md), full header on desktop (md+) */}
-      <header className="sticky top-0 z-30 md:static bg-gradient-to-r from-slate-950/95 via-blue-950/95 to-slate-950/95 md:from-blue-900 md:via-indigo-900 md:to-slate-900 backdrop-blur-xl text-white px-3 sm:px-4 py-2 md:py-3.5 md:px-6 shadow-md border-b border-cyan-500/20 md:border-indigo-800/40 w-full overflow-hidden select-none">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 md:gap-3 w-full">
-          <div 
-            onClick={handleSecretLogoClick}
-            className="flex items-center gap-2 sm:gap-3 text-left cursor-pointer select-none group/logo min-w-0"
-            title="Dr. Carlos Leal • AnestesiaPro"
-          >
-            {/* Animated Logo Container with Vital Glow Halo and Cardiac Heartbeat Pulse */}
-            <div className="relative shrink-0 flex items-center justify-center">
-              {/* Outer Vital Halo Aura */}
-              <div className="absolute -inset-0.5 md:-inset-1 bg-gradient-to-r from-cyan-400 via-sky-300 to-blue-500 rounded-2xl opacity-50 md:opacity-60 blur-[3px] md:blur-[4px] animate-vital-glow pointer-events-none" />
+      {/* MAIN HEADER — Native 2-line App Bar on mobile to prevent lock/status bar overlap, full header on desktop (md+) */}
+      <header className="sticky top-0 z-30 md:static bg-gradient-to-r from-slate-950/98 via-blue-950/98 to-slate-950/98 md:from-blue-900 md:via-indigo-900 md:to-slate-900 backdrop-blur-xl text-white px-3 sm:px-4 pt-3.5 pb-2 md:py-3.5 md:px-6 shadow-lg border-b border-cyan-500/30 md:border-indigo-800/40 w-full overflow-hidden select-none">
+        <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 md:gap-3 w-full">
+          {/* Line 1 on mobile / main row on desktop: Logo + Title + Top Action Icons */}
+          <div className="flex items-center justify-between w-full md:w-auto">
+            <div 
+              onClick={handleSecretLogoClick}
+              className="flex items-center gap-2.5 sm:gap-3 text-left cursor-pointer select-none group/logo min-w-0"
+              title="Dr. Carlos Leal • AnestesiaPro"
+            >
+              {/* Animated Logo Container with Vital Glow Halo and Cardiac Heartbeat Pulse */}
+              <div className="relative shrink-0 flex items-center justify-center">
+                {/* Outer Vital Halo Aura */}
+                <div className="absolute -inset-0.5 md:-inset-1 bg-gradient-to-r from-cyan-400 via-sky-300 to-blue-500 rounded-2xl opacity-50 md:opacity-60 blur-[3px] md:blur-[4px] animate-vital-glow pointer-events-none" />
 
-              {/* White Shield Container with Cardiac Heartbeat Animation */}
-              <div className="relative p-0.5 md:p-1 bg-white rounded-xl md:rounded-2xl shadow-lg border border-cyan-300/90 md:border-2 flex items-center justify-center overflow-hidden transition-all group-hover/logo:scale-105 animate-cardiac-logo shadow-cyan-500/40">
-                {/* Specular Sheen Beam sweeping across the shield */}
-                <div className="absolute inset-0 w-[200%] h-full bg-gradient-to-r from-transparent via-cyan-100/60 to-transparent pointer-events-none animate-specular-sweep" />
-                <img
-                  src={LOGO_SHIELD_BASE64}
-                  alt="AnestesiaPro Logo"
-                  className="w-8 h-8 md:w-12 md:h-12 object-contain rounded-lg md:rounded-xl relative z-10 transition-transform group-hover/logo:scale-102"
-                />
+                {/* White Shield Container with Cardiac Heartbeat Animation */}
+                <div className="relative p-0.5 md:p-1 bg-white rounded-xl md:rounded-2xl shadow-lg border border-cyan-300/90 md:border-2 flex items-center justify-center overflow-hidden transition-all group-hover/logo:scale-105 animate-cardiac-logo shadow-cyan-500/40">
+                  {/* Specular Sheen Beam sweeping across the shield */}
+                  <div className="absolute inset-0 w-[200%] h-full bg-gradient-to-r from-transparent via-cyan-100/60 to-transparent pointer-events-none animate-specular-sweep" />
+                  <img
+                    src={LOGO_SHIELD_BASE64}
+                    alt="AnestesiaPro Logo"
+                    className="w-8 h-8 md:w-12 md:h-12 object-contain rounded-lg md:rounded-xl relative z-10 transition-transform group-hover/logo:scale-102"
+                  />
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 md:gap-2">
+                  <h1 className="text-base sm:text-lg md:text-2xl font-extrabold tracking-tight text-white flex items-center gap-1 truncate">
+                    Anestesia<span className="text-cyan-300">Pro</span>
+                  </h1>
+                  <span className="flex bg-cyan-500/20 text-cyan-300 text-[9px] md:text-[10px] font-bold px-1.5 md:px-2 py-0.5 rounded-full border border-cyan-400/30 uppercase tracking-wider items-center gap-1 shrink-0">
+                    <span className="hidden md:flex relative h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-300"></span>
+                    </span>
+                    v2.5
+                  </span>
+                  {/* ANIMATED GOLDEN ÉLITE BADGE (desktop only to keep mobile app bar clean) */}
+                  <span className="hidden md:flex bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-amber-300 shadow-lg shadow-amber-500/30 items-center gap-1 uppercase tracking-wider animate-pulse">
+                    <Crown className="w-3 h-3 text-slate-950 fill-current" />
+                    <span className="tracking-wider">ÉLITE</span>
+                  </span>
+                </div>
+                <div className="hidden md:flex flex-wrap items-center gap-2 mt-0.5">
+                  <p className="text-xs text-blue-100 font-medium">
+                    Dr. Carlos Leal &bull; <span className="text-blue-200 font-normal">{t('headerSubtitle')}</span>
+                  </p>
+                </div>
               </div>
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 md:gap-2">
-                <h1 className="text-base md:text-2xl font-extrabold tracking-tight text-white flex items-center gap-1 truncate">
-                  Anestesia<span className="text-cyan-300">Pro</span>
-                </h1>
-                <span className="hidden sm:flex bg-cyan-500/20 text-cyan-300 text-[9px] md:text-[10px] font-bold px-1.5 md:px-2 py-0.5 rounded-full border border-cyan-400/30 uppercase tracking-wider items-center gap-1 shrink-0">
-                  <span className="hidden md:flex relative h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-300"></span>
-                  </span>
-                  v2.5
-                </span>
-                {/* ANIMATED GOLDEN ÉLITE BADGE (desktop only to keep mobile app bar clean) */}
-                <span className="hidden md:flex bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-amber-300 shadow-lg shadow-amber-500/30 items-center gap-1 uppercase tracking-wider animate-pulse">
-                  <Crown className="w-3 h-3 text-slate-950 fill-current" />
-                  <span className="tracking-wider">ÉLITE</span>
-                </span>
-              </div>
-              <div className="hidden md:flex flex-wrap items-center gap-2 mt-0.5">
-                <p className="text-xs text-blue-100 font-medium">
-                  Dr. Carlos Leal &bull; <span className="text-blue-200 font-normal">{t('headerSubtitle')}</span>
-                </p>
-              </div>
+
+            {/* Mobile Top Actions (Admin lock & Update) on Line 1 */}
+            <div className="flex md:hidden items-center gap-1.5 shrink-0">
+              {showAdminButton && (
+                <button
+                  onClick={() => {
+                    getGlobalStats().then(s => { if (s) updateStatsSafely(s); });
+                    loadAdminEvents();
+                    markAdminEventsAsSeen();
+                    setStatsPinInput('');
+                    setStatsPinError(false);
+                    setShowStatsModal(true);
+                  }}
+                  className="min-h-[34px] min-w-[34px] relative flex items-center justify-center gap-1 bg-slate-900/90 text-cyan-300 border border-cyan-400/50 text-xs font-black px-2 py-1 rounded-lg shadow-md transition-all active:scale-95"
+                  title="Panel Privado del Autor"
+                >
+                  <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  {unreadAdminCount > 0 && (
+                    <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full animate-pulse shadow-sm">
+                      {unreadAdminCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              <button
+                onClick={() => forceAppUpdate()}
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-400/40 text-xs font-bold px-2 py-1 rounded-lg shadow-md transition-all active:scale-95"
+                title={t('headerUpdate')}
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-amber-400 shrink-0 hover:rotate-180 transition-transform duration-500" />
+              </button>
             </div>
           </div>
+
+          {/* Line 2 on mobile / action toolbar on desktop: Doctor greeting ("Hola Dr. Carlos!") & secondary buttons */}
+          <div className="flex items-center justify-between md:justify-end gap-2 w-full md:w-auto border-t border-cyan-500/20 md:border-t-0 pt-1.5 md:pt-0">
+            <div className="text-[11px] text-blue-200 font-medium truncate md:hidden flex items-center gap-1">
+              <span>Dr. Carlos Leal</span>
+              <span className="text-cyan-400">•</span>
+              <span className="text-cyan-300">Anestesiología</span>
+            </div>
 
             {/* ACTION BUTTONS GROUP — Minimal native icons on mobile, full toolbar on desktop */}
             <div className="flex items-center justify-end gap-1.5 md:gap-2 shrink-0 md:flex-wrap md:w-auto max-w-full">
@@ -1116,6 +1159,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 </button>
               </div>
             </div>
+          </div>
         </div>
       </header>
 

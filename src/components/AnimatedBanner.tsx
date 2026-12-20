@@ -81,7 +81,7 @@ export const AnimatedBanner: React.FC<AnimatedBannerProps> = ({ onOpenDeveloperM
   return (
     <div 
       onClick={handleClick}
-      className="hidden md:block w-full overflow-hidden bg-gradient-to-r from-slate-950 via-[#07192f] to-slate-950 py-2 relative border-y border-cyan-500/30 shadow-xl cursor-pointer group select-none"
+      className="block w-full overflow-hidden bg-gradient-to-r from-slate-950 via-[#07192f] to-slate-950 py-1.5 sm:py-2 relative border-y border-cyan-500/35 shadow-xl cursor-pointer group select-none"
       title="Haz clic para ver el perfil oficial del desarrollador Dr. Carlos Leal"
     >
       {/* Background ambient glowing gradient effect */}
