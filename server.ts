@@ -4105,7 +4105,7 @@ async function startServer() {
         name: "Preeclampsia ACOG • AnestesiaPro",
         shortName: "Preeclampsia",
         description: "Estratificación de severidad obstétrica y protocolo Zuspan de Sulfato de Magnesio.",
-        startUrl: "/?tab=educacion&recurso=preeclampsia&subtab=calculadora&source=module_app",
+        startUrl: "/?tab=preeclampsia&subtab=calculadora&source=module_app",
         themeColor: "#e11d48",
         iconPrefix: "preeclampsia"
       },
@@ -5962,7 +5962,7 @@ ${chunk.text}
   // ==========================================
   // APP BUILD VERSION & INSTANT ROLLOUT CHECK
   // ==========================================
-  const APP_BUILD_VERSION = "2026.12.19-greeting-calc-v23";
+  const APP_BUILD_VERSION = "2026.12.20-preeclampsia-module-v24";
   app.get("/api/app-version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");

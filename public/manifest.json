@@ -76,7 +76,7 @@
       "name": "Preeclampsia & Eclampsia",
       "short_name": "Preeclampsia",
       "description": "Clasificación ACOG/FIGO y esquema Zuspan MgSO4",
-      "url": "./?tab=educacion&recurso=preeclampsia&subtab=calculadora&source=pwa_shortcut",
+      "url": "./?tab=preeclampsia&subtab=calculadora&source=pwa_shortcut",
       "icons": [
         {
           "src": "./icons/shortcut-preeclampsia-192.png",

@@ -1304,12 +1304,16 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                               onClick={() => {
                                 dismissNotification(notif.id);
                                 setShowNotifModal(false);
-                                if (notif.resourceId === 'res-indice-de-shock' || notif.title.toLowerCase().includes('shock')) {
+                                const rid = (notif.resourceId || '').toLowerCase();
+                                const ntitle = (notif.title || '').toLowerCase();
+                                if (notif.resourceId === 'res-indice-de-shock' || ntitle.includes('shock')) {
                                   setActiveTab('indiceShock');
+                                } else if (rid.includes('preeclampsia') || ntitle.includes('preeclampsia')) {
+                                  setActiveTab('preeclampsia');
+                                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                                } else if (onSelectEducationResource && notif.resourceId) {
+                                  onSelectEducationResource(notif.resourceId);
                                 } else {
-                                  if (onSelectEducationResource && notif.resourceId) {
-                                    onSelectEducationResource(notif.resourceId);
-                                  }
                                   setActiveTab('educacion');
                                 }
                               }}
@@ -1318,7 +1322,9 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                               <span>
                                 {notif.resourceId === 'res-indice-de-shock' || notif.title.toLowerCase().includes('shock')
                                   ? 'Abrir Módulo de Shock'
-                                  : 'Ver Recurso'}
+                                  : ((notif.resourceId || '').toLowerCase().includes('preeclampsia') || (notif.title || '').toLowerCase().includes('preeclampsia'))
+                                    ? 'Abrir Módulo Preeclampsia'
+                                    : 'Ver Recurso'}
                               </span>
                               <ArrowRight className="w-3.5 h-3.5" />
                             </button>

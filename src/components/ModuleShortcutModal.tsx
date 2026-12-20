@@ -98,14 +98,14 @@ export const MODULE_SHORTCUTS: ModuleShortcutItem[] = [
     shortTitle: 'Preeclampsia',
     description: 'Calculadora ACOG/FIGO 2026, esquema Zuspan MgSO4 y semáforo de plaquetas.',
     badge: 'ACOG / FIGO',
-    tab: 'educacion',
+    tab: 'preeclampsia',
     themeColor: '#e11d48',
     accentColor: '#f43f5e',
     borderClass: 'border-rose-500/50',
     bgGradient: 'from-rose-950 via-slate-900 to-rose-950',
     iconPath: '/icons/shortcut-preeclampsia-192.png',
     svgPath: '/icons/shortcut-preeclampsia.svg',
-    targetParams: 'tab=educacion&recurso=preeclampsia&subtab=calculadora'
+    targetParams: 'tab=preeclampsia&subtab=calculadora'
   },
   {
     key: 'shock',

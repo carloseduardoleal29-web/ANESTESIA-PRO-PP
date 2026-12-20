@@ -108,7 +108,9 @@ export const HomeNotificationBanner: React.FC<HomeNotificationBannerProps> = ({ 
     e.stopPropagation();
     const origin = getCanonicalAppOrigin();
     const targetResId = activeNotification.resourceId || 'res-preeclampsia-eclampsia-enfoque-anestesiologico';
-    const shareUrl = `${origin}/?tab=educacion&recurso=${encodeURIComponent(targetResId)}`;
+    const shareUrl = targetResId.toLowerCase().includes('preeclampsia')
+      ? `${origin}/?tab=preeclampsia`
+      : `${origin}/?tab=educacion&recurso=${encodeURIComponent(targetResId)}`;
     const message = `🚨 *¡NUEVO EN ANESTESIAPRO!* 🚨\n\n📌 *${activeNotification.title}*\n${activeNotification.message}\nRevisado por ${activeNotification.author || 'Dr. Carlos Leal'}.\n\n📲 *Accede directamente aquí:*\n${shareUrl}`;
     
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);

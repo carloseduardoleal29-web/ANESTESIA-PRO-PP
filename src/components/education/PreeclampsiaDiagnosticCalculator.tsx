@@ -374,7 +374,7 @@ export const PreeclampsiaDiagnosticCalculator: React.FC = () => {
   // Mensaje conciso y de alto impacto optimizado para Estados de WhatsApp y chats
   const generateCalculatorShareText = () => {
     const origin = typeof window !== 'undefined' && window.location.origin ? window.location.origin : 'https://anestesiapro.ai.studio';
-    const appUrl = `${origin}?tab=educacion&recurso=preeclampsia&subtab=calculadora`;
+    const appUrl = `${origin}?tab=preeclampsia&subtab=calculadora`;
 
     return `🩺 *CALCULADORA DE PREECLAMPSIA & ECLAMPSIA*
 _Por Dr. Carlos Leal • AnestesiaPro_
