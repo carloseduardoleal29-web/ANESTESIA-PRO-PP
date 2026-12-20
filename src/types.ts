@@ -27,6 +27,11 @@ export interface EducationalResource {
   imagesData?: string[];
   isCarousel?: boolean;
   imageCaptions?: string[];
+  cloudImageData?: string;
+  pendingUpload?: boolean;
+  hasCarouselSlides?: boolean;
+  carouselSlidesCount?: number;
+  hasMediaChunks?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

@@ -6,12 +6,10 @@ import { TabType } from '../types';
 import { ShareModal } from './ShareModal';
 import { DeveloperModal } from './DeveloperModal';
 import { CeLealStudioLogo } from './CeLealStudioLogo';
-import { EliteLabModule } from './EliteLabModule';
 import { AdminMedicosPanel } from './AdminMedicosPanel';
 import { forceAppUpdate, isStaticHostingEnvironment } from '../registerServiceWorker';
 import { reframeCurrentDevice } from '../lib/viewportManager';
 import { getStoredUserProfile, isUserRegistered, isCarlosAdminUser, persistAuthorAdminFlags, RegisteredUser } from '../lib/userRegistrationService';
-import { MODULE_SHORTCUTS } from './ModuleShortcutModal';
 import { SUPPORTED_LANGUAGES, useTranslation } from '../lib/i18nService';
 
 interface HeaderProps {
@@ -190,7 +188,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
           setIsPinAuthorized(true);
           setShowStatsModal(true);
           if (hasCalcParam) {
-            setAdminActiveTab('calculadoras');
+            setAdminActiveTab('hub');
           }
           getGlobalStats().then(s => { if (s) updateStatsSafely(s); });
           loadAdminEvents();
@@ -318,7 +316,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
   const [publishSuccess, setPublishSuccess] = useState(false);
 
   // Admin Live Activity & Notifications State (Dr. Carlos Leal Private Stream)
-  const [adminActiveTab, setAdminActiveTab] = useState<'notificaciones' | 'metricas' | 'mensajes' | 'comunicados' | 'elite' | 'traductor' | 'preanestesia' | 'calculadoras' | 'crisis' | 'accesos-moviles'>('notificaciones');
+  const [adminActiveTab, setAdminActiveTab] = useState<'hub' | 'notificaciones' | 'metricas' | 'mensajes' | 'comunicados'>('hub');
   const [adminEvents, setAdminEvents] = useState<AdminActivityEvent[]>([]);
   const [adminEventsLoading, setAdminEventsLoading] = useState(false);
   const [adminEventsFilter, setAdminEventsFilter] = useState<'all' | 'visit' | 'install' | 'explore' | 'download'>('all');
@@ -1388,8 +1386,8 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   {isPinAuthorized ? <Unlock className="w-5 h-5 text-emerald-400" /> : <Lock className="w-5 h-5 text-cyan-400" />}
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-white">Panel Privado del Dr. Carlos Leal</h3>
-                  <p className="text-xs text-cyan-300 font-medium">Contador Sincronizado de Visitas, Descargas y Alertas</p>
+                  <h3 className="text-base font-bold text-white tracking-tight">Panel de Administrador</h3>
+                  <p className="text-xs text-slate-400">Dr. Carlos Leal · Control central de AnestesiaPro</p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -1439,6 +1437,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     loadFeedback();
                     loadAdminEvents();
                     markAdminEventsAsSeen();
+                    setAdminActiveTab('hub');
                   } else {
                     setStatsPinError(true);
                   }
@@ -1468,51 +1467,19 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   {statsPinError && (
                     <p className="text-xs font-bold text-rose-400">PIN incorrecto. Acceso reservado para el administrador.</p>
                   )}
-
-                  {/* NOTA RÁPIDA DE LA PRUEBA DE ACCESOS MÓVILES */}
-                  <div className="bg-indigo-950/60 border border-indigo-500/40 rounded-xl p-3 text-left flex items-start gap-2.5">
-                    <Smartphone className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
-                    <div className="text-[11px] text-indigo-200 leading-snug">
-                      <strong className="text-white">Laboratorio de Accesos Móviles:</strong> Ingresa tu PIN de autor y presiona el botón morado abajo para abrir la vista previa móvil.
-                    </div>
-                  </div>
                 </div>
 
                 <div className="flex flex-col sm:flex-row justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowStatsModal(false)}
-                    className="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer"
+                    className="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer transition-colors"
                   >
                     Cancelar
                   </button>
                   <button
-                    type="button"
-                    onClick={() => {
-                      const cleanPin = statsPinInput.trim();
-                      if (cleanPin === '2534' || cleanPin === '2026') {
-                        setIsPinAuthorized(true);
-                        try {
-                          sessionStorage.setItem('anestesiapro_author_session', 'true');
-                          localStorage.setItem('anestesiapro_pin_authorized', 'true');
-                          localStorage.setItem('anestesiapro_is_author_admin', 'true');
-                        } catch (err) {}
-                        setShowAdminButton(true);
-                        setStatsPinError(false);
-                        setShowStatsModal(false);
-                        window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts'));
-                      } else {
-                        setStatsPinError(true);
-                      }
-                    }}
-                    className="bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-black px-4 py-2.5 rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
-                  >
-                    <Smartphone className="w-3.5 h-3.5 text-amber-300" />
-                    <span>📱 Abrir Accesos Móviles [TEST]</span>
-                  </button>
-                  <button
                     type="submit"
-                    className="bg-cyan-600 hover:bg-cyan-500 text-slate-950 text-xs font-black px-5 py-2.5 rounded-xl shadow-md transition-all cursor-pointer"
+                    className="bg-cyan-600 hover:bg-cyan-500 text-slate-950 text-xs font-black px-5 py-2.5 rounded-xl shadow-md transition-colors cursor-pointer"
                   >
                     Desbloquear Panel
                   </button>
@@ -1520,299 +1487,181 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               </form>
             ) : (
               <div className="space-y-5">
-                {/* BANNER DESTACADO #1: LABORATORIO DE ACCESOS DIRECTOS MÓVILES POR MÓDULO */}
-                <div className="bg-gradient-to-r from-indigo-950 via-purple-950 to-slate-950 border-2 border-indigo-400 rounded-3xl p-4 sm:p-5 shadow-2xl relative overflow-hidden space-y-3 ring-2 ring-indigo-500/30">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-500/20 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-10 h-10 rounded-2xl bg-indigo-500/20 border border-indigo-400 flex items-center justify-center text-xl shrink-0 animate-bounce">
-                        📱
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[10px] bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
-                            NUEVA FUNCIÓN PRIVADA • EXCLUSIVA DR. CARLOS
-                          </span>
-                          <span className="text-[10px] bg-indigo-500/40 text-indigo-200 border border-indigo-400/40 font-bold px-2 py-0.5 rounded-full">
-                            Invisible para usuarios comunes
-                          </span>
-                        </div>
-                        <h4 className="text-sm sm:text-base font-black text-white mt-1">
-                          Laboratorio de Accesos Directos Móviles por Módulo
-                        </h4>
-                      </div>
+                {/* BARRA DE NAVEGACIÓN LIMPIA (VOLVER AL PANEL / ACTUALIZAR) */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                  {adminActiveTab === 'hub' ? (
+                    <p className="text-xs text-slate-400">
+                      Selecciona una tarjeta para abrir toda la información detallada.
+                    </p>
+                  ) : (
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setAdminActiveTab('hub')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold border border-slate-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <ArrowRight className="w-3.5 h-3.5 rotate-180" />
+                        <span>Volver al panel</span>
+                      </button>
+                      <span className="text-sm font-semibold text-white whitespace-nowrap">
+                        {adminActiveTab === 'metricas' && 'Métricas y Contadores'}
+                        {adminActiveTab === 'notificaciones' && 'Notificaciones en Vivo'}
+                        {adminActiveTab === 'mensajes' && 'Sugerencias y Mensajes'}
+                        {adminActiveTab === 'comunicados' && 'Emitir Comunicado'}
+                      </span>
                     </div>
-                  </div>
+                  )}
 
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    Instala un icono independiente en la pantalla de inicio de tu celular para tu módulo preferido (<strong>Calculadoras</strong>, <strong>Vía Aérea</strong>, <strong>Preanestesia</strong>, <strong>Preeclampsia</strong>, <strong>Vademécum</strong> o <strong>Shock</strong>). Cada acceso tiene su propio icono, color oficial y entrada directa sin pasar por el menú general.
-                  </p>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <div className="text-[11px] text-indigo-300 font-medium flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                      <span>Incluye simulador de smartphone en vivo (Android/iOS) y código QR para tu cámara.</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowStatsModal(false);
-                        window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts'));
-                      }}
-                      className="w-full sm:w-auto bg-gradient-to-r from-indigo-500 via-purple-500 to-cyan-400 hover:from-indigo-400 hover:to-cyan-300 text-slate-950 font-black text-xs sm:text-sm px-5 py-3 rounded-2xl shadow-xl shadow-indigo-500/30 transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95 ring-2 ring-white/20"
-                    >
-                      <Smartphone className="w-4 h-4 text-slate-950" />
-                      <span>📲 ABRIR GENERADOR DE ACCESOS DIRECTOS MÓVILES</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* BANNER PRIVADO DE MONITOREO: PREECLAMPSIA */}
-                <div className="bg-gradient-to-r from-emerald-500/20 via-rose-500/20 to-indigo-500/20 border-2 border-emerald-500/80 rounded-2xl p-3.5 shadow-xl space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-xs font-black text-emerald-300">
-                      <Sparkles className="w-4 h-4 text-emerald-400" /> ACCESO DIRECTO • PROTOCOLO OFICIAL PUBLICADO
-                    </span>
-                    <span className="text-[10px] bg-emerald-400 text-slate-950 font-black px-2 py-0.5 rounded-full">
-                      Activo para la Comunidad
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-200 leading-snug">
-                    <strong>Preeclampsia, Eclampsia y sus Complicaciones (Enfoque para Obstetras y Anestesiólogos)</strong> está publicado y activo: con calculadora diagnóstica, atlas visual interactivo de 8 láminas y dossier académico en PDF de 5 páginas.
-                  </p>
-                  <div className="flex justify-end pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        try {
-                          localStorage.setItem('anestesiapro_admin_mode', 'true');
-                        } catch (e) {}
-                        setShowStatsModal(false);
-                        if (onSelectEducationResource) {
-                          onSelectEducationResource('res-preeclampsia-eclampsia-enfoque-anestesiologico');
-                        } else if (setActiveTab) {
-                          setActiveTab('educacion');
-                        }
-                      }}
-                      className="bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-black text-xs px-3.5 py-1.5 rounded-xl shadow-md transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-slate-950" />
-                      <span>Abrir Protocolo de Preeclampsia</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* SUB-PESTAÑAS DE NAVEGACIÓN DEL PANEL PRIVADO */}
-                <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 bg-slate-950 rounded-2xl border border-slate-800">
-                  <div className="flex items-center gap-1.5 overflow-x-auto max-w-full">
-                    {/* TAB ACCESOS MÓVILES PROMINENTE */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('accesos-moviles');
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'accesos-moviles'
-                          ? 'bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-600 text-white shadow-lg shadow-indigo-600/40 ring-2 ring-indigo-400'
-                          : 'bg-indigo-950/80 text-indigo-300 hover:text-white hover:bg-indigo-900 border border-indigo-500/50'
-                      }`}
-                      title="Laboratorio de prueba de accesos directos por módulo a la pantalla de inicio"
-                    >
-                      <Smartphone className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-                      <span>📱 Accesos Móviles</span>
-                      <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-black text-[9px]">TEST</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('notificaciones');
-                        markAdminEventsAsSeen();
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'notificaciones'
-                          ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/30 ring-1 ring-rose-400'
-                          : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                      }`}
-                    >
-                      <Radio className="w-3.5 h-3.5 animate-pulse text-white" />
-                      <span>🚨 Notificaciones en Vivo</span>
-                      {unreadAdminCount > 0 && (
-                        <span className="bg-white text-rose-600 text-[10px] font-black px-1.5 py-0.2 rounded-full">
-                          {unreadAdminCount}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('metricas');
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'metricas'
-                          ? 'bg-cyan-600 text-slate-950 shadow-lg shadow-cyan-600/30'
-                          : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                      }`}
-                    >
-                      <Activity className="w-3.5 h-3.5" />
-                      <span>📊 Métricas & Estadísticas</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowStatsModal(false);
-                        setShowAdminMedicosModal(true);
-                      }}
-                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 hover:text-white border border-emerald-500/40"
-                      title="Directorio completo de médicos registrados, cédulas y credenciales"
-                    >
-                      <Users className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>👨‍⚕️ Médicos Registrados</span>
-                      <span className="px-1.5 py-0.2 rounded bg-emerald-400 text-slate-950 font-black text-[9px]">EN VIVO</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('mensajes');
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'mensajes'
-                          ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/30'
-                          : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                      }`}
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span>💬 Sugerencias ({feedbackList.length})</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('comunicados');
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'comunicados'
-                          ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                          : 'text-slate-400 hover:text-white hover:bg-slate-900'
-                      }`}
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>📢 Emitir Comunicado</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('calculadoras');
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'calculadoras'
-                          ? 'bg-gradient-to-r from-amber-400 via-rose-500 to-cyan-400 text-slate-950 shadow-lg shadow-amber-500/30 ring-2 ring-amber-300 font-extrabold'
-                          : 'text-amber-300 hover:text-white hover:bg-amber-950/40 border border-amber-500/40 bg-amber-950/20'
-                      }`}
-                      title="Suite de Calculadoras Médicas Avanzadas Elite (TIVA / TCI, Infusiones vasoactivas, Conversor y Escalas Clínicas)"
-                    >
-                      <Calculator className="w-3.5 h-3.5 text-amber-300" />
-                      <span>🧮 Calculadoras Médicas Avanzadas</span>
-                      <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-black text-[9px]">NUEVO ELITE</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('crisis');
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'crisis'
-                          ? 'bg-gradient-to-r from-rose-600 via-amber-600 to-rose-600 text-white shadow-lg shadow-rose-600/30 ring-2 ring-rose-400 font-extrabold'
-                          : 'text-rose-400 hover:text-white hover:bg-rose-950/40 border border-rose-500/40 bg-rose-950/20'
-                      }`}
-                      title="Manual de Manejo de Crisis Intraoperatorias: Algoritmos cognitivos, checklists interactivos y dosificación de rescate por peso"
-                    >
-                      <ShieldAlert className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
-                      <span>🚨 Crisis Intraoperatorias</span>
-                      <span className="px-1.5 py-0.2 rounded bg-rose-500 text-white font-black text-[9px]">NUEVO</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('elite');
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'elite'
-                          ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 shadow-lg shadow-amber-500/30 ring-1 ring-amber-300'
-                          : 'text-amber-400 hover:text-amber-300 hover:bg-amber-950/40 border border-amber-500/30'
-                      }`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>🩺 Simulador de Casos Clínicos</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('traductor');
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'traductor'
-                          ? 'bg-gradient-to-r from-teal-500 to-cyan-500 text-slate-950 shadow-lg shadow-cyan-500/30 ring-1 ring-cyan-300'
-                          : 'text-teal-400 hover:text-teal-300 hover:bg-teal-950/40 border border-teal-500/30'
-                      }`}
-                      title="Traductor médico de alta fidelidad exclusivo en panel privado"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>🌐 Traduce y Resume con IA</span>
-                      <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-black text-[9px]">PRO</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdminActiveTab('preanestesia');
-                        syncAllInUnison();
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
-                        adminActiveTab === 'preanestesia'
-                          ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-600 text-white shadow-lg shadow-blue-500/30 ring-2 ring-cyan-300'
-                          : 'text-cyan-300 hover:text-white hover:bg-cyan-950/40 border border-cyan-500/40'
-                      }`}
-                      title="Ficha clínica preanestésica oficial con membrete y logos hospitalarios configurables y firmas digitales en PDF"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-cyan-300" />
-                      <span>📄 Preanestesia & Membretes</span>
-                      <span className="px-1.5 py-0.2 rounded bg-emerald-400 text-slate-950 font-black text-[9px]">ELITE PRO</span>
-                    </button>
-                  </div>
-
-                  {/* BOTÓN MAESTRO: SINCRONIZAR AL UNÍSONO */}
-                  <div className="flex items-center gap-2 ml-auto">
-                    <button
-                      type="button"
-                      onClick={() => syncAllInUnison()}
-                      disabled={syncingStats}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 shadow-md shadow-cyan-950/40 transition-all cursor-pointer active:scale-95 whitespace-nowrap"
-                      title="Sincroniza en el mismo instante las métricas acumuladas y los eventos de la bitácora con el servidor"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${syncingStats ? 'animate-spin' : ''}`} />
-                      <span>{syncingStats ? 'Sincronizando...' : '⚡ Sincronizar al Unísono'}</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => syncAllInUnison()}
+                    disabled={syncingStats}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 ml-auto"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingStats ? 'animate-spin' : ''}`} />
+                    <span>{syncingStats ? 'Actualizando...' : 'Actualizar'}</span>
+                  </button>
                 </div>
 
                 {unisonSyncedToast && (
-                  <div className="text-[11px] font-bold text-cyan-300 bg-cyan-950/80 border border-cyan-500/50 rounded-xl px-3 py-1.5 text-center animate-fadeIn shadow-lg">
-                    ✓ Notificaciones y Métricas sincronizadas al unísono con el servidor.
+                  <div className="text-xs font-medium text-emerald-300 bg-slate-950 border border-emerald-500/30 rounded-xl px-3.5 py-2 text-center">
+                    Datos y alertas actualizados.
+                  </div>
+                )}
+
+                {/* VISTA PRINCIPAL: PANEL DE TARJETAS LIMPIO Y ORDENADO */}
+                {adminActiveTab === 'hub' && (
+                  <div className="space-y-4">
+                    {/* Fila principal: 3 tarjetas grandes de control */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {/* Tarjeta 1: Métricas y Contadores */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminActiveTab('metricas');
+                          syncAllInUnison();
+                        }}
+                        className="group text-left bg-slate-950/70 hover:bg-slate-950 border border-slate-800 hover:border-cyan-500/60 rounded-2xl p-5 sm:p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between min-h-[176px]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="p-2.5 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                            <Activity className="w-5 h-5" />
+                          </div>
+                          <ArrowRight className="w-4 h-4 text-slate-600 group-hover:text-cyan-400 group-hover:translate-x-0.5 transition-all" />
+                        </div>
+                        <div className="mt-5 space-y-1.5">
+                          <h4 className="text-base font-semibold text-white">Métricas y Contadores</h4>
+                          <p className="text-3xl font-bold text-white tabular-nums tracking-tight">
+                            {Number(stats?.visits ?? 0).toLocaleString('es-ES')}
+                            <span className="text-xs font-normal text-slate-400 ml-2">visitas</span>
+                          </p>
+                          <p className="text-xs text-slate-400 tabular-nums">
+                            {Number(stats?.totalDownloads ?? 0).toLocaleString('es-ES')} descargas · {Number(stats?.appInstalls ?? 0).toLocaleString('es-ES')} instalaciones
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Tarjeta 2: Notificaciones en Vivo */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminActiveTab('notificaciones');
+                          markAdminEventsAsSeen();
+                          syncAllInUnison();
+                        }}
+                        className="group text-left bg-slate-950/70 hover:bg-slate-950 border border-slate-800 hover:border-rose-500/60 rounded-2xl p-5 sm:p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between min-h-[176px]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-400 border border-rose-500/20">
+                            <Radio className="w-5 h-5" />
+                          </div>
+                          <ArrowRight className="w-4 h-4 text-slate-600 group-hover:text-rose-400 group-hover:translate-x-0.5 transition-all" />
+                        </div>
+                        <div className="mt-5 space-y-1.5">
+                          <h4 className="text-base font-semibold text-white">Notificaciones en Vivo</h4>
+                          <p className="text-3xl font-bold text-white tabular-nums tracking-tight">
+                            {adminEvents.length.toLocaleString('es-ES')}
+                            <span className="text-xs font-normal text-slate-400 ml-2">alertas</span>
+                          </p>
+                          <p className={`text-xs tabular-nums ${unreadAdminCount > 0 ? 'text-rose-300 font-medium' : 'text-slate-400'}`}>
+                            {unreadAdminCount > 0 ? `${unreadAdminCount} sin leer · Abrir bitácora` : 'Todo al día · Ver historial'}
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Tarjeta 3: Médicos Registrados */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowStatsModal(false);
+                          setShowAdminMedicosModal(true);
+                        }}
+                        className="group text-left bg-slate-950/70 hover:bg-slate-950 border border-slate-800 hover:border-emerald-500/60 rounded-2xl p-5 sm:p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between min-h-[176px]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            <Users className="w-5 h-5" />
+                          </div>
+                          <ArrowRight className="w-4 h-4 text-slate-600 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all" />
+                        </div>
+                        <div className="mt-5 space-y-1.5">
+                          <h4 className="text-base font-semibold text-white">Médicos Registrados</h4>
+                          <p className="text-2xl font-bold text-emerald-300 tracking-tight">
+                            Abrir directorio
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            Cédulas, países, carnets y WhatsApp directo
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+
+                    {/* Fila secundaria: 2 tarjetas compactas de comunicación */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminActiveTab('mensajes');
+                          syncAllInUnison();
+                        }}
+                        className="group text-left bg-slate-950/50 hover:bg-slate-950 border border-slate-800 hover:border-amber-500/50 rounded-2xl p-5 transition-colors duration-150 cursor-pointer flex items-center justify-between gap-4"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
+                            <MessageSquare className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-semibold text-white truncate">Sugerencias y Mensajes</h4>
+                            <p className="text-xs text-slate-400 tabular-nums truncate">
+                              {feedbackList.length} mensajes recibidos de la comunidad
+                            </p>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-slate-600 group-hover:text-amber-400 group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminActiveTab('comunicados');
+                          syncAllInUnison();
+                        }}
+                        className="group text-left bg-slate-950/50 hover:bg-slate-950 border border-slate-800 hover:border-indigo-500/50 rounded-2xl p-5 transition-colors duration-150 cursor-pointer flex items-center justify-between gap-4"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shrink-0">
+                            <Send className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-semibold text-white truncate">Emitir Comunicado</h4>
+                            <p className="text-xs text-slate-400 truncate">
+                              Enviar aviso a todos los teléfonos y PCs
+                            </p>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-slate-600 group-hover:text-indigo-400 group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -1959,35 +1808,6 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                             {adminEvents.filter(e => e.type === 'download').length} en log reciente
                           </p>
                         </div>
-                      </div>
-
-                      {/* ACCESO RÁPIDO A CALCULADORAS MÉDICAS AVANZADAS ELITE */}
-                      <div className="bg-gradient-to-r from-amber-950/80 via-slate-900 to-rose-950/80 border border-amber-500/50 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xl">
-                        <div className="flex items-center gap-3 text-left w-full sm:w-auto">
-                          <div className="p-2.5 rounded-xl bg-gradient-to-br from-amber-500 to-rose-500 text-slate-950 font-black shrink-0 shadow-md">
-                            <Calculator className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] bg-amber-400 text-slate-950 font-black px-1.5 py-0.2 rounded uppercase">NUEVO MÓDULO PRIVADO</span>
-                              <span className="text-[10px] text-amber-300 font-bold">Exclusivo Dr. Carlos Leal</span>
-                            </div>
-                            <h4 className="text-xs sm:text-sm font-black text-white mt-0.5">
-                              🧮 Suite de Calculadoras Médicas Avanzadas
-                            </h4>
-                            <p className="text-[11px] text-slate-300">
-                              TIVA / TCI, Infusiones Vasoactivas continuas, Conversor de Unidades Clínicas y Escalas Médicas de Cuidados Críticos.
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setAdminActiveTab('calculadoras')}
-                          className="w-full sm:w-auto shrink-0 bg-gradient-to-r from-amber-400 via-rose-500 to-cyan-400 hover:from-amber-300 hover:to-cyan-300 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-lg cursor-pointer transition-all active:scale-95 flex items-center justify-center gap-1.5"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>Abrir Calculadoras Élite &rarr;</span>
-                        </button>
                       </div>
 
                       {/* FILTROS Y ACCIONES */}
@@ -3511,172 +3331,6 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     </p>
                   )}
                 </form>
-              </div>
-            )}
-
-            {/* TAB 5: LABORATORIO ÉLITE (IA & PRO - PRIVADO DR. CARLOS LEAL) */}
-            {adminActiveTab === 'elite' && (
-              <EliteLabModule initialTab="simulador" />
-            )}
-
-            {/* TAB 6: TRADUCTOR CLÍNICO FIEL (EXCLUSIVO DR. CARLOS LEAL) */}
-            {adminActiveTab === 'traductor' && (
-              <EliteLabModule initialTab="traductor" />
-            )}
-
-            {/* TAB 7: PREANESTESIA CON MEMBRETE HOSPITALARIO & FIRMA DIGITAL PDF */}
-            {adminActiveTab === 'preanestesia' && (
-              <EliteLabModule initialTab="preanestesia" />
-            )}
-
-            {/* TAB: CRISIS INTRAOPERATORIAS & ALGORITMOS COGNITIVOS */}
-            {adminActiveTab === 'crisis' && (
-              <EliteLabModule initialTab="crisis" />
-            )}
-
-            {/* TAB 8: CALCULADORAS MÉDICAS AVANZADAS (TIVA, INFUSIONES, CONVERSOR, ESCALAS) */}
-            {adminActiveTab === 'calculadoras' && (
-              <EliteLabModule initialTab="calculadoras" />
-            )}
-
-            {/* TAB: LABORATORIO DE ACCESOS DIRECTOS MÓVILES POR MÓDULO (DR. CARLOS LEAL) */}
-            {adminActiveTab === 'accesos-moviles' && (
-              <div className="space-y-5 animate-fadeIn">
-                <div className="bg-gradient-to-r from-indigo-950 via-purple-950 to-slate-900 border border-indigo-500/50 rounded-3xl p-5 shadow-2xl relative overflow-hidden space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-500/20 pb-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                          🧪 MODO LABORATORIO • DR. CARLOS LEAL
-                        </span>
-                        <span className="text-[10px] bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 px-2 py-0.5 rounded-full font-bold">
-                          Privado e Invisible para Usuarios
-                        </span>
-                      </div>
-                      <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
-                        📱 Accesos Directos Móviles a la Pantalla de Inicio
-                      </h3>
-                      <p className="text-xs text-indigo-200/90 leading-relaxed max-w-3xl">
-                        Cada módulo cuenta con su propio manifiesto PWA, enlace profundo (deep link) y paquete de iconos de alta resolución (192x192 y 512x512). Al agregarlo en el teléfono, se instala como una app independiente que entra directo a esa función.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowStatsModal(false);
-                        window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts'));
-                      }}
-                      className="bg-gradient-to-r from-indigo-500 via-purple-500 to-cyan-400 hover:from-indigo-400 hover:to-cyan-300 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-500/30 transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95 shrink-0"
-                    >
-                      <Smartphone className="w-4 h-4 text-slate-950" />
-                      <span>📲 Abrir Simulador de Smartphone</span>
-                    </button>
-                  </div>
-
-                  {/* GRID DE MÓDULOS CON ICONO Y ENLACE */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-1">
-                    {MODULE_SHORTCUTS.map((item) => {
-                      const directUrl = `${getCanonicalAppOrigin()}/?shortcut_module=${item.key}&${item.targetParams}`;
-                      const isCopied = copiedModuleKey === item.key;
-
-                      return (
-                        <div
-                          key={item.key}
-                          className="bg-slate-900/90 border border-slate-800 hover:border-indigo-500/60 rounded-2xl p-4 flex flex-col justify-between space-y-3 transition-all hover:shadow-lg hover:shadow-indigo-500/10"
-                        >
-                          <div className="space-y-2.5">
-                            <div className="flex items-start gap-3">
-                              <img
-                                src={item.iconPath}
-                                alt={item.shortTitle}
-                                className="w-12 h-12 rounded-2xl object-cover shadow-md border border-white/20 shrink-0"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-indigo-500/30 text-indigo-300 border border-indigo-500/40">
-                                    {item.badge}
-                                  </span>
-                                  <span className="text-[9px] font-bold text-slate-400">
-                                    /{item.tab}
-                                  </span>
-                                </div>
-                                <h4 className="text-xs sm:text-sm font-black text-white truncate mt-0.5">
-                                  {item.title}
-                                </h4>
-                              </div>
-                            </div>
-                            <p className="text-[11px] text-slate-300 leading-snug">
-                              {item.description}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-2 pt-1 border-t border-slate-800/80">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard.writeText(directUrl);
-                                setCopiedModuleKey(item.key);
-                                setTimeout(() => setCopiedModuleKey(null), 2200);
-                              }}
-                              className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                                isCopied
-                                  ? 'bg-emerald-500 text-slate-950 font-black'
-                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
-                              }`}
-                            >
-                              {isCopied ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>¡Enlace Copiado!</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
-                                  <span>Copiar Enlace</span>
-                                </>
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowStatsModal(false);
-                                window.dispatchEvent(new CustomEvent('anestesiapro_open_module_shortcuts', {
-                                  detail: { key: item.key }
-                                }));
-                              }}
-                              className="p-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 cursor-pointer"
-                              title="Ver en simulador de smartphone y código QR"
-                            >
-                              <Smartphone className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* INSTRUCCIONES DE INSTALACIÓN RÁPIDA EN MÓVIL */}
-                  <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] text-slate-300">
-                    <div className="space-y-1">
-                      <span className="font-bold text-emerald-400 flex items-center gap-1">
-                        🤖 En Android (Google Chrome):
-                      </span>
-                      <p className="text-slate-400 leading-snug">
-                        Abre el enlace copiado en Chrome móvil &rarr; Pulsa los <strong>3 puntos (⋮)</strong> arriba a la derecha &rarr; Selecciona <strong>"Agregar a la pantalla principal"</strong> o <strong>"Instalar"</strong>.
-                      </p>
-                    </div>
-                    <div className="space-y-1">
-                      <span className="font-bold text-cyan-400 flex items-center gap-1">
-                        🍎 En iPhone (Apple Safari):
-                      </span>
-                      <p className="text-slate-400 leading-snug">
-                        Abre el enlace copiado en Safari &rarr; Pulsa el botón <strong>Compartir</strong> (cuadrado con flecha hacia arriba) &rarr; Elige <strong>"Agregar a pantalla de inicio"</strong>.
-                      </p>
-                    </div>
-                  </div>
-                </div>
               </div>
             )}
 

@@ -25,21 +25,24 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
         const dataUrl = resource.imagesData?.[i];
         const normalUrl = resource.images?.[i];
         const hasInlineData = typeof dataUrl === 'string' && dataUrl.startsWith('data:image/');
-        const preferInline = hasInlineData && (isStatic || !normalUrl || isEphemeralUploadUrl(normalUrl));
-        const item = preferInline ? dataUrl : (normalUrl || dataUrl);
-        if (isRenderableImageUrl(item)) {
-          list.push(resolveAssetUrl(item));
+        const isDeadEphemeral = isStatic && isEphemeralUploadUrl(normalUrl);
+        if (hasInlineData && (isStatic || !normalUrl || isEphemeralUploadUrl(normalUrl))) {
+          list.push(dataUrl);
+        } else if (isRenderableImageUrl(normalUrl) && !isDeadEphemeral) {
+          list.push(resolveAssetUrl(normalUrl));
         } else if (hasInlineData) {
           list.push(dataUrl);
+        } else if (i === 0 && isRenderableImageUrl(resource.cloudImageData)) {
+          list.push(resolveAssetUrl(resource.cloudImageData));
         }
       }
       if (list.length > 0) return list;
     }
-    if (resource.fileDataUrl && resource.fileDataUrl.startsWith('data:image/')) {
-      return [resource.fileDataUrl];
-    }
     if (isRenderableImageUrl(resource.cloudImageData)) {
       return [resolveAssetUrl(resource.cloudImageData)];
+    }
+    if (resource.fileDataUrl && resource.fileDataUrl.startsWith('data:image/')) {
+      return [resource.fileDataUrl];
     }
     if (isRenderableImageUrl(resource.url) && !(isStatic && isEphemeralUploadUrl(resource.url))) {
       return [resolveAssetUrl(resource.url)];
@@ -162,7 +165,9 @@ export const CarouselCardPreview: React.FC<CarouselCardPreviewProps> = ({ resour
                 imgEl.dataset.fbTried = '1';
                 const dataFb = (resource.imagesData && resource.imagesData[safeIndex] && resource.imagesData[safeIndex].startsWith('data:'))
                   ? resource.imagesData[safeIndex]
-                  : ((resource.fileDataUrl && resource.fileDataUrl.startsWith('data:image/')) ? resource.fileDataUrl : null);
+                  : ((resource.cloudImageData && resource.cloudImageData.startsWith('data:image/'))
+                      ? resource.cloudImageData
+                      : ((resource.fileDataUrl && resource.fileDataUrl.startsWith('data:image/')) ? resource.fileDataUrl : null));
                 if (dataFb && imgEl.src !== dataFb) {
                   imgEl.src = dataFb;
                   return;

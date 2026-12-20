@@ -1096,7 +1096,14 @@ async function startServer() {
       );
       if (parentWritten) {
         lastPersistedEduHashes.set(item.id, itemSig);
-        touchFirestoreEducationManifest().catch(() => {});
+        const writeTs = payload.updatedAt ? (Date.parse(payload.updatedAt) || Date.now()) : Date.now();
+        touchFirestoreEducationManifest({
+          resourceId: item.id,
+          action: payload.photoDeleted ? "photo_delete" : "upsert",
+          photoDeleted: Boolean(payload.photoDeleted),
+          deleted: false,
+          resourceTimestamp: writeTs
+        }).catch(() => {});
         console.log(`[AnestesiaPro Server] Successfully backed up to Cloud Firestore: ${item.id}`);
       }
       return parentWritten;
@@ -1107,17 +1114,45 @@ async function startServer() {
   }
 
   let lastFirestoreManifestTs = 0;
-  async function touchFirestoreEducationManifest(): Promise<void> {
+  async function touchFirestoreEducationManifest(options?: {
+    resourceId?: string;
+    action?: "upsert" | "delete" | "photo_delete" | "full_sync";
+    photoDeleted?: boolean;
+    deleted?: boolean;
+    deletedIds?: string[];
+    resourceTimestamp?: number;
+  }): Promise<void> {
     if (!canWriteFirestore()) return;
     try {
       const now = Date.now();
+      const itemTs = options?.resourceTimestamp && options.resourceTimestamp > 0 ? options.resourceTimestamp : now;
+      const manifestPayload: Record<string, any> = {
+        version: now,
+        updatedAt: now,
+        updatedIso: new Date(now).toISOString()
+      };
+      if (options?.action) manifestPayload.lastAction = options.action;
+      if (options?.resourceId) {
+        manifestPayload.lastResourceId = options.resourceId;
+        manifestPayload.items = {
+          [options.resourceId]: {
+            t: itemTs,
+            d: options.deleted ? 1 : 0,
+            p: options.photoDeleted ? 1 : 0
+          }
+        };
+      }
+      if (Array.isArray(options?.deletedIds)) {
+        manifestPayload.deletedIds = Array.from(new Set(options.deletedIds.filter(id => typeof id === "string" && id.trim())));
+      }
+
       await withServerTimeout(
         setDoc(
           doc(db, "app_meta", "education_manifest"),
-          { updatedAt: now, updatedIso: new Date(now).toISOString() },
+          manifestPayload,
           { merge: true }
         ),
-        2000,
+        2500,
         undefined
       );
       lastFirestoreManifestTs = now;
@@ -1131,7 +1166,8 @@ async function startServer() {
   let lastFirestoreFetchTime = 0;
   let lastForcedEducationRefreshAt = 0;
   const FIRESTORE_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours cache TTL to preserve daily Firestore quota
-  const FORCED_REFRESH_COOLDOWN = 60 * 1000; // 60s cooldown even when refresh=1 is requested
+  let lastManifestCheckAt = 0;
+  const FORCED_REFRESH_COOLDOWN = 10 * 1000; // 10s cooldown even when refresh=1 is requested
 
   function invalidateFirestoreCache() {
     cachedFirestoreResources = null;
@@ -1154,8 +1190,8 @@ async function startServer() {
       lastForcedEducationRefreshAt = now;
     }
 
-    // 1-unit manifest gate when server already holds a cached copy
-    if (cachedFirestoreResources && lastFirestoreManifestTs > 0) {
+    // 1-unit manifest gate when server already holds a cached copy (skip when forceRefresh is requested)
+    if (!forceRefresh && cachedFirestoreResources && lastFirestoreManifestTs > 0) {
       try {
         const mSnap = await withServerTimeout(getDoc(doc(db, "app_meta", "education_manifest")), 2000, null as any);
         if (mSnap && mSnap.exists() && Number(mSnap.data()?.updatedAt || 0) <= lastFirestoreManifestTs) {
@@ -1193,7 +1229,7 @@ async function startServer() {
       const timeoutLimit = new Promise<any[]>((resolve) =>
         setTimeout(() => {
           resolve(cachedFirestoreResources || []);
-        }, 4500)
+        }, 10000)
       );
 
       return await Promise.race([fetchWithTimeout(), timeoutLimit]);
@@ -1311,16 +1347,28 @@ async function startServer() {
           if (item && item.id) {
             const existing = map.get(item.id);
             if (existing) {
+              const existingTs = existing.updatedAt ? Date.parse(existing.updatedAt) || 0 : 0;
+              const incomingTs = item.updatedAt ? Date.parse(item.updatedAt) || 0 : 0;
+              const incomingIsNewer = incomingTs > existingTs;
               const existingImages = Array.isArray(existing.images) ? existing.images : [];
               const incomingImages = Array.isArray(item.images) ? item.images : [];
-              const resolvedImages = incomingImages.length >= existingImages.length && incomingImages.length > 0
-                ? incomingImages
-                : existingImages;
+              const resolvedImages = item.photoDeleted
+                ? []
+                : (incomingIsNewer
+                    ? (incomingImages.length > 0 ? incomingImages : (item.cloudImageData && !item.isCarousel ? [] : existingImages))
+                    : (incomingImages.length >= existingImages.length && incomingImages.length > 0 ? incomingImages : existingImages));
+
+              const resolvedCloudImageData = item.photoDeleted
+                ? ""
+                : (incomingIsNewer
+                    ? (item.cloudImageData || existing.cloudImageData || "")
+                    : (existing.cloudImageData || item.cloudImageData || ""));
 
               map.set(item.id, {
                 ...existing,
                 ...item,
                 images: resolvedImages,
+                cloudImageData: resolvedCloudImageData,
                 imagesData: (Array.isArray(item.imagesData) && item.imagesData.length > 0) ? item.imagesData : existing.imagesData,
                 fileDataUrl: item.fileDataUrl || existing.fileDataUrl
               });
@@ -1370,7 +1418,7 @@ async function startServer() {
 
     return items.map((item) => {
       if (!item || item.photoDeleted) {
-        return { ...item, images: [], imagesData: [], fileDataUrl: "" };
+        return { ...item, images: [], imagesData: [], fileDataUrl: "", cloudImageData: "" };
       }
 
       const copy: any = { ...item };
@@ -1465,10 +1513,29 @@ async function startServer() {
     let list = readEducationResources();
     const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
     const allowForceSync = forceRefresh && (Date.now() - lastForcedEducationRefreshAt >= FORCED_REFRESH_COOLDOWN || list.length === 0);
-    if (canQueryFirestore() && (allowForceSync || (!hasInitialFirestoreEducationSync && list.length === 0))) {
+
+    // Lightweight 1-read-unit manifest check so PC automatically sees photos uploaded from phone
+    let manifestChanged = false;
+    if (!allowForceSync && canQueryFirestore() && Date.now() - lastManifestCheckAt > 20000) {
+      lastManifestCheckAt = Date.now();
+      try {
+        const mSnap = await withServerTimeout(getDoc(doc(db, "app_meta", "education_manifest")), 2500, null as any);
+        if (mSnap && mSnap.exists && mSnap.exists()) {
+          const remoteTs = Number(mSnap.data()?.updatedAt || 0);
+          if (remoteTs > lastFirestoreManifestTs) {
+            manifestChanged = true;
+            lastFirestoreManifestTs = remoteTs;
+          }
+        }
+      } catch (mErr) {
+        handleFirestoreQuotaError(mErr, "read_education_manifest_route");
+      }
+    }
+
+    if (canQueryFirestore() && (allowForceSync || manifestChanged || (!hasInitialFirestoreEducationSync && list.length === 0))) {
       await Promise.race([
-        syncFirestoreToDiskInBackground(allowForceSync),
-        new Promise<void>((resolve) => setTimeout(resolve, 3500))
+        syncFirestoreToDiskInBackground(allowForceSync || manifestChanged),
+        new Promise<void>((resolve) => setTimeout(resolve, 9000))
       ]);
       list = readEducationResources();
     } else {
@@ -1968,9 +2035,14 @@ async function startServer() {
         ...updates,
         url: updates.photoDeleted ? "" : (fileUrl || updates.url || (savedImages[0] || "")),
         fileDataUrl: updates.photoDeleted ? "" : ((fileUrl && String(fileUrl).startsWith("/uploads/")) ? "" : (updates.fileDataUrl || "")),
+        cloudImageData: updates.photoDeleted ? "" : (updates.cloudImageData || ""),
         images: updates.photoDeleted ? [] : savedImages,
         imagesData: [],
-        isCarousel,
+        imageCaptions: updates.photoDeleted ? [] : (Array.isArray(updates.imageCaptions) ? updates.imageCaptions : undefined),
+        isCarousel: updates.photoDeleted ? false : isCarousel,
+        hasCarouselSlides: updates.photoDeleted ? false : Boolean(updates.hasCarouselSlides || savedImages.length > 1),
+        carouselSlidesCount: updates.photoDeleted ? 0 : (isCarousel ? savedImages.length : 0),
+        hasMediaChunks: updates.photoDeleted ? false : Boolean(updates.hasMediaChunks),
         photoDeleted: Boolean(updates.photoDeleted),
         updatedAt: new Date().toISOString()
       };
@@ -1994,6 +2066,7 @@ async function startServer() {
         existingResources[idx] = {
           ...existingItem,
           ...mergedUpdate,
+          cloudImageData: updates.photoDeleted ? "" : (mergedUpdate.cloudImageData || existingItem.cloudImageData || ""),
           images: updates.photoDeleted ? [] : resolvedImages,
           imagesData: [],
           isCarousel: updates.photoDeleted
@@ -2115,17 +2188,27 @@ async function startServer() {
             lastPersistedEduHashes.delete(id);
 
             // Record tombstone in cloud app_meta/deleted_resources if not protected
+            let updatedDeletedIds: string[] = [id];
             if (!PROTECTED_RESOURCE_IDS.has(id)) {
               const tombstonesRef = doc(db, "app_meta", "deleted_resources");
               const tombSnap = await withServerTimeout(getDoc(tombstonesRef), 2000, null as any);
               const existingIds: string[] = tombSnap && tombSnap.exists() && Array.isArray(tombSnap.data()?.ids) 
                 ? tombSnap.data()!.ids 
                 : [];
+              updatedDeletedIds = Array.from(new Set([...existingIds, id])).filter(
+                (delId) => !PROTECTED_RESOURCE_IDS.has(delId)
+              );
               if (!existingIds.includes(id)) {
-                await withServerTimeout(setDoc(tombstonesRef, { ids: [...existingIds, id], updatedAt: new Date().toISOString() }, { merge: true }), 2000, undefined);
+                await withServerTimeout(setDoc(tombstonesRef, { ids: updatedDeletedIds, updatedAt: new Date().toISOString() }, { merge: true }), 2000, undefined);
               }
             }
-            await touchFirestoreEducationManifest();
+            await touchFirestoreEducationManifest({
+              resourceId: id,
+              action: "delete",
+              deleted: true,
+              deletedIds: updatedDeletedIds,
+              resourceTimestamp: Date.now()
+            });
             console.log(`[AnestesiaPro Server] Successfully deleted from Cloud Firestore: ${id}`);
           } catch (fbDelErr: any) {
             handleFirestoreQuotaError(fbDelErr, `delete_education_${id}`);

@@ -24,6 +24,22 @@ const TOMBSTONES_DOC = 'deleted_resources';
 const MANIFEST_DOC = 'education_manifest';
 const NOTIFICATIONS_COLLECTION = 'notifications';
 
+export interface EducationManifestItemMeta {
+  t: number;  // ms timestamp of last write/delete
+  d?: number; // 1 = deleted resource (tombstone), 0 = active
+  p?: number; // 1 = photo explicitly deleted (photoDeleted: true), 0 = has/allows photo
+}
+
+export interface EducationManifest {
+  version: number;
+  updatedAt: number;
+  updatedIso?: string;
+  lastAction?: 'upsert' | 'delete' | 'photo_delete' | 'full_sync';
+  lastResourceId?: string;
+  deletedIds?: string[];
+  items?: Record<string, EducationManifestItemMeta>;
+}
+
 // Persistent storage keys so page reloads & tab switches never bypass quota or sync TTLs
 const LS_READ_QUOTA_KEY = 'anestesiapro_fb_read_quota_until_v1';
 const LS_WRITE_QUOTA_KEY = 'anestesiapro_fb_write_quota_until_v1';
@@ -159,7 +175,7 @@ function isQuotaError(err: any): boolean {
 
 function markClientQuotaExceeded(err: any): boolean {
   if (isQuotaError(err)) {
-    clientFirestoreQuotaExceededUntil = Date.now() + 2 * 60 * 60 * 1000;
+    clientFirestoreQuotaExceededUntil = Date.now() + 10 * 60 * 1000;
     writePersistedTimestamp(LS_READ_QUOTA_KEY, clientFirestoreQuotaExceededUntil);
     return true;
   }
@@ -168,11 +184,66 @@ function markClientQuotaExceeded(err: any): boolean {
 
 function markClientWriteQuotaExceeded(err: any): boolean {
   if (isQuotaError(err)) {
-    clientWriteQuotaExceededUntil = Date.now() + 2 * 60 * 60 * 1000;
+    clientWriteQuotaExceededUntil = Date.now() + 10 * 60 * 1000;
     writePersistedTimestamp(LS_WRITE_QUOTA_KEY, clientWriteQuotaExceededUntil);
     return true;
   }
   return false;
+}
+
+/**
+ * Browser-side safety net: compress any oversized data:image/* string so it always fits
+ * cleanly inside a Firestore document (<= maxChars) instead of ever being stripped.
+ */
+async function compressDataUrlIfOversized(dataUrl: string, maxChars = 280000): Promise<string> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return dataUrl;
+  if (!dataUrl || !dataUrl.startsWith('data:image/') || dataUrl.startsWith('data:image/svg')) return dataUrl;
+  if (dataUrl.length <= maxChars) return dataUrl;
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => resolve(dataUrl), 6000);
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        const steps: Array<{ dim: number; q: number }> = [
+          { dim: 1200, q: 0.74 },
+          { dim: 1024, q: 0.65 },
+          { dim: 880, q: 0.56 },
+          { dim: 760, q: 0.48 },
+          { dim: 640, q: 0.40 },
+          { dim: 520, q: 0.34 }
+        ];
+        const canvas = document.createElement('canvas');
+        let best = dataUrl;
+        for (const step of steps) {
+          const maxSide = Math.max(img.width || 1, img.height || 1);
+          const ratio = Math.min(1, step.dim / maxSide);
+          canvas.width = Math.max(1, Math.round((img.width || 1) * ratio));
+          canvas.height = Math.max(1, Math.round((img.height || 1) * ratio));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) break;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const candidate = canvas.toDataURL('image/jpeg', step.q);
+          if (candidate.length < best.length) best = candidate;
+          if (candidate.length <= maxChars) {
+            resolve(candidate);
+            return;
+          }
+        }
+        resolve(best);
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(dataUrl);
+    };
+    img.src = dataUrl;
+  });
 }
 
 const syncedResourceSignatures = new Map<string, string>();
@@ -231,22 +302,120 @@ function computeResourceWriteSignature(r: CloudResourceRecord): string {
   ].join('::');
 }
 
-export async function touchCloudEducationManifest(): Promise<void> {
-  if (Date.now() < clientWriteQuotaExceededUntil) return;
+export async function touchCloudEducationManifest(options?: {
+  resourceId?: string;
+  action?: 'upsert' | 'delete' | 'photo_delete' | 'full_sync';
+  photoDeleted?: boolean;
+  deleted?: boolean;
+  deletedIds?: string[];
+  resourceTimestamp?: number;
+  forceWrite?: boolean;
+}): Promise<boolean> {
+  if (!options?.forceWrite && Date.now() < clientWriteQuotaExceededUntil) return false;
   try {
     const now = Date.now();
-    await withTimeout(
-      setDoc(
-        doc(db, APP_META_COLLECTION, MANIFEST_DOC),
-        { updatedAt: now, updatedIso: new Date(now).toISOString() },
-        { merge: true }
-      ),
-      2000,
-      undefined
+    const itemTs = options?.resourceTimestamp && options.resourceTimestamp > 0 ? options.resourceTimestamp : now;
+    const payload: Record<string, any> = {
+      version: now,
+      updatedAt: now,
+      updatedIso: new Date(now).toISOString()
+    };
+    if (options?.action) payload.lastAction = options.action;
+    if (options?.resourceId) {
+      payload.lastResourceId = options.resourceId;
+      payload.items = {
+        [options.resourceId]: {
+          t: itemTs,
+          d: options.deleted ? 1 : 0,
+          p: options.photoDeleted ? 1 : 0
+        }
+      };
+    }
+    if (Array.isArray(options?.deletedIds)) {
+      payload.deletedIds = Array.from(new Set(options.deletedIds.filter(id => typeof id === 'string' && id.trim())));
+    }
+
+    const ok = await withTimeout(
+      setDoc(doc(db, APP_META_COLLECTION, MANIFEST_DOC), payload, { merge: true })
+        .then(() => true)
+        .catch((err) => {
+          markClientWriteQuotaExceeded(err);
+          console.warn('[Firestore] touchCloudEducationManifest error:', err?.message || err);
+          return false;
+        }),
+      4500,
+      false
     );
-    writePersistedTimestamp(LS_EDU_MANIFEST_TS_KEY, now);
+    if (ok) {
+      writePersistedTimestamp(LS_EDU_MANIFEST_TS_KEY, now);
+    }
+    return Boolean(ok);
   } catch (err) {
     markClientWriteQuotaExceeded(err);
+    return false;
+  }
+}
+
+/**
+ * Clean up stale carousel_slides and/or media_chunks subcollection docs so deleted
+ * photos/slides never resurrect from Firestore during subsequent hydrations.
+ */
+export async function deleteResourceSubcollections(
+  resourceId: string,
+  options?: { keepSlidesCount?: number; keepChunks?: boolean }
+): Promise<void> {
+  if (!resourceId || Date.now() < clientWriteQuotaExceededUntil) return;
+  const keepSlidesCount = typeof options?.keepSlidesCount === 'number' ? options.keepSlidesCount : 0;
+  const keepChunks = Boolean(options?.keepChunks);
+
+  // 1. Clean up carousel_slides (all or indices >= keepSlidesCount)
+  try {
+    const slidesCol = collection(db, COLLECTION_NAME, resourceId, 'carousel_slides');
+    const snap = await withTimeout(getDocs(query(slidesCol, limit(60))), 4000, null as any);
+    if (snap && !snap.empty) {
+      const toDelete: any[] = [];
+      snap.forEach((d: any) => {
+        if (keepSlidesCount <= 0) {
+          toDelete.push(d.ref);
+        } else {
+          const data = d.data();
+          const idx = typeof data?.index === 'number' ? data.index : parseInt(String(d.id).replace('slide_', ''), 10);
+          if (!Number.isFinite(idx) || idx >= keepSlidesCount) {
+            toDelete.push(d.ref);
+          }
+        }
+      });
+      if (toDelete.length > 0) {
+        const batch = writeBatch(db);
+        toDelete.slice(0, 400).forEach((ref) => batch.delete(ref));
+        await withTimeout(batch.commit().catch(() => {}), 4500, undefined);
+      }
+    }
+  } catch (err) {
+    markClientWriteQuotaExceeded(err);
+  }
+
+  // 2. Clean up media_chunks when requested
+  if (!keepChunks) {
+    try {
+      const chunksCol = collection(db, COLLECTION_NAME, resourceId, 'media_chunks');
+      const snap = await withTimeout(getDocs(query(chunksCol, limit(60))), 4000, null as any);
+      if (snap && !snap.empty) {
+        const batch = writeBatch(db);
+        let count = 0;
+        snap.forEach((d: any) => {
+          if (count < 400) {
+            batch.delete(d.ref);
+            count++;
+          }
+        });
+        if (count > 0) {
+          await withTimeout(batch.commit().catch(() => {}), 4500, undefined);
+        }
+      }
+    } catch (err) {
+      markClientWriteQuotaExceeded(err);
+    }
   }
 }
 
@@ -328,16 +497,21 @@ async function saveCarouselSlides(
   const count = Math.max(images.length, (imagesData?.length || 0));
   const nowIso = new Date().toISOString();
 
+  let succeededCount = 0;
   const indices = Array.from({ length: count }, (_, idx) => idx);
-  for (let start = 0; start < indices.length; start += 4) {
-    const batchSlice = indices.slice(start, start + 4);
-    await Promise.all(
-      batchSlice.map((i) => {
+  for (let start = 0; start < indices.length; start += 3) {
+    const batchSlice = indices.slice(start, start + 3);
+    const results = await Promise.all(
+      batchSlice.map(async (i) => {
         const slideRef = doc(slidesCol, `slide_${i}`);
         const imgUrl = images[i] || '';
-        const imgData = (imagesData && imagesData[i] && imagesData[i].startsWith('data:'))
+        let imgData = (imagesData && imagesData[i] && imagesData[i].startsWith('data:'))
           ? imagesData[i]
           : (imgUrl.startsWith('data:') ? imgUrl : '');
+
+        if (imgData && imgData.startsWith('data:image/') && imgData.length > 420000) {
+          imgData = await compressDataUrlIfOversized(imgData, 280000);
+        }
 
         const safeSlideUrl = (imgUrl && !imgUrl.startsWith('data:')) ? imgUrl : '';
         const safeSlideData = (imgData && imgData.length <= 750000) ? imgData : '';
@@ -351,11 +525,19 @@ async function saveCarouselSlides(
         if (safeSlideData) {
           slideData.imageData = safeSlideData;
         }
-        return setDoc(slideRef, slideData);
+        return withTimeout(
+          setDoc(slideRef, slideData).then(() => true).catch((err) => {
+            markClientWriteQuotaExceeded(err);
+            return false;
+          }),
+          5000,
+          false
+        );
       })
     );
+    succeededCount += results.filter(Boolean).length;
   }
-  return count;
+  return succeededCount;
 }
 
 export function isEphemeralUploadUrl(url: unknown): boolean {
@@ -474,7 +656,7 @@ function withTimeout<T>(promise: Promise<T>, ms = 1500, fallback: T): Promise<T>
  */
 export async function saveCloudResource(resource: CloudResourceRecord, forceWrite = false): Promise<boolean> {
   if (!resource || !resource.id) return false;
-  if (Date.now() < clientWriteQuotaExceededUntil) {
+  if (!forceWrite && Date.now() < clientWriteQuotaExceededUntil) {
     return false;
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -506,19 +688,36 @@ export async function saveCloudResource(resource: CloudResourceRecord, forceWrit
         (Array.isArray(payload.imagesData) && payload.imagesData.length > 1)
       );
 
+      // Track whether the caller actually tried to persist inline image data so we NEVER
+      // silently strip it and report success with an empty document.
+      const incomingSingleImageCandidate = [
+        payload.cloudImageData,
+        payload.fileDataUrl,
+        Array.isArray(payload.imagesData) ? payload.imagesData[0] : '',
+        Array.isArray(payload.images) ? payload.images[0] : '',
+        payload.url
+      ].find((c) => typeof c === 'string' && c.startsWith('data:image/'));
+      const hadIncomingInlineImage = Boolean(incomingSingleImageCandidate);
+
       // Single-cover / non-carousel optimization: keep ONE canonical compact copy in cloudImageData
-      // instead of duplicating a ~280KB base64 string across 5 fields (which previously blew >850KB!).
+      // Auto-compress oversized phone images instead of dropping them!
       if (!isMultiSlide && !payload.photoDeleted) {
-        const singleCandidates = [
-          payload.cloudImageData,
-          payload.fileDataUrl,
-          Array.isArray(payload.imagesData) ? payload.imagesData[0] : '',
-          Array.isArray(payload.images) ? payload.images[0] : '',
-          payload.url
-        ];
-        const compactCoverData = singleCandidates.find(
-          (c) => typeof c === 'string' && c.startsWith('data:image/') && c.length <= MAX_INLINE_MEDIA_SIZE
-        );
+        let compactCoverData = (
+          [
+            payload.cloudImageData,
+            payload.fileDataUrl,
+            Array.isArray(payload.imagesData) ? payload.imagesData[0] : '',
+            Array.isArray(payload.images) ? payload.images[0] : '',
+            payload.url
+          ].find((c) => typeof c === 'string' && c.startsWith('data:image/') && c.length <= MAX_INLINE_MEDIA_SIZE)
+        ) || '';
+
+        if (!compactCoverData && incomingSingleImageCandidate) {
+          const compressed = await compressDataUrlIfOversized(incomingSingleImageCandidate, 280000);
+          if (compressed && compressed.length <= 580000) {
+            compactCoverData = compressed;
+          }
+        }
 
         if (compactCoverData) {
           payload.cloudImageData = compactCoverData;
@@ -544,7 +743,7 @@ export async function saveCloudResource(resource: CloudResourceRecord, forceWrit
       if (payload.fileDataUrl && payload.fileDataUrl.length > MAX_INLINE_MEDIA_SIZE) {
         if (payload.fileDataUrl.length <= MAX_FIRESTORE_CHUNKABLE_CHARS) {
           try {
-            mediaChunksCount = await withTimeout(saveMediaChunks(payload.id, payload.fileDataUrl), 3500, 0);
+            mediaChunksCount = await withTimeout(saveMediaChunks(payload.id, payload.fileDataUrl), 10000, 0);
             hasMediaChunks = mediaChunksCount > 0;
             payload.hasMediaChunks = hasMediaChunks;
             payload.mediaChunksCount = mediaChunksCount;
@@ -574,22 +773,25 @@ export async function saveCloudResource(resource: CloudResourceRecord, forceWrit
           const rawImagesData = payload.imagesData || [];
           const captions = payload.imageCaptions || [];
           
-          const savedSlidesCount = await withTimeout(saveCarouselSlides(payload.id, rawImages, rawImagesData, captions), 4500, 0);
+          const savedSlidesCount = await withTimeout(saveCarouselSlides(payload.id, rawImages, rawImagesData, captions), 12000, 0);
           const expectedTotal = savedSlidesCount > 0 ? savedSlidesCount : Math.max(rawImages.length, rawImagesData.length);
-          hasCarouselSlides = expectedTotal > 0 || hasCarouselSlides;
+          hasCarouselSlides = savedSlidesCount > 0 || hasCarouselSlides;
           carouselSlidesCount = expectedTotal;
           payload.hasCarouselSlides = hasCarouselSlides;
           payload.carouselSlidesCount = carouselSlidesCount;
 
           // Keep durable non-ephemeral URLs OR single compact preview in cloudImageData (never duplicate 5x!)
           const durableUrls = rawImages.filter(u => typeof u === 'string' && !isEphemeralUploadUrl(u) && !u.startsWith('data:'));
-          const firstData = (rawImagesData[0] && rawImagesData[0].startsWith('data:') && rawImagesData[0].length <= MAX_INLINE_MEDIA_SIZE)
+          const firstCandidate = (rawImagesData[0] && rawImagesData[0].startsWith('data:'))
             ? rawImagesData[0]
-            : ((rawImages[0]?.startsWith('data:') && rawImages[0].length <= MAX_INLINE_MEDIA_SIZE) ? rawImages[0] : '');
+            : (rawImages[0]?.startsWith('data:') ? rawImages[0] : '');
+          const firstData = firstCandidate
+            ? (firstCandidate.length <= MAX_INLINE_MEDIA_SIZE ? firstCandidate : await compressDataUrlIfOversized(firstCandidate, 280000))
+            : '';
 
           payload.images = durableUrls.length > 0 ? durableUrls.slice(0, 20) : [];
           payload.imagesData = [];
-          if (firstData) {
+          if (firstData && firstData.length <= 580000) {
             payload.cloudImageData = firstData;
           }
           if (payload.fileDataUrl && payload.fileDataUrl.startsWith('data:image/')) {
@@ -616,6 +818,22 @@ export async function saveCloudResource(resource: CloudResourceRecord, forceWrit
         carouselSlidesCount = 0;
       }
 
+      // Safety check: if caller supplied a real inline image, abort instead of overwriting cloud with an empty doc
+      if (hadIncomingInlineImage && !payload.photoDeleted) {
+        const finalHasMedia = Boolean(
+          (payload.cloudImageData && payload.cloudImageData.startsWith('data:image/')) ||
+          (payload.fileDataUrl && payload.fileDataUrl.startsWith('data:image/')) ||
+          (payload.url && (payload.url.startsWith('data:image/') || payload.url.startsWith('http'))) ||
+          (Array.isArray(payload.images) && payload.images.length > 0) ||
+          hasMediaChunks ||
+          hasCarouselSlides
+        );
+        if (!finalHasMedia) {
+          console.warn(`[Firestore] Refusing to save empty image payload for ${resource.id}; image stayed local.`);
+          return false;
+        }
+      }
+
       let cleanedPayload = cleanForFirestore({
         ...payload,
         hasMediaChunks,
@@ -624,7 +842,7 @@ export async function saveCloudResource(resource: CloudResourceRecord, forceWrit
         mediaChunksCount
       });
 
-      // Strict final 850KB safety guard before writing to Firestore (still preserves <=350KB cloudImageData!)
+      // Strict final 850KB safety guard before writing to Firestore (still preserves <=420KB cloudImageData!)
       try {
         const approxBytes = JSON.stringify(cleanedPayload).length;
         if (approxBytes > 850000) {
@@ -648,7 +866,7 @@ export async function saveCloudResource(resource: CloudResourceRecord, forceWrit
           console.warn(`[Firestore] setDoc rejected for ${resource.id}:`, err?.message || err);
           return false;
         }),
-        2500,
+        6500,
         false
       );
       docWriteOk = Boolean(writeRes);
@@ -657,7 +875,25 @@ export async function saveCloudResource(resource: CloudResourceRecord, forceWrit
         persistSyncedSignatures();
         clearNegativeSubcolCached(resource.id);
         invalidateClientCloudCache();
-        touchCloudEducationManifest().catch(() => {});
+
+        // Clean up any stale slides/chunks in background so deleted slides/photos never resurrect
+        if (payload.photoDeleted) {
+          deleteResourceSubcollections(resource.id, { keepSlidesCount: 0, keepChunks: false }).catch(() => {});
+        } else if (!isMultiSlide) {
+          deleteResourceSubcollections(resource.id, { keepSlidesCount: 0, keepChunks: Boolean(hasMediaChunks) }).catch(() => {});
+        } else if (carouselSlidesCount > 0) {
+          deleteResourceSubcollections(resource.id, { keepSlidesCount: carouselSlidesCount, keepChunks: Boolean(hasMediaChunks) }).catch(() => {});
+        }
+
+        const writeTs = payload.updatedAt ? (Date.parse(payload.updatedAt) || Date.now()) : Date.now();
+        await touchCloudEducationManifest({
+          resourceId: resource.id,
+          action: payload.photoDeleted ? 'photo_delete' : 'upsert',
+          photoDeleted: Boolean(payload.photoDeleted),
+          deleted: false,
+          resourceTimestamp: writeTs,
+          forceWrite
+        }).catch(() => {});
         console.log(`[Firestore] Saved cloud resource: ${resource.id} (${resource.title})`);
       }
       return docWriteOk;
@@ -672,7 +908,7 @@ export async function saveCloudResource(resource: CloudResourceRecord, forceWrit
     }
   };
 
-  return withTimeout(saveOperation(), 6500, false);
+  return withTimeout(saveOperation(), 16000, false);
 }
 
 /**
@@ -707,7 +943,7 @@ const PROTECTED_CORE_IDS = new Set([
 let cachedCloudResources: { resources: CloudResourceRecord[]; deletedIds: string[]; unchanged?: boolean } | null = null;
 let lastCloudFetchTime = readPersistedTimestamp(LS_EDU_LAST_SYNC_KEY);
 const CLIENT_CLOUD_CACHE_TTL = 2 * 60 * 60 * 1000; // 2 hours cache to prevent daily quota burn
-const PERSISTED_BOOT_COOLDOWN = 20 * 60 * 1000; // 20 min persistent cooldown across page reloads
+const PERSISTED_BOOT_COOLDOWN = 60 * 1000; // 60s cooldown; 1-read manifest check keeps phone & PC synced
 
 export function invalidateClientCloudCache() {
   cachedCloudResources = null;
@@ -727,10 +963,10 @@ export async function getCloudResources(
   if (!forceRefresh && cachedCloudResources && (now - lastCloudFetchTime < CLIENT_CLOUD_CACHE_TTL)) {
     return cachedCloudResources;
   }
-  if (now < clientFirestoreQuotaExceededUntil) {
+  if (!forceRefresh && now < clientFirestoreQuotaExceededUntil) {
     return cachedCloudResources || { resources: [], deletedIds: [], unchanged: hasLocalCatalog };
   }
-  // Across browser reloads, skip hitting Firestore if local IndexedDB was already synced < 20 min ago
+  // Across browser reloads, skip hitting Firestore only if checked < 60s ago
   if (!forceRefresh && hasLocalCatalog && lastCloudFetchTime > 0 && (now - lastCloudFetchTime < PERSISTED_BOOT_COOLDOWN)) {
     return { resources: [], deletedIds: [], unchanged: true };
   }
@@ -740,24 +976,28 @@ export async function getCloudResources(
     let remoteManifestTs = 0;
     const localManifestTs = readPersistedTimestamp(LS_EDU_MANIFEST_TS_KEY);
     try {
-      const manifestSnap = await withTimeout(getDoc(doc(db, APP_META_COLLECTION, MANIFEST_DOC)), 2000, null as any);
+      const manifestSnap = await withTimeout(getDoc(doc(db, APP_META_COLLECTION, MANIFEST_DOC)), 3500, null as any);
       if (manifestSnap && manifestSnap.exists && manifestSnap.exists()) {
-        remoteManifestTs = Number(manifestSnap.data()?.updatedAt || 0);
+        const mData = manifestSnap.data() || {};
+        remoteManifestTs = Number(mData.updatedAt || mData.version || 0);
+        const manifestDeletedIds: string[] = Array.isArray(mData.deletedIds)
+          ? mData.deletedIds.filter((id: string) => !PROTECTED_CORE_IDS.has(id))
+          : [];
         if (!forceRefresh && hasLocalCatalog && localManifestTs > 0 && remoteManifestTs > 0 && remoteManifestTs <= localManifestTs) {
           lastCloudFetchTime = now;
           writePersistedTimestamp(LS_EDU_LAST_SYNC_KEY, now);
-          return { resources: [], deletedIds: [], unchanged: true };
+          return { resources: [], deletedIds: manifestDeletedIds, unchanged: true };
         }
       }
     } catch (mErr) {
       markClientQuotaExceeded(mErr);
-      if (now < clientFirestoreQuotaExceededUntil) {
+      if (!forceRefresh && now < clientFirestoreQuotaExceededUntil) {
         return cachedCloudResources || { resources: [], deletedIds: [], unchanged: hasLocalCatalog };
       }
     }
 
     const colRef = collection(db, COLLECTION_NAME);
-    const snapshot = await withTimeout(getDocs(colRef), 4500, null as any);
+    const snapshot = await withTimeout(getDocs(colRef), 10000, null as any);
     if (!snapshot) {
       return cachedCloudResources || { resources: [], deletedIds: [], unchanged: hasLocalCatalog };
     }
@@ -811,27 +1051,117 @@ export async function getCloudResources(
 }
 
 /**
- * Delete a resource from Cloud Firestore and record its tombstone
+ * Fetch a single resource document directly from Firestore (1 read unit for delta sync).
+ * Used when the tiny education_manifest listener reports a single updated resource.
  */
-export async function deleteCloudResource(resourceId: string): Promise<boolean> {
+export async function fetchCloudResourceById(resourceId: string): Promise<CloudResourceRecord | null> {
+  if (!resourceId) return null;
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return null;
+  try {
+    const snap = await withTimeout(getDoc(doc(db, COLLECTION_NAME, resourceId)), 6000, null as any);
+    if (!snap || !snap.exists || !snap.exists()) return null;
+    const data = snap.data() as CloudResourceRecord;
+    if (!data) return null;
+    return { ...data, id: data.id || snap.id };
+  } catch (err) {
+    markClientQuotaExceeded(err);
+    console.warn(`[Firestore] fetchCloudResourceById notice for ${resourceId}:`, err);
+    return null;
+  }
+}
+
+/**
+ * Subscribe to the ultra-lightweight (~1-2 KiB) education_manifest document ONLY.
+ * Gives TRUE real-time sync across all PCs, phones, web and Play Store apps:
+ * - 1 read unit on connect
+ * - 1 update unit only when admin publishes, edits or deletes a resource
+ * - Zero full-collection scans or polling loops!
+ */
+export function subscribeToEducationManifest(
+  onManifest: (manifest: EducationManifest) => void,
+  onError?: (error: any) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  if (Date.now() < clientFirestoreQuotaExceededUntil) return () => {};
+  try {
+    const manifestRef = doc(db, APP_META_COLLECTION, MANIFEST_DOC);
+    const unsubscribe = onSnapshot(
+      manifestRef,
+      (snap) => {
+        if (!snap || !snap.exists || !snap.exists()) return;
+        const data = snap.data() as EducationManifest;
+        if (!data || typeof data !== 'object') return;
+        const ts = Number(data.updatedAt || data.version || 0);
+        if (ts > 0) {
+          onManifest({
+            version: Number(data.version || ts),
+            updatedAt: ts,
+            updatedIso: data.updatedIso,
+            lastAction: data.lastAction,
+            lastResourceId: data.lastResourceId,
+            deletedIds: Array.isArray(data.deletedIds) ? data.deletedIds : undefined,
+            items: data.items && typeof data.items === 'object' ? data.items : undefined
+          });
+        }
+      },
+      (err) => {
+        markClientQuotaExceeded(err);
+        console.warn('[Firestore] Manifest listener notice:', err?.message || err);
+        if (onError) onError(err);
+      }
+    );
+    return unsubscribe;
+  } catch (err) {
+    markClientQuotaExceeded(err);
+    return () => {};
+  }
+}
+
+/**
+ * Delete a resource from Cloud Firestore, wipe its subcollections, record its tombstone,
+ * and broadcast the deletion immediately via app_meta/education_manifest.
+ */
+export async function deleteCloudResource(resourceId: string, forceWrite = true): Promise<boolean> {
   if (!resourceId) return false;
-  if (Date.now() < clientWriteQuotaExceededUntil) {
+  if (!forceWrite && Date.now() < clientWriteQuotaExceededUntil) {
     return false;
   }
   const deleteOp = async () => {
     try {
-      const docRef = doc(db, COLLECTION_NAME, resourceId);
-      await withTimeout(deleteDoc(docRef), 1500, undefined);
+      // 1. Delete subcollections (carousel_slides, media_chunks) so zero orphaned media stays behind
+      await deleteResourceSubcollections(resourceId, { keepSlidesCount: 0, keepChunks: false }).catch(() => {});
 
-      // Record tombstone in cloud
+      // 2. Delete parent document
+      const docRef = doc(db, COLLECTION_NAME, resourceId);
+      const deletedDoc = await withTimeout(
+        deleteDoc(docRef).then(() => true).catch((err) => {
+          markClientWriteQuotaExceeded(err);
+          console.warn(`[Firestore] deleteDoc rejected for ${resourceId}:`, err?.message || err);
+          return false;
+        }),
+        6000,
+        false
+      );
+
+      // 3. Record tombstone in BOTH app_meta/deleted_resources and app_meta/education_manifest
+      let updatedDeletedIds: string[] = [resourceId];
       try {
         const tombstonesRef = doc(db, APP_META_COLLECTION, TOMBSTONES_DOC);
-        const tombSnap = await withTimeout(getDoc(tombstonesRef), 1500, null as any);
-        const existingIds: string[] = tombSnap && tombSnap.exists() && Array.isArray(tombSnap.data()?.ids) 
-          ? tombSnap.data()!.ids 
+        const tombSnap = await withTimeout(getDoc(tombstonesRef), 3500, null as any);
+        const existingIds: string[] = tombSnap && tombSnap.exists && tombSnap.exists() && Array.isArray(tombSnap.data()?.ids)
+          ? tombSnap.data()!.ids
           : [];
-        if (!existingIds.includes(resourceId)) {
-          await withTimeout(setDoc(tombstonesRef, { ids: [...existingIds, resourceId], updatedAt: new Date().toISOString() }, { merge: true }), 1500, undefined);
+        updatedDeletedIds = Array.from(new Set([...existingIds, resourceId])).filter(
+          (id) => !PROTECTED_CORE_IDS.has(id)
+        );
+        if (!existingIds.includes(resourceId) && !PROTECTED_CORE_IDS.has(resourceId)) {
+          await withTimeout(
+            setDoc(tombstonesRef, { ids: updatedDeletedIds, updatedAt: new Date().toISOString() }, { merge: true }).catch((err) => {
+              markClientWriteQuotaExceeded(err);
+            }),
+            4000,
+            undefined
+          );
         }
       } catch (tombErr) {
         console.warn('[Firestore] Error updating tombstones doc:', tombErr);
@@ -840,10 +1170,20 @@ export async function deleteCloudResource(resourceId: string): Promise<boolean> 
       loadSyncedSignatures();
       syncedResourceSignatures.delete(resourceId);
       persistSyncedSignatures();
+      clearNegativeSubcolCached(resourceId);
       invalidateClientCloudCache();
-      touchCloudEducationManifest().catch(() => {});
-      console.log(`[Firestore] Deleted cloud resource: ${resourceId}`);
-      return true;
+
+      const manifestOk = await touchCloudEducationManifest({
+        resourceId,
+        action: 'delete',
+        deleted: true,
+        deletedIds: updatedDeletedIds,
+        resourceTimestamp: Date.now(),
+        forceWrite
+      });
+
+      console.log(`[Firestore] Deleted cloud resource: ${resourceId} (doc=${deletedDoc}, manifest=${manifestOk})`);
+      return Boolean(deletedDoc || manifestOk);
     } catch (error: any) {
       if (error?.message?.includes('Quota') || error?.code === 'resource-exhausted') {
         markClientWriteQuotaExceeded(error);
@@ -853,7 +1193,7 @@ export async function deleteCloudResource(resourceId: string): Promise<boolean> 
     }
   };
 
-  return withTimeout(deleteOp(), 2000, false);
+  return withTimeout(deleteOp(), 14000, false);
 }
 
 /**

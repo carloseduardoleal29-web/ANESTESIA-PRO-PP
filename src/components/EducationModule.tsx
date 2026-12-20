@@ -36,7 +36,11 @@ import {
 import { 
   saveCloudResource, 
   deleteCloudResource,
-  saveCloudNotification 
+  saveCloudNotification,
+  subscribeToEducationManifest,
+  fetchCloudResourceById,
+  loadCarouselSlides,
+  type EducationManifest
 } from '../lib/cloudEducationService';
 import { forceAppUpdate, isStaticHostingEnvironment } from '../registerServiceWorker';
 import { WhatsAppShareBanner } from './WhatsAppShareBanner';
@@ -5808,7 +5812,6 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         category: (isMultiSlide && resourceToEdit.category === 'pdf') ? 'infografia' : resourceToEdit.category,
         photoDeleted: (() => {
           if (hasImages) return false;
-          if (PROTECTED_RESOURCE_IDS.includes(resourceToEdit.id)) return false;
           const hadExistingMedia = Boolean(
             (Array.isArray(resourceToEdit.images) && resourceToEdit.images.some(u => isRenderableImageUrl(u))) ||
             isRenderableImageUrl(resourceToEdit.url) ||
@@ -5878,17 +5881,30 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         let cloudOk = serverCloudSynced;
         if (!cloudOk) {
           try {
-            cloudOk = await saveCloudResource(updatedPayload);
+            cloudOk = await saveCloudResource(updatedPayload, true);
           } catch (cloudErr) {
             console.warn('[AnestesiaPro Cloud] Background Cloud Firestore note:', cloudErr);
           }
+        }
+        if (cloudOk) {
+          setResources(prev => {
+            const updated = prev.map(r => r.id === resourceToEdit.id ? { ...r, pendingUpload: false } : r);
+            persistResources(updated);
+            return updated;
+          });
+        } else {
+          setResources(prev => {
+            const updated = prev.map(r => r.id === resourceToEdit.id ? { ...r, pendingUpload: true } : r);
+            persistResources(updated);
+            return updated;
+          });
         }
         setToastMessage(
           cloudOk
             ? (isMultiSlide
                 ? `✅ ¡Carrusel de ${cleanImageUrls.length} láminas respaldado en la nube!`
                 : '✅ ¡Portada y recurso respaldados permanentemente en la nube!')
-            : '⚠️ Guardado en tu equipo; toca "Sincronizar Nube" con buena conexión para asegurar respaldo.'
+            : '⚠️ Guardado en tu equipo; toca "Sincronizar Nube" con buena conexión para subir a la PC.'
         );
         setTimeout(() => setToastMessage(null), 5000);
       })();
@@ -6067,14 +6083,22 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         }
         if (!cloudSaved) {
           try {
-            cloudSaved = await saveCloudResource(updatedPayload);
+            cloudSaved = await saveCloudResource(updatedPayload, true);
           } catch {}
         }
 
-        if (cloudSaved) {
-          setToastMessage('✅ ¡Portada subida y respaldada en la nube!');
-          setTimeout(() => setToastMessage(null), 4000);
-        }
+        setResources(prev => {
+          const updated = prev.map(r => r.id === resourceId ? { ...r, pendingUpload: !cloudSaved } : r);
+          persistResources(updated);
+          return updated;
+        });
+
+        setToastMessage(
+          cloudSaved
+            ? '✅ ¡Portada subida y respaldada en la nube!'
+            : '⚠️ Guardada en tu teléfono; toca "Sincronizar Nube" para subirla a la PC.'
+        );
+        setTimeout(() => setToastMessage(null), 5000);
       })();
     } catch (err) {
       console.error('Error replacing cover photo:', err);
@@ -6239,18 +6263,24 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
 
         if (!cloudSaved) {
           try {
-            cloudSaved = await saveCloudResource(updatedPayload);
+            cloudSaved = await saveCloudResource(updatedPayload, true);
           } catch {}
         }
 
-        if (cloudSaved) {
-          setToastMessage(
-            combinedImages.length > 1
-              ? `✅ ¡Carrusel de ${combinedImages.length} láminas respaldado en la nube!`
-              : '✅ Foto respaldada permanentemente en la nube.'
-          );
-          setTimeout(() => setToastMessage(null), 4000);
-        }
+        setResources(prev => {
+          const updated = prev.map(r => r.id === resourceId ? { ...r, pendingUpload: !cloudSaved } : r);
+          persistResources(updated);
+          return updated;
+        });
+
+        setToastMessage(
+          cloudSaved
+            ? (combinedImages.length > 1
+                ? `✅ ¡Carrusel de ${combinedImages.length} láminas respaldado en la nube!`
+                : '✅ Foto respaldada permanentemente en la nube.')
+            : '⚠️ Guardada en tu teléfono; toca "Sincronizar Nube" para subirla a la PC.'
+        );
+        setTimeout(() => setToastMessage(null), 5000);
       })();
     } catch (err) {
       console.error('Error uploading photo/carousel:', err);
@@ -6272,13 +6302,26 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         ...target,
         url: '',
         fileDataUrl: '',
+        cloudImageData: '',
         images: [],
         imagesData: [],
+        imageCaptions: [],
+        isCarousel: false,
+        hasCarouselSlides: false,
+        carouselSlidesCount: 0,
+        hasMediaChunks: false,
         photoDeleted: true,
+        pendingUpload: true,
         updatedAt: new Date().toISOString()
       };
 
       // Update state and persistence IMMEDIATELY
+      setBrokenSingleImages(prev => {
+        if (!prev[resourceId]) return prev;
+        const next = { ...prev };
+        delete next[resourceId];
+        return next;
+      });
       setResources(prev => {
         const updated = prev.map(r => r.id === resourceId ? updatedPayload : r);
         persistResources(updated);
@@ -6290,36 +6333,57 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         setSelectedResource(updatedPayload);
       }
 
-      setToastMessage('✅ Foto eliminada correctamente.');
-      setTimeout(() => setToastMessage(null), 3000);
+      setToastMessage('⏳ Eliminando foto en la nube...');
 
-      // Transmit to server first (fall back to client Firestore only if server didn't sync)
+      // Transmit to server (if not static) and always persist deletion in Firestore with forceWrite
       (async () => {
         let serverCloudSynced = false;
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 5000);
-          const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceId)}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-author-pin': '2534'
-            },
-            body: JSON.stringify(updatedPayload),
-            signal: controller.signal
-          });
-          clearTimeout(timer);
-          if (putRes.ok) {
-            const putData = await putRes.json().catch(() => null);
-            serverCloudSynced = Boolean(putData?.cloudSynced);
-          }
-        } catch (srvErr) {}
-
-        if (!serverCloudSynced) {
+        if (!isStaticHostingEnvironment()) {
           try {
-            saveCloudResource(updatedPayload);
-          } catch (e) {}
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 5000);
+            const putRes = await fetch(`/api/education/resources/${encodeURIComponent(resourceId)}`, {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-author-pin': '2534'
+              },
+              body: JSON.stringify(updatedPayload),
+              signal: controller.signal
+            });
+            clearTimeout(timer);
+            if (putRes.ok) {
+              const putData = await putRes.json().catch(() => null);
+              serverCloudSynced = Boolean(putData?.cloudSynced);
+            }
+          } catch (srvErr) {}
         }
+
+        let cloudOk = serverCloudSynced;
+        if (!cloudOk) {
+          try {
+            cloudOk = await saveCloudResource(updatedPayload, true);
+          } catch (e) {
+            cloudOk = false;
+          }
+        }
+
+        const finalPayload = { ...updatedPayload, pendingUpload: !cloudOk };
+        setResources(prev => {
+          const updated = prev.map(r => r.id === resourceId ? { ...r, pendingUpload: !cloudOk } : r);
+          persistResources(updated);
+          return updated;
+        });
+        if (selectedResource?.id === resourceId) {
+          setSelectedResource(finalPayload);
+        }
+
+        if (cloudOk) {
+          setToastMessage('✅ Foto eliminada en todos los dispositivos.');
+        } else {
+          setToastMessage('⚠️ Foto eliminada localmente; pendiente de sincronizar en la nube.');
+        }
+        setTimeout(() => setToastMessage(null), 4000);
       })();
     } catch (err) {
       console.error('Error deleting photo:', err);
@@ -6460,7 +6524,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         let isSettled = false;
         const objectUrl = URL.createObjectURL(file);
 
-        // Failsafe 4-second timer so the UI NEVER hangs on HEIC/AVIF/TIFF or slow mobile decoding
+        // Failsafe 10-second timer so mobile high-MP photos finish compressing cleanly to <=240KB
         const safetyTimer = setTimeout(() => {
           if (!isSettled) {
             isSettled = true;
@@ -6887,6 +6951,10 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     });
 
     const startTime = Date.now();
+    // Allow previously failed card hydrations to retry on manual sync
+    attemptedCardHydrationsRef.current.clear();
+    try { sessionStorage.removeItem('anestesiapro_attempted_card_hydrations_v1'); } catch {}
+
     try {
       // 1. Fetch from server & Cloud Firestore with forced cloud refresh
       const syncPromise = (async () => {
@@ -6897,14 +6965,31 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
           srvDeletedIds.forEach((did: string) => markResourceAsDeleted(did));
         }
 
-        // 2. Identify all local custom or updated resources across IndexedDB, excluding tombstones
+        // 2. Identify all local custom, pending, newer, or media-rich resources missing their image in cloud
         const locallyPersisted = await loadStoredResources();
         const deletedIds = getDeletedResourceIds();
 
+        const hasLocalInlineImg = (r: any) => Boolean(
+          (typeof r?.cloudImageData === 'string' && r.cloudImageData.startsWith('data:image/')) ||
+          (typeof r?.fileDataUrl === 'string' && r.fileDataUrl.startsWith('data:image/')) ||
+          (Array.isArray(r?.imagesData) && r.imagesData.some((d: any) => typeof d === 'string' && d.startsWith('data:image/'))) ||
+          (typeof r?.url === 'string' && r.url.startsWith('data:image/'))
+        );
+        const hasRemoteDurableImg = (r: any) => Boolean(
+          (typeof r?.cloudImageData === 'string' && r.cloudImageData.startsWith('data:image/')) ||
+          (typeof r?.fileDataUrl === 'string' && r.fileDataUrl.startsWith('data:image/')) ||
+          (Array.isArray(r?.images) && r.images.some((u: any) => isDurableClinicalImageUrl(u))) ||
+          isDurableClinicalImageUrl(r?.url) ||
+          r?.hasCarouselSlides ||
+          r?.hasMediaChunks
+        );
+
         const itemsToSync = locallyPersisted.filter(loc => {
           if (!loc || !loc.id || deletedIds.includes(loc.id)) return false;
+          if (loc.pendingUpload) return true;
           const srvMatch = serverList.find(srv => srv.id === loc.id);
           if (!srvMatch) return true; // Push to server if missing on server
+          if (hasLocalInlineImg(loc) && !hasRemoteDurableImg(srvMatch) && !srvMatch.photoDeleted) return true;
           if (loc.updatedAt && srvMatch.updatedAt && new Date(loc.updatedAt).getTime() > new Date(srvMatch.updatedAt).getTime()) return true;
           return false;
         });
@@ -6917,6 +7002,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
         const cleanLocals = (await loadStoredResources()).filter(l => l && !deletedIds.includes(l.id));
         const merged = mergeResources(INITIAL_RESOURCES, cleanLocals, serverList, srvDeletedIds || []);
         const sorted = sortResourcesNewestToOldest(merged);
+        setBrokenSingleImages({});
         setResources(sorted);
         await persistResources(sorted);
         window.dispatchEvent(new CustomEvent('anestesiapro_education_synced', { detail: sorted }));
@@ -6924,7 +7010,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       })();
 
       const timeoutPromise = new Promise<any>((resolve) =>
-        setTimeout(() => resolve(resources), 6000)
+        setTimeout(() => resolve(resources), 18000)
       );
 
       const finalSorted = await Promise.race([syncPromise, timeoutPromise]);
@@ -7090,8 +7176,8 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       return;
     }
 
-    // 1. Immediately delete from local state, IndexedDB and LocalStorage + mark as tombstone
-    await removeStoredResource(resourceId);
+    // 1. Immediately delete from local state, IndexedDB and LocalStorage + mark as tombstone (single cloud delete below)
+    await removeStoredResource(resourceId, true);
     markResourceAsDeleted(resourceId);
     
     setResources(prev => {
@@ -7107,31 +7193,41 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     }
     window.dispatchEvent(new CustomEvent('anestesiapro_resource_deleted', { detail: { resourceId } }));
 
-    // Instant toast notification (<10ms)
-    setToastMessage(`✅ "${resourceTitle}" eliminada exitosamente.`);
-    setTimeout(() => setToastMessage(null), 4000);
+    setToastMessage(`⏳ Eliminando "${resourceTitle}" en la nube...`);
 
-    // 2. Transmit DELETE in background
+    // 2. Transmit SINGLE awaited DELETE to Firestore + Express server
     (async () => {
+      let cloudDeleted = false;
       try {
-        deleteCloudResource(resourceId);
-      } catch (e) {}
-
-      try {
-        const deleteUrl = resolveAppUrl(`/api/education/resources/${encodeURIComponent(resourceId)}`);
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 4000);
-        await fetch(deleteUrl, {
-          method: 'DELETE',
-          headers: {
-            'x-author-pin': '2534'
-          },
-          signal: controller.signal
-        });
-        clearTimeout(timer);
-      } catch (err) {
-        console.warn('Background delete server note:', err);
+        cloudDeleted = await deleteCloudResource(resourceId, true);
+      } catch (e) {
+        cloudDeleted = false;
       }
+
+      if (!isStaticHostingEnvironment()) {
+        try {
+          const deleteUrl = resolveAppUrl(`/api/education/resources/${encodeURIComponent(resourceId)}`);
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          await fetch(deleteUrl, {
+            method: 'DELETE',
+            headers: {
+              'x-author-pin': '2534'
+            },
+            signal: controller.signal
+          });
+          clearTimeout(timer);
+        } catch (err) {
+          console.warn('Background delete server note:', err);
+        }
+      }
+
+      if (cloudDeleted) {
+        setToastMessage(`✅ "${resourceTitle}" eliminada en todos los dispositivos.`);
+      } else {
+        setToastMessage(`⚠️ "${resourceTitle}" borrada aquí; no se pudo confirmar en la nube (revisa conexión o cuota).`);
+      }
+      setTimeout(() => setToastMessage(null), 4500);
     })();
   };
 
@@ -7202,6 +7298,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                 p.updatedAt !== item.updatedAt || 
                 p.url !== item.url ||
                 p.fileDataUrl !== item.fileDataUrl ||
+                p.cloudImageData !== item.cloudImageData ||
+                p.isCarousel !== item.isCarousel ||
+                p.hasCarouselSlides !== item.hasCarouselSlides ||
                 (p.images?.length || 0) !== (item.images?.length || 0) ||
                 (p.imagesData?.length || 0) !== (item.imagesData?.length || 0) ||
                 p.photoDeleted !== item.photoDeleted;
@@ -7245,6 +7344,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
               p.updatedAt !== item.updatedAt || 
               p.url !== item.url ||
               p.fileDataUrl !== item.fileDataUrl ||
+              p.cloudImageData !== item.cloudImageData ||
+              p.isCarousel !== item.isCarousel ||
+              p.hasCarouselSlides !== item.hasCarouselSlides ||
               (p.images?.length || 0) !== (item.images?.length || 0) ||
               (p.imagesData?.length || 0) !== (item.imagesData?.length || 0) ||
               p.photoDeleted !== item.photoDeleted;
@@ -7303,6 +7405,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
               p.updatedAt !== item.updatedAt || 
               p.url !== item.url ||
               p.fileDataUrl !== item.fileDataUrl ||
+              p.cloudImageData !== item.cloudImageData ||
+              p.isCarousel !== item.isCarousel ||
+              p.hasCarouselSlides !== item.hasCarouselSlides ||
               (p.images?.length || 0) !== (item.images?.length || 0) ||
               (p.imagesData?.length || 0) !== (item.imagesData?.length || 0) ||
               p.photoDeleted !== item.photoDeleted;
@@ -7313,11 +7418,154 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
     };
     window.addEventListener('anestesiapro_education_synced', handleExternalSync);
 
-    // Real-time sync is handled via Express SSE (/api/education/stream) and lightweight version polling ONLY on Express hosts.
-    // On static hosts (GitHub Pages, Vercel, Cloudflare), disable SSE and polling to avoid 404 storms & rate limits.
-    let eventSource: EventSource | null = null;
-    let versionInterval: ReturnType<typeof setInterval> | null = null;
+    // REAL-TIME DELTA MANIFEST LISTENER (runs on PC, Web, Phone & Play Store!)
+    // Uses ONE tiny ~1-2 KiB doc listener (1 read on connect + 1 push per admin change).
+    // Only fetches the exact changed document(s), protecting the Firebase free tier for 200+ daily doctors.
+    let lastHandledManifestVersion = 0;
+    let isApplyingManifestDelta = false;
+    const unsubscribeManifest = subscribeToEducationManifest(async (manifest: EducationManifest) => {
+      if (!isMounted || !manifest || isApplyingManifestDelta) return;
+      const version = Number(manifest.version || manifest.updatedAt || 0);
+      if (version <= 0 || version === lastHandledManifestVersion) return;
+      lastHandledManifestVersion = version;
+      isApplyingManifestDelta = true;
 
+      try {
+        const localItems = await loadStoredResources();
+        if (!isMounted) return;
+        const localMap = new Map<string, EducationalResource>(localItems.map(i => [i.id, i]));
+        const protectedSet = new Set(PROTECTED_RESOURCE_IDS);
+
+        // 1. Apply global deletions IMMEDIATELY (0 extra reads!)
+        const incomingDeleted = new Set<string>(
+          (Array.isArray(manifest.deletedIds) ? manifest.deletedIds : []).filter(id => id && !protectedSet.has(id))
+        );
+        const manifestItems = manifest.items || {};
+        for (const [id, meta] of Object.entries(manifestItems)) {
+          if (meta && meta.d === 1 && !protectedSet.has(id)) {
+            incomingDeleted.add(id);
+          }
+        }
+
+        let mutated = false;
+        const nextMap = new Map<string, EducationalResource>(localMap);
+        incomingDeleted.forEach((delId) => {
+          markResourceAsDeleted(delId);
+          if (nextMap.has(delId)) {
+            nextMap.delete(delId);
+            mutated = true;
+          }
+        });
+
+        // 2. Apply photo deletions immediately (0 reads) & collect ONLY changed/new IDs for delta fetch
+        const idsToFetch: string[] = [];
+        for (const [id, meta] of Object.entries(manifestItems)) {
+          if (!meta || incomingDeleted.has(id)) continue;
+          const existing = nextMap.get(id);
+          const localTs = existing?.updatedAt ? (Date.parse(existing.updatedAt) || 0) : 0;
+          const remoteTs = Number(meta.t || 0);
+
+          if (meta.p === 1) {
+            if (existing && (!existing.photoDeleted || remoteTs > localTs)) {
+              nextMap.set(id, {
+                ...existing,
+                url: '',
+                fileDataUrl: '',
+                cloudImageData: '',
+                images: [],
+                imagesData: [],
+                imageCaptions: [],
+                isCarousel: false,
+                hasCarouselSlides: false,
+                carouselSlidesCount: 0,
+                hasMediaChunks: false,
+                photoDeleted: true,
+                updatedAt: remoteTs > 0 ? new Date(remoteTs).toISOString() : new Date().toISOString()
+              });
+              mutated = true;
+            }
+            continue;
+          }
+
+          if (!existing || (remoteTs > localTs + 500)) {
+            idsToFetch.push(id);
+          }
+        }
+
+        // 3. Apply immediate deletions/photo-deletions right now before any network call
+        if (mutated && isMounted) {
+          const immediateSorted = sortResourcesNewestToOldest(Array.from(nextMap.values()));
+          setResources(immediateSorted);
+          setBrokenSingleImages(prev => {
+            const next = { ...prev };
+            incomingDeleted.forEach(d => { delete next[d]; });
+            return next;
+          });
+          await persistResources(immediateSorted);
+        }
+
+        // 4. Fetch ONLY the changed document(s) (or run 1 full refresh if brand-new device needs >8 items)
+        if (idsToFetch.length > 8) {
+          await initServerAndSync(true);
+        } else if (idsToFetch.length > 0) {
+          let fetchedAny = false;
+          for (const id of idsToFetch) {
+            if (!isMounted) break;
+            const remoteDoc = await fetchCloudResourceById(id);
+            if (!remoteDoc) continue;
+
+            const hydratedDoc: any = { ...remoteDoc };
+            if (hydratedDoc.photoDeleted) {
+              hydratedDoc.url = '';
+              hydratedDoc.fileDataUrl = '';
+              hydratedDoc.cloudImageData = '';
+              hydratedDoc.images = [];
+              hydratedDoc.imagesData = [];
+              hydratedDoc.imageCaptions = [];
+              hydratedDoc.isCarousel = false;
+              hydratedDoc.hasCarouselSlides = false;
+              hydratedDoc.carouselSlidesCount = 0;
+              hydratedDoc.hasMediaChunks = false;
+            } else if (hydratedDoc.hasCarouselSlides && (Number(hydratedDoc.carouselSlidesCount || 0) > 1 || hydratedDoc.isCarousel)) {
+              const slidesData = await loadCarouselSlides(id, hydratedDoc.carouselSlidesCount).catch(() => null);
+              if (slidesData && (slidesData.images.length > 0 || slidesData.imagesData.length > 0)) {
+                const resolvedSlides = slidesData.images.length > 0 ? slidesData.images : slidesData.imagesData;
+                hydratedDoc.images = resolvedSlides;
+                if (slidesData.imagesData.length > 0) hydratedDoc.imagesData = slidesData.imagesData;
+                if (slidesData.captions.length > 0) hydratedDoc.imageCaptions = slidesData.captions;
+                if (!hydratedDoc.url || isEphemeralUploadUrl(hydratedDoc.url)) {
+                  hydratedDoc.url = resolvedSlides[0] || hydratedDoc.url;
+                }
+              }
+            }
+
+            nextMap.set(id, hydratedDoc as EducationalResource);
+            fetchedAny = true;
+            setBrokenSingleImages(prev => {
+              if (!prev[id]) return prev;
+              const next = { ...prev };
+              delete next[id];
+              return next;
+            });
+          }
+
+          if (fetchedAny && isMounted) {
+            const finalMerged = mergeResources(INITIAL_RESOURCES, Array.from(nextMap.values()), [], Array.from(incomingDeleted));
+            const finalSorted = sortResourcesNewestToOldest(finalMerged);
+            setResources(finalSorted);
+            await persistResources(finalSorted);
+            setSelectedResource(prev => prev ? (finalSorted.find(r => r.id === prev.id) || null) : prev);
+          }
+        }
+      } catch (manifestErr) {
+        console.warn('[AnestesiaPro Real-Time] Delta manifest sync notice:', manifestErr);
+      } finally {
+        isApplyingManifestDelta = false;
+      }
+    });
+
+    // Real-time sync via Express SSE (/api/education/stream) ONLY on Express hosts.
+    let eventSource: EventSource | null = null;
     if (!isStaticHostingEnvironment()) {
       try {
         if (typeof window !== 'undefined' && 'EventSource' in window) {
@@ -7326,7 +7574,6 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
             try {
               const data = JSON.parse(event.data);
               if (data && data.type !== 'connected') {
-                console.log('[AnestesiaPro Real-Time] SSE update received:', data);
                 initServerAndSync(false);
               }
             } catch (e) {}
@@ -7338,26 +7585,6 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       } catch (e) {
         console.warn('[AnestesiaPro] SSE connection notice:', e);
       }
-
-      let lastKnownVersion = 0;
-      versionInterval = setInterval(async () => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-        try {
-          const vUrl = resolveAppUrl(`/api/education/version?t=${Date.now()}`);
-          const vRes = await fetch(vUrl, { cache: 'no-store' });
-          if (vRes.ok) {
-            const vData = await vRes.json();
-            if (vData.success && vData.version) {
-              if (lastKnownVersion !== 0 && vData.version !== lastKnownVersion) {
-                lastKnownVersion = vData.version;
-                initServerAndSync(false);
-              } else if (lastKnownVersion === 0) {
-                lastKnownVersion = vData.version;
-              }
-            }
-          }
-        } catch (e) {}
-      }, 15000);
     }
 
     return () => {
@@ -7365,7 +7592,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
       window.removeEventListener('focus', handleFocusSync);
       window.removeEventListener('visibilitychange', handleFocusSync);
       window.removeEventListener('anestesiapro_education_synced', handleExternalSync);
-      if (versionInterval) clearInterval(versionInterval);
+      try { unsubscribeManifest(); } catch (e) {}
       if (eventSource) {
         try { eventSource.close(); } catch (e) {}
       }
@@ -8863,7 +9090,9 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                                       imgEl.dataset.fbTried = '1';
                                       const fallback = (res.imagesData && res.imagesData[0] && res.imagesData[0].startsWith('data:'))
                                         ? res.imagesData[0]
-                                        : (res.fileDataUrl && res.fileDataUrl.startsWith('data:image/') ? res.fileDataUrl : null);
+                                        : ((res as any).cloudImageData && String((res as any).cloudImageData).startsWith('data:image/')
+                                            ? (res as any).cloudImageData
+                                            : (res.fileDataUrl && res.fileDataUrl.startsWith('data:image/') ? res.fileDataUrl : null));
                                       if (fallback && imgEl.src !== fallback) {
                                         imgEl.src = fallback;
                                         return;
@@ -9965,20 +10194,23 @@ export const EducationModule: React.FC<EducationModuleProps> = ({ initialResourc
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         {/* Thumbnail or icon */}
                         <div className="w-11 h-11 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center shrink-0 overflow-hidden">
-                          {(res.url && !res.url.endsWith('.pdf') && !res.url.endsWith('.mp4')) ? (
-                            <img
-                              src={res.url}
-                              alt={res.title}
-                              className="w-full h-full object-cover"
-                              onError={(e) => {
-                                (e.target as HTMLImageElement).style.display = 'none';
-                              }}
-                            />
-                          ) : (
-                            <div className="text-slate-400">
-                              <badge.icon className="w-5 h-5" />
-                            </div>
-                          )}
+                          {(() => {
+                            const thumbSrc = getResourcePhoto(res);
+                            return thumbSrc ? (
+                              <img
+                                src={thumbSrc}
+                                alt={res.title}
+                                className="w-full h-full object-cover"
+                                onError={(e) => {
+                                  (e.target as HTMLImageElement).style.display = 'none';
+                                }}
+                              />
+                            ) : (
+                              <div className="text-slate-400">
+                                <badge.icon className="w-5 h-5" />
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         {/* Title & metadata */}
