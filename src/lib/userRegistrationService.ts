@@ -609,6 +609,7 @@ export function persistAuthorAdminFlags(): void {
 function buildMasterCarlosProfile(base?: Partial<RegisteredUser> | null): RegisteredUser {
   const hasExplicit = <K extends keyof RegisteredUser>(key: K): boolean =>
     Boolean(base && Object.prototype.hasOwnProperty.call(base, key) && base[key] !== undefined);
+  const hasBase = Boolean(base && Object.keys(base).length > 0);
 
   return {
     ...(base || {}),
@@ -628,9 +629,11 @@ function buildMasterCarlosProfile(base?: Partial<RegisteredUser> | null): Regist
     role: 'admin',
     isAdmin: true,
     registeredAt: base?.registeredAt || '',
-    lastActiveAt: base?.lastActiveAt || new Date().toISOString(),
+    // Never stamp Date.now() on an empty synthetic baseline stub, or it overrides real saved Firestore records!
+    lastActiveAt: hasBase ? (base?.lastActiveAt || '') : '',
+    updatedAt: hasBase ? base?.updatedAt : undefined,
     device: base?.device || 'Smartphone / Web (Autor y Fundador)',
-    installSource: base?.installSource || detectInstallSource(),
+    installSource: base?.installSource || (hasBase ? detectInstallSource() : 'web'),
     elitePlan: {
       status: 'active',
       planType: 'lifetime',
@@ -1878,9 +1881,35 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
   const carlosRecords = validUsers.filter(isCarlosLeal);
   const otherUsers = validUsers.filter(u => !isCarlosLeal(u));
 
-  // Unified master Dr. Carlos Leal record (Always exactly 1 master entry, preserving real cloud fields & never inventing blank ones)
-  const sortedCarlos = [...carlosRecords].sort((a, b) => getProfileTimestampMs(b) - getProfileTimestampMs(a));
+  // Unified master Dr. Carlos Leal record (Always exactly 1 master entry; real saved records always beat empty synthetic stubs)
+  const carlosScore = (c: RegisteredUser): number => {
+    const hasCore = Boolean(c.idNumber?.trim() || c.phone?.trim() || c.country?.trim() || c.specialty?.trim() || c.updatedAt);
+    const hasRich = Boolean(c.updatedAt && (c.idNumber?.trim() || c.digitalSignatureUrl || c.digitalStampUrl));
+    return (hasRich ? 4 : hasCore ? 2 : 0);
+  };
+  const sortedCarlos = [...carlosRecords].sort((a, b) => {
+    const sa = carlosScore(a);
+    const sb = carlosScore(b);
+    if (sb !== sa) return sb - sa;
+    return getProfileTimestampMs(b) - getProfileTimestampMs(a);
+  });
   const latestCarlos = sortedCarlos[0];
+  const latestCarlosIsExplicitEdit = Boolean(latestCarlos?.updatedAt);
+  const pickCarlosField = (field: 'idNumber' | 'country' | 'specialty' | 'subspecialty' | 'workplace' | 'phone' | 'medicalLicenseNumber' | 'collegeRegistration'): string => {
+    if (latestCarlosIsExplicitEdit && latestCarlos && Object.prototype.hasOwnProperty.call(latestCarlos, field)) {
+      const v = String(latestCarlos[field] || '').trim();
+      if (v) return v;
+      // Only allow blank on optional fields; for idNumber/country/specialty/phone keep first non-empty saved record if any
+      if (field === 'subspecialty' || field === 'workplace' || field === 'medicalLicenseNumber' || field === 'collegeRegistration') {
+        return '';
+      }
+    }
+    for (const rec of sortedCarlos) {
+      const v = String(rec?.[field] || '').trim();
+      if (v) return v;
+    }
+    return '';
+  };
   const bestSig = sortedCarlos.find(c => c.digitalSignatureUrl)?.digitalSignatureUrl;
   const bestStamp = sortedCarlos.find(c => c.digitalStampUrl)?.digitalStampUrl;
   const carlosPlayStore = sortedCarlos.some(c => c.installSource === 'play_store');
@@ -1889,15 +1918,15 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
     ...(latestCarlos || {}),
     id: 'usr_carlos_leal_admin',
     fullName: latestCarlos?.fullName || 'Dr. Carlos Eduardo Leal',
-    idNumber: latestCarlos?.idNumber !== undefined ? latestCarlos.idNumber : '',
+    idNumber: pickCarlosField('idNumber'),
     email: latestCarlos?.email || 'carloseduardoleal29@gmail.com',
-    country: latestCarlos?.country !== undefined ? latestCarlos.country : '',
-    specialty: latestCarlos?.specialty !== undefined ? latestCarlos.specialty : '',
-    subspecialty: latestCarlos?.subspecialty !== undefined ? latestCarlos.subspecialty : '',
-    workplace: latestCarlos?.workplace !== undefined ? latestCarlos.workplace : '',
-    phone: latestCarlos?.phone !== undefined ? latestCarlos.phone : '',
-    medicalLicenseNumber: latestCarlos?.medicalLicenseNumber !== undefined ? latestCarlos.medicalLicenseNumber : '',
-    collegeRegistration: latestCarlos?.collegeRegistration !== undefined ? latestCarlos.collegeRegistration : '',
+    country: pickCarlosField('country'),
+    specialty: pickCarlosField('specialty'),
+    subspecialty: pickCarlosField('subspecialty'),
+    workplace: pickCarlosField('workplace'),
+    phone: pickCarlosField('phone'),
+    medicalLicenseNumber: pickCarlosField('medicalLicenseNumber'),
+    collegeRegistration: pickCarlosField('collegeRegistration'),
     digitalSignatureUrl: bestSig || undefined,
     digitalStampUrl: bestStamp || undefined,
     installSource: carlosPlayStore ? 'play_store' : (latestCarlos?.installSource || 'web'),
@@ -1905,7 +1934,7 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
     isAdmin: true,
     device: latestCarlos?.device || 'Smartphone / Web (Autor y Fundador)',
     registeredAt: latestCarlos?.registeredAt || '2026-10-01T00:00:00.000Z',
-    lastActiveAt: latestCarlos?.lastActiveAt || new Date().toISOString(),
+    lastActiveAt: latestCarlos?.lastActiveAt || '',
     updatedAt: latestCarlos?.updatedAt,
     elitePlan: {
       status: 'active',

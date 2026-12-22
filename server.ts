@@ -3584,13 +3584,30 @@ async function startServer() {
       return Number.isFinite(ms) ? ms : 0;
     };
 
-    const sortedCarlos = [...carlosRecords].sort((a, b) => getRecordTsMs(b) - getRecordTsMs(a));
+    const carlosScore = (rec: any): number => {
+      if (!rec) return 0;
+      const hasCore = Boolean((rec.idNumber || '').trim() || (rec.phone || '').trim() || (rec.country || '').trim() || (rec.specialty || '').trim() || rec.updatedAt);
+      const hasRich = Boolean(rec.updatedAt && ((rec.idNumber || '').trim() || rec.digitalSignatureUrl || rec.digitalStampUrl));
+      return hasRich ? 4 : hasCore ? 2 : 0;
+    };
+    const sortedCarlos = [...carlosRecords].sort((a, b) => {
+      const sa = carlosScore(a);
+      const sb = carlosScore(b);
+      if (sb !== sa) return sb - sa;
+      return getRecordTsMs(b) - getRecordTsMs(a);
+    });
     const latestCarlos = sortedCarlos[0] || {};
+    const latestIsExplicitEdit = Boolean(latestCarlos?.updatedAt);
     const hasCarlosPlayStore = carlosRecords.some(c => c.installSource === 'play_store');
 
     const pickNewestCarlosField = (field: string): string => {
+      const isOptionalClearable = field === 'subspecialty' || field === 'workplace' || field === 'medicalLicenseNumber' || field === 'collegeRegistration';
+      if (latestIsExplicitEdit && Object.prototype.hasOwnProperty.call(latestCarlos, field) && typeof latestCarlos[field] === 'string') {
+        const val = latestCarlos[field].trim();
+        if (val || isOptionalClearable) return val;
+      }
       for (const rec of sortedCarlos) {
-        if (rec && Object.prototype.hasOwnProperty.call(rec, field) && typeof rec[field] === 'string') {
+        if (rec && typeof rec[field] === 'string' && rec[field].trim()) {
           return rec[field].trim();
         }
       }
@@ -6069,7 +6086,7 @@ ${chunk.text}
   // ==========================================
   // APP BUILD VERSION & INSTANT ROLLOUT CHECK
   // ==========================================
-  const APP_BUILD_VERSION = "2026.12.22-playstore-header-v26";
+  const APP_BUILD_VERSION = "2026.12.22-carlos-cedula-beacon-v27";
   app.get("/api/app-version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");

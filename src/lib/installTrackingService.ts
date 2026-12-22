@@ -188,7 +188,7 @@ export async function reportDeviceInstallBeacon(options?: {
   if (isCarlos) compactEntry.a = 1;
 
   try {
-    await withFirestoreTimeout(
+    const writeOps: Promise<any>[] = [
       setDoc(
         doc(db, META_DOC_COLLECTION, META_DOC_ID),
         {
@@ -199,10 +199,37 @@ export async function reportDeviceInstallBeacon(options?: {
           }
         },
         { merge: true }
-      ),
-      TIMEOUT_MS,
-      undefined as any
-    );
+      )
+    ];
+
+    // Emit one-time live activity event for Dr. Carlos's "Notificaciones en Vivo" stream
+    // even when the tester has NOT completed Carnet registration.
+    if (!previousFirstSeen) {
+      const evtId = `evt-inst-${detectedSource}-${deviceId}`;
+      const platLabel = platform === 'ios' ? 'iOS' : platform === 'pc' ? 'PC' : 'Android';
+      const sourceLabel = detectedSource === 'play_store' ? 'Google Play Store' : 'App PWA';
+      writeOps.push(
+        setDoc(doc(db, 'eventos_anestesiapro', evtId), {
+          id: evtId,
+          type: 'install',
+          title: isRegistered
+            ? `📲 Instalación en ${sourceLabel}: ${doctorName}`
+            : `📲 Nueva Instalación ${sourceLabel} (Sin registro aún)`,
+          detail: isRegistered
+            ? `${doctorName} abrió AnestesiaPro desde ${sourceLabel} (${platLabel}).`
+            : `Un dispositivo (${platLabel}) abrió AnestesiaPro desde ${sourceLabel} sin completar su Carnet todavía.`,
+          device: `${platLabel} • ${sourceLabel}`,
+          location: lang.toUpperCase(),
+          timestamp: nowIso,
+          timeMs: Date.now(),
+          isRegistered,
+          ...(doctorName ? { userName: doctorName } : {}),
+          ...(userId ? { userId } : {})
+        }).catch(() => {})
+      );
+    }
+
+    await withFirestoreTimeout(Promise.allSettled(writeOps), TIMEOUT_MS, [] as any);
 
     try {
       localStorage.setItem(BEACON_STATE_KEY, JSON.stringify({ sig: desiredSig, f: firstSeenIso, at: nowIso }));
