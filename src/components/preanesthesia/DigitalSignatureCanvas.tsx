@@ -244,7 +244,7 @@ export const DigitalSignatureCanvas: React.FC<DigitalSignatureCanvasProps> = ({
       // Strip any extra parentheses or licenses from the name input
       defaultSignerName = signerName.split('(')[0].trim();
     }
-    setTypedNameInput(defaultSignerName || 'Dr. Carlos Leal');
+    setTypedNameInput(defaultSignerName || '');
   }, [initialSignatureDataUrl, signerName]);
 
   // Canvas drawing helpers

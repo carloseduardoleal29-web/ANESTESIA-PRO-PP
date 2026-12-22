@@ -3573,29 +3573,70 @@ async function startServer() {
     const carlosRecords = validUsers.filter(isCarlosLeal);
     const otherUsers = validUsers.filter(u => !isCarlosLeal(u));
 
-    // 1. Unified Master Dr. Carlos Leal record (Always exactly 1 record)
-    const bestSig = carlosRecords.find(c => c.digitalSignatureUrl)?.digitalSignatureUrl ||
-      validUsers.find(u => u.id === 'usr_carlos_leal_admin')?.digitalSignatureUrl;
-    const bestWorkplace = carlosRecords.find(c => c.workplace && !c.workplace.includes('San Cristóbal'))?.workplace || "";
-    
+    // 1. Unified Master Dr. Carlos Leal record (Always exactly 1 record, never inventing blank fields)
+    const getRecordTsMs = (rec: any): number => {
+      if (!rec) return 0;
+      const raw = rec.updatedAt || rec.lastActiveAt || rec.registeredAt || '';
+      if (!raw) return 0;
+      if (typeof raw === 'object' && typeof raw.toMillis === 'function') return raw.toMillis();
+      if (typeof raw === 'object' && typeof raw.seconds === 'number') return raw.seconds * 1000;
+      const ms = new Date(String(raw)).getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    };
+
+    const sortedCarlos = [...carlosRecords].sort((a, b) => getRecordTsMs(b) - getRecordTsMs(a));
+    const latestCarlos = sortedCarlos[0] || {};
+    const hasCarlosPlayStore = carlosRecords.some(c => c.installSource === 'play_store');
+
+    const pickNewestCarlosField = (field: string): string => {
+      for (const rec of sortedCarlos) {
+        if (rec && Object.prototype.hasOwnProperty.call(rec, field) && typeof rec[field] === 'string') {
+          return rec[field].trim();
+        }
+      }
+      return '';
+    };
+
+    const pickNewestCarlosMedia = (field: 'digitalSignatureUrl' | 'digitalStampUrl'): string | undefined => {
+      for (const rec of sortedCarlos) {
+        if (rec && Object.prototype.hasOwnProperty.call(rec, field)) {
+          const val = rec[field];
+          if (val === '' || val === null) return undefined;
+          if (typeof val === 'string' && val.trim().length > 0 && !val.startsWith('/uploads/')) return val;
+          if (typeof val === 'string' && val.trim().length > 0) return val;
+        }
+      }
+      return undefined;
+    };
+
+    const unifiedCarlosSig = pickNewestCarlosMedia('digitalSignatureUrl');
+    const unifiedCarlosStamp = pickNewestCarlosMedia('digitalStampUrl');
+    const carlosWorkplaceRaw = pickNewestCarlosField('workplace');
+
     const unifiedCarlos = {
+      ...latestCarlos,
       id: "usr_carlos_leal_admin",
-      fullName: "Dr. Carlos Eduardo Leal",
-      idNumber: "V-15.489.288",
-      email: "carloseduardoleal29@gmail.com",
-      country: "🇻🇪 Venezuela",
-      specialty: "Médico Especialista en Anestesiología y Reanimación",
-      subspecialty: "Anestesiología Cardiovascular y TIVA",
-      workplace: bestWorkplace,
-      phone: "+584243291438",
-      medicalLicenseNumber: "MPPS-84920",
-      collegeRegistration: "CM-4521",
-      digitalSignatureUrl: bestSig || undefined,
+      fullName: pickNewestCarlosField('fullName') || "Dr. Carlos Eduardo Leal",
+      idNumber: pickNewestCarlosField('idNumber'),
+      email: pickNewestCarlosField('email') || "carloseduardoleal29@gmail.com",
+      country: pickNewestCarlosField('country'),
+      specialty: pickNewestCarlosField('specialty'),
+      subspecialty: pickNewestCarlosField('subspecialty'),
+      workplace: carlosWorkplaceRaw.includes('San Cristóbal') ? '' : carlosWorkplaceRaw,
+      phone: pickNewestCarlosField('phone'),
+      medicalLicenseNumber: pickNewestCarlosField('medicalLicenseNumber'),
+      collegeRegistration: pickNewestCarlosField('collegeRegistration'),
+      digitalSignatureUrl: unifiedCarlosSig,
+      digitalStampUrl: unifiedCarlosStamp,
+      hasDigitalSignature: Boolean(unifiedCarlosSig || latestCarlos.hasDigitalSignature),
+      hasDigitalStamp: Boolean(unifiedCarlosStamp || latestCarlos.hasDigitalStamp),
+      installSource: hasCarlosPlayStore ? 'play_store' : (latestCarlos.installSource || 'web'),
       role: "admin",
       isAdmin: true,
-      device: "Smartphone / Web (Autor y Fundador)",
-      registeredAt: "2026-10-01T00:00:00.000Z",
-      lastActiveAt: new Date().toISOString(),
+      device: latestCarlos.device || "Smartphone / Web (Autor y Fundador)",
+      registeredAt: latestCarlos.registeredAt || "2026-10-01T00:00:00.000Z",
+      updatedAt: latestCarlos.updatedAt || latestCarlos.lastActiveAt || new Date().toISOString(),
+      lastActiveAt: latestCarlos.lastActiveAt || new Date().toISOString(),
       elitePlan: {
         status: "active",
         planType: "lifetime",
@@ -3677,35 +3718,71 @@ async function startServer() {
       };
 
       if (existingIdx !== -1) {
-        // Merge records, preserving the most complete fields and active Elite status
+        // Merge records by newest timestamp so explicit clears and Play Store source are preserved
         const existing = deduplicatedOthers[existingIdx];
-        const mergedEmail = (existing.email && !existing.email.endsWith('@anestesiapro.app'))
-          ? existing.email
-          : (userEmail || existing.email || '');
+        const existingTs = getRecordTsMs(existing);
+        const userTs = getRecordTsMs(user);
+        const newer = userTs >= existingTs ? user : existing;
+        const older = userTs >= existingTs ? existing : user;
+
+        const pickText = (field: string): string => {
+          if (Object.prototype.hasOwnProperty.call(newer, field) && typeof newer[field] === 'string') {
+            return newer[field].trim();
+          }
+          if (Object.prototype.hasOwnProperty.call(older, field) && typeof older[field] === 'string') {
+            return older[field].trim();
+          }
+          return '';
+        };
+
+        const pickMedia = (field: 'digitalSignatureUrl' | 'digitalStampUrl'): string | undefined => {
+          if (Object.prototype.hasOwnProperty.call(newer, field)) {
+            if (newer[field] === '' || newer[field] === null) return undefined;
+            if (newer[field]) return newer[field];
+          }
+          return older[field] || undefined;
+        };
+
+        const mergedEmail = (newer.email && !String(newer.email).endsWith('@anestesiapro.app'))
+          ? newer.email
+          : ((older.email && !String(older.email).endsWith('@anestesiapro.app')) ? older.email : (userEmail || existing.email || ''));
+        const mergedInstallSource = (existing.installSource === 'play_store' || user.installSource === 'play_store')
+          ? 'play_store'
+          : (newer.installSource || older.installSource || 'web');
+
+        const mergedSig = pickMedia('digitalSignatureUrl');
+        const mergedStamp = pickMedia('digitalStampUrl');
+
         deduplicatedOthers[existingIdx] = {
-          ...existing,
-          ...user,
+          ...older,
+          ...newer,
           id: existing.id || user.id,
-          fullName: (existing.fullName && existing.fullName.length >= (user.fullName || '').length) ? existing.fullName : (user.fullName || existing.fullName),
+          fullName: pickText('fullName') || existing.fullName || user.fullName,
           email: mergedEmail,
-          idNumber: (!existing.idNumber || existing.idNumber === 'V-REGISTRADO') ? (user.idNumber || existing.idNumber || '') : existing.idNumber,
-          phone: existing.phone || user.phone || '',
-          workplace: existing.workplace || user.workplace || '',
-          specialty: existing.specialty || user.specialty || 'Médico Especialista en Anestesiología',
-          country: existing.country || user.country || '🇻🇪 Venezuela',
-          medicalLicenseNumber: (user.medicalLicenseNumber || '').trim() || existing.medicalLicenseNumber || '',
-          collegeRegistration: (user.collegeRegistration || '').trim() || existing.collegeRegistration || '',
-          subspecialty: (user.subspecialty || '').trim() || existing.subspecialty || '',
-          digitalSignatureUrl: user.digitalSignatureUrl || existing.digitalSignatureUrl,
-          digitalStampUrl: user.digitalStampUrl || existing.digitalStampUrl,
-          autoSendConfig: user.autoSendConfig || existing.autoSendConfig,
+          idNumber: pickText('idNumber'),
+          phone: pickText('phone'),
+          workplace: pickText('workplace'),
+          specialty: pickText('specialty'),
+          country: pickText('country'),
+          medicalLicenseNumber: pickText('medicalLicenseNumber'),
+          collegeRegistration: pickText('collegeRegistration'),
+          subspecialty: pickText('subspecialty'),
+          digitalSignatureUrl: mergedSig,
+          digitalStampUrl: mergedStamp,
+          hasDigitalSignature: Boolean(mergedSig || newer.hasDigitalSignature),
+          hasDigitalStamp: Boolean(mergedStamp || newer.hasDigitalStamp),
+          installSource: mergedInstallSource,
+          autoSendConfig: newer.autoSendConfig || older.autoSendConfig,
           role: 'user',
           isAdmin: false,
           elitePlan: pickBestElite(existing.elitePlan, user.elitePlan),
           registeredAt: existing.registeredAt && user.registeredAt
             ? (new Date(existing.registeredAt).getTime() < new Date(user.registeredAt).getTime() ? existing.registeredAt : user.registeredAt)
             : (existing.registeredAt || user.registeredAt || new Date().toISOString()),
-          lastActiveAt: new Date().toISOString()
+          updatedAt: newer.updatedAt || older.updatedAt || newer.lastActiveAt || older.lastActiveAt || new Date().toISOString(),
+          lastActiveAt: (newer.lastActiveAt && older.lastActiveAt)
+            ? (new Date(newer.lastActiveAt).getTime() >= new Date(older.lastActiveAt).getTime() ? newer.lastActiveAt : older.lastActiveAt)
+            : (newer.lastActiveAt || older.lastActiveAt || new Date().toISOString())
         };
       } else {
         deduplicatedOthers.push({
@@ -3726,6 +3803,7 @@ async function startServer() {
   // Reconstruct doctor profiles from registration events, notifications, push subscriptions, or direct user docs
   function extractDoctorRecordFromSource(data: any, docId: string = '', sourceLabel: string = 'cloud'): any | null {
     if (!data || typeof data !== 'object') return null;
+    if (data.type === 'profile_media' || String(docId).startsWith('profile_media_')) return null;
 
     const isInvalidName = (name?: string) => {
       if (!name) return true;
@@ -3777,7 +3855,7 @@ async function startServer() {
           idNumber: data.idNumber || data.medicalId || '',
           email: (data.email || '').toLowerCase().trim(),
           phone: data.phone || '',
-          country: data.country || '🇻🇪 Venezuela',
+          country: data.country || '',
           specialty: data.specialty || 'Médico Especialista en Anestesiología',
           workplace: data.workplace || '',
           device: data.device || 'Dispositivo Web',
@@ -4658,39 +4736,64 @@ async function startServer() {
                     expiresAt: 'Plan Estándar Gratuito'
                   })));
 
-      // Offload raw base64 digital signature/stamp to /uploads/ so disk & Firestore stay ultra-compact
-      let safeDigitalSig = data.digitalSignatureUrl || existingUser?.digitalSignatureUrl;
-      if (typeof safeDigitalSig === "string" && safeDigitalSig.startsWith("data:image/")) {
-        safeDigitalSig = saveDataUrlDeterministicToDisk(safeDigitalSig, "sig") || safeDigitalSig;
+      const hasKey = (obj: any, key: string) => Boolean(obj && Object.prototype.hasOwnProperty.call(obj, key));
+      const pickSubmittedText = (field: string, fallback: string = ''): string => {
+        if (hasKey(data, field)) {
+          return String(data[field] ?? '').trim();
+        }
+        return typeof existingUser?.[field] === 'string' ? existingUser[field].trim() : fallback;
+      };
+
+      // Keep compact data URL signature/stamp intact for cross-origin (Play Store <-> PC) parity;
+      // respect explicit clears (null or "") so deletions propagate everywhere.
+      let safeDigitalSig: string | undefined = existingUser?.digitalSignatureUrl;
+      if (hasKey(data, 'digitalSignatureUrl')) {
+        if (data.digitalSignatureUrl === null || data.digitalSignatureUrl === '') {
+          safeDigitalSig = '';
+        } else if (typeof data.digitalSignatureUrl === 'string' && data.digitalSignatureUrl.trim()) {
+          safeDigitalSig = data.digitalSignatureUrl.trim();
+        }
       }
-      let safeDigitalStamp = data.digitalStampUrl || existingUser?.digitalStampUrl;
-      if (typeof safeDigitalStamp === "string" && safeDigitalStamp.startsWith("data:image/")) {
-        safeDigitalStamp = saveDataUrlDeterministicToDisk(safeDigitalStamp, "stamp") || safeDigitalStamp;
+      let safeDigitalStamp: string | undefined = existingUser?.digitalStampUrl;
+      if (hasKey(data, 'digitalStampUrl')) {
+        if (data.digitalStampUrl === null || data.digitalStampUrl === '') {
+          safeDigitalStamp = '';
+        } else if (typeof data.digitalStampUrl === 'string' && data.digitalStampUrl.trim()) {
+          safeDigitalStamp = data.digitalStampUrl.trim();
+        }
       }
 
+      const preservedInstallSource = (data.installSource === 'play_store' || existingUser?.installSource === 'play_store')
+        ? 'play_store'
+        : (data.installSource || existingUser?.installSource || 'web');
+
+      const nowIso = new Date().toISOString();
       const updatedUser = {
         ...(existingUser || {}),
         ...data,
         id: userId,
         fullName: data.fullName.trim(),
         email: data.email.trim().toLowerCase(),
-        idNumber: data.idNumber.trim().toUpperCase(),
-        country: data.country || existingUser?.country || "🇻🇪 Venezuela",
-        specialty: data.specialty || existingUser?.specialty || "Médico Especialista en Anestesiología",
-        phone: data.phone?.trim() || existingUser?.phone || "",
-        workplace: data.workplace?.trim() || existingUser?.workplace || "",
-        medicalLicenseNumber: (data.medicalLicenseNumber || "").trim() || existingUser?.medicalLicenseNumber || "",
-        collegeRegistration: (data.collegeRegistration || "").trim() || existingUser?.collegeRegistration || "",
-        subspecialty: (data.subspecialty || "").trim() || existingUser?.subspecialty || "",
+        idNumber: hasKey(data, 'idNumber') ? String(data.idNumber ?? '').trim().toUpperCase() : (existingUser?.idNumber || ''),
+        country: pickSubmittedText('country'),
+        specialty: pickSubmittedText('specialty'),
+        phone: pickSubmittedText('phone'),
+        workplace: pickSubmittedText('workplace'),
+        medicalLicenseNumber: pickSubmittedText('medicalLicenseNumber'),
+        collegeRegistration: pickSubmittedText('collegeRegistration'),
+        subspecialty: pickSubmittedText('subspecialty'),
         digitalSignatureUrl: safeDigitalSig,
         digitalStampUrl: safeDigitalStamp,
+        hasDigitalSignature: Boolean(safeDigitalSig),
+        hasDigitalStamp: Boolean(safeDigitalStamp),
         autoSendConfig: data.autoSendConfig || existingUser?.autoSendConfig,
         device: data.device || existingUser?.device || (data.platform === 'android' ? 'Smartphone Android 📱' : 'Dispositivo Web'),
-        installSource: data.installSource || existingUser?.installSource || 'web',
+        installSource: preservedInstallSource,
         appLanguage: data.appLanguage || existingUser?.appLanguage || 'es',
         appVersion: data.appVersion || existingUser?.appVersion || '2026.2',
-        registeredAt: existingUser ? existingUser.registeredAt : (data.registeredAt || new Date().toISOString()),
-        lastActiveAt: new Date().toISOString(),
+        registeredAt: existingUser ? existingUser.registeredAt : (data.registeredAt || nowIso),
+        updatedAt: nowIso,
+        lastActiveAt: nowIso,
         role: isInputCarlos ? 'admin' : 'user',
         isAdmin: isInputCarlos,
         elitePlan: preservedElitePlan
@@ -4741,8 +4844,12 @@ async function startServer() {
         existingUser.idNumber !== updatedUser.idNumber ||
         existingUser.phone !== updatedUser.phone ||
         existingUser.specialty !== updatedUser.specialty ||
+        existingUser.subspecialty !== updatedUser.subspecialty ||
+        existingUser.medicalLicenseNumber !== updatedUser.medicalLicenseNumber ||
+        existingUser.collegeRegistration !== updatedUser.collegeRegistration ||
         existingUser.workplace !== updatedUser.workplace ||
         existingUser.country !== updatedUser.country ||
+        existingUser.installSource !== updatedUser.installSource ||
         existingUser.digitalSignatureUrl !== updatedUser.digitalSignatureUrl ||
         existingUser.digitalStampUrl !== updatedUser.digitalStampUrl ||
         existingUser.elitePlan?.status !== updatedUser.elitePlan?.status ||
@@ -5962,7 +6069,7 @@ ${chunk.text}
   // ==========================================
   // APP BUILD VERSION & INSTANT ROLLOUT CHECK
   // ==========================================
-  const APP_BUILD_VERSION = "2026.12.20-preeclampsia-module-v24";
+  const APP_BUILD_VERSION = "2026.12.22-playstore-header-v26";
   app.get("/api/app-version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
@@ -5971,9 +6078,9 @@ ${chunk.text}
       success: true,
       version: APP_BUILD_VERSION,
       features: [
-        "Médicos Registrados: Encabezado compacto por país y origen (Play Store / Web) con envío de Push y WhatsApp",
-        "Scroll fluido en PC y pestaña restaurada como Calculadora de Inducción Anestésica",
-        "Educación Continua: Persistencia reforzada de imágenes y carruseles en la nube"
+        "Play Store: Conteo real de dispositivos instalados aunque no completen el registro",
+        "Encabezado móvil limpio sin íconos duplicados de candado ni actualizar",
+        "Carnet y Ficha: Sincronización unificada Play Store ↔ PC sin datos inventados"
       ]
     });
   });

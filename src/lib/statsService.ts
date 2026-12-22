@@ -509,18 +509,50 @@ function getStoredVisitorProfileSummary(): {
 } | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem('anestesiapro_registered_user');
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.fullName && String(parsed.fullName).trim().length >= 3) {
+    const parseCandidate = (raw: string | null) => {
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.fullName && String(parsed.fullName).trim().length >= 3) {
+        return {
+          id: parsed.id,
+          fullName: String(parsed.fullName).trim(),
+          email: parsed.email ? String(parsed.email).trim() : undefined,
+          phone: parsed.phone ? String(parsed.phone).trim() : undefined,
+          specialty: parsed.specialty ? String(parsed.specialty).trim() : undefined,
+          country: parsed.country ? String(parsed.country).trim() : undefined,
+          registeredAt: parsed.registeredAt ? String(parsed.registeredAt) : undefined
+        };
+      }
+      return null;
+    };
+
+    const fromLocal = parseCandidate(localStorage.getItem('anestesiapro_registered_user'));
+    if (fromLocal) return fromLocal;
+
+    const fromSession = parseCandidate(sessionStorage.getItem('anestesiapro_registered_user'));
+    if (fromSession) return fromSession;
+
+    const fromCookie = parseCandidate(readCookieSimple('anestesiapro_registered_user'));
+    if (fromCookie) return fromCookie;
+
+    const fallbackName = localStorage.getItem('anestesiapro_reg_user_name') || readCookieSimple('anestesiapro_user_name');
+    if (fallbackName && fallbackName.trim().length >= 3) {
       return {
-        id: parsed.id,
-        fullName: String(parsed.fullName).trim(),
-        email: parsed.email ? String(parsed.email).trim() : undefined,
-        phone: parsed.phone ? String(parsed.phone).trim() : undefined,
-        specialty: parsed.specialty ? String(parsed.specialty).trim() : undefined,
-        country: parsed.country ? String(parsed.country).trim() : undefined,
-        registeredAt: parsed.registeredAt ? String(parsed.registeredAt) : undefined
+        id: localStorage.getItem('anestesiapro_reg_user_id') || readCookieSimple('anestesiapro_user_id') || undefined,
+        fullName: fallbackName.trim(),
+        email: localStorage.getItem('anestesiapro_reg_user_email') || readCookieSimple('anestesiapro_user_email') || undefined,
+        phone: localStorage.getItem('anestesiapro_reg_user_phone') || readCookieSimple('anestesiapro_user_phone') || undefined
+      };
+    }
+
+    if (
+      localStorage.getItem('anestesiapro_is_author_admin') === 'true' ||
+      sessionStorage.getItem('anestesiapro_author_session') === 'true'
+    ) {
+      return {
+        id: 'usr_carlos_leal_admin',
+        fullName: 'Dr. Carlos Eduardo Leal',
+        email: 'carloseduardoleal29@gmail.com'
       };
     }
   } catch {}
@@ -580,6 +612,15 @@ export async function recordAppInstall(): Promise<AppStats> {
       console.error(e);
     }
   }
+
+  // Always send ultra-lightweight install beacon to Firestore (works on static Play Store TWA too!)
+  import('./installTrackingService')
+    .then(({ reportDeviceInstallBeacon }) =>
+      reportDeviceInstallBeacon({
+        registeredUserOverride: regUser ? { id: regUser.id, fullName: regUser.fullName } : null
+      })
+    )
+    .catch(() => {});
 
   if (isStaticHostingEnvironment()) {
     return local;

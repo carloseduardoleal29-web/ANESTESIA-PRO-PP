@@ -62,7 +62,7 @@ export function DigitalCredentialModal({ user, onClose }: Props) {
           <div>
             <div className="flex items-center gap-2">
               <span className="text-xs uppercase tracking-wider font-extrabold text-cyan-400">
-                Colegio Médico • República
+                AnestesiaPro • Carnet
               </span>
               <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 text-[10px] font-bold border border-cyan-500/30 flex items-center gap-1">
                 <ShieldCheck className="w-3 h-3 text-cyan-400" />
@@ -94,52 +94,99 @@ export function DigitalCredentialModal({ user, onClose }: Props) {
 
             <div className="flex-1 min-w-0">
               <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-widest block">
-                {user.role === 'admin' ? 'Fundador & Especialista' : 'Médico Anestesiólogo'}
+                {isCarlosLeal ? 'Fundador & Especialista' : 'Médico Registrado'}
               </span>
               <h4 className="text-lg font-black text-white truncate leading-tight">{user.fullName}</h4>
-              <p className="text-xs text-slate-300 font-medium truncate">{user.specialty}</p>
-              {user.subspecialty && (
+              {user.specialty?.trim() && (
+                <p className="text-xs text-slate-300 font-medium truncate">{user.specialty.trim()}</p>
+              )}
+              {user.subspecialty?.trim() && (
                 <p className="text-[11px] text-cyan-300 truncate font-semibold mt-0.5">
-                  ✦ {user.subspecialty}
+                  ✦ {user.subspecialty.trim()}
                 </p>
               )}
             </div>
           </div>
 
-          {/* Datos Institucionales y Matrículas */}
-          <div className="grid grid-cols-2 gap-2.5 py-3 border-y border-slate-800/80 text-xs">
-            <div>
-              <span className="text-[10px] text-slate-400 block font-medium">Documento de Identidad</span>
-              <span className="font-bold text-slate-100 font-mono">{user.idNumber || 'V-15.489.288'}</span>
+          {/* Datos Institucionales y Matrículas (solo los que el médico cargó) */}
+          {(user.idNumber?.trim() ||
+            user.country?.trim() ||
+            user.medicalLicenseNumber?.trim() ||
+            user.collegeRegistration?.trim()) && (
+            <div className="grid grid-cols-2 gap-2.5 py-3 border-y border-slate-800/80 text-xs">
+              {user.idNumber?.trim() && (
+                <div>
+                  <span className="text-[10px] text-slate-400 block font-medium">Documento de Identidad</span>
+                  <span className="font-bold text-slate-100 font-mono">{user.idNumber.trim()}</span>
+                </div>
+              )}
+              {user.country?.trim() && (
+                <div>
+                  <span className="text-[10px] text-slate-400 block font-medium">País / Jurisdicción</span>
+                  <span className="font-bold text-slate-100">{user.country.trim()}</span>
+                </div>
+              )}
+              {user.medicalLicenseNumber?.trim() && (
+                <div>
+                  <span className="text-[10px] text-slate-400 block font-medium">Matrícula MPPS / M.P.</span>
+                  <span className="font-bold text-cyan-300 font-mono">{user.medicalLicenseNumber.trim()}</span>
+                </div>
+              )}
+              {user.collegeRegistration?.trim() && (
+                <div>
+                  <span className="text-[10px] text-slate-400 block font-medium">Colegio de Médicos</span>
+                  <span className="font-bold text-cyan-300 font-mono">{user.collegeRegistration.trim()}</span>
+                </div>
+              )}
             </div>
-            <div>
-              <span className="text-[10px] text-slate-400 block font-medium">País / Jurisdicción</span>
-              <span className="font-bold text-slate-100">{user.country || '🇻🇪 Venezuela'}</span>
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 block font-medium">Matrícula MPPS</span>
-              <span className="font-bold text-cyan-300 font-mono">{user.medicalLicenseNumber || 'MPPS-84920'}</span>
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 block font-medium">Colegio de Médicos</span>
-              <span className="font-bold text-cyan-300 font-mono">{user.collegeRegistration || 'CM-4521'}</span>
-            </div>
-          </div>
+          )}
 
-          {/* Sede Hospitalaria */}
-          <div className="mt-3 flex items-center justify-between text-xs">
-            <div className="flex items-center gap-1.5 text-slate-300 truncate">
-              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="truncate">{user.workplace || 'Maracay, Estado Aragua'}</span>
-            </div>
-            <span className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] border ${
+          {/* Sede Hospitalaria & Plan */}
+          <div className="mt-3 flex items-center justify-between gap-2 text-xs">
+            {user.workplace?.trim() ? (
+              <div className="flex items-center gap-1.5 text-slate-300 truncate">
+                <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">{user.workplace.trim()}</span>
+              </div>
+            ) : (
+              <div />
+            )}
+            <span className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] border shrink-0 ${
               isCarlosLeal
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                : 'bg-slate-800 text-slate-300 border-slate-700'
+                : user.elitePlan?.status === 'active'
+                  ? 'bg-amber-500/15 text-amber-200 border-amber-400/30'
+                  : 'bg-slate-800 text-slate-300 border-slate-700'
             }`}>
-              {isCarlosLeal ? 'ADMINISTRADOR / FUNDADOR' : 'PLAN ESTÁNDAR'}
+              {isCarlosLeal
+                ? 'ADMINISTRADOR / FUNDADOR'
+                : user.elitePlan?.status === 'active'
+                  ? 'PLAN ÉLITE ACTIVO'
+                  : 'PLAN ESTÁNDAR'}
             </span>
           </div>
+
+          {/* Firma y Sello Digital (si están guardados) */}
+          {(user.digitalSignatureUrl || user.digitalStampUrl) && (
+            <div className="mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-2 gap-2">
+              {user.digitalSignatureUrl && (
+                <div className="bg-slate-950/70 rounded-xl p-2 border border-cyan-500/20">
+                  <span className="text-[9px] text-cyan-300 font-bold uppercase block mb-1">Firma</span>
+                  <div className="bg-white rounded-lg p-1 flex items-center justify-center h-12">
+                    <img src={user.digitalSignatureUrl} alt="Firma Digital" className="max-h-10 object-contain" />
+                  </div>
+                </div>
+              )}
+              {user.digitalStampUrl && (
+                <div className="bg-slate-950/70 rounded-xl p-2 border border-amber-500/20">
+                  <span className="text-[9px] text-amber-300 font-bold uppercase block mb-1">Sello</span>
+                  <div className="bg-white rounded-lg p-1 flex items-center justify-center h-12">
+                    <img src={user.digitalStampUrl} alt="Sello Digital" className="max-h-10 object-contain" />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Código QR de Validación Médica */}
           <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between bg-slate-950/70 p-3 rounded-xl">
@@ -152,12 +199,14 @@ export function DigitalCredentialModal({ user, onClose }: Props) {
                 <span className="text-[9px] text-slate-400 font-mono">ID: {user.id.slice(0, 16)}</span>
               </div>
             </div>
-            <div className="text-right">
-              <span className="text-[9px] text-slate-500 block">Emisión Digital</span>
-              <span className="text-[10px] font-semibold text-slate-300">
-                {user.registeredAt ? user.registeredAt.slice(0, 10) : '2026-10-01'}
-              </span>
-            </div>
+            {user.registeredAt?.trim() && (
+              <div className="text-right">
+                <span className="text-[9px] text-slate-500 block">Emisión Digital</span>
+                <span className="text-[10px] font-semibold text-slate-300">
+                  {user.registeredAt.slice(0, 10)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

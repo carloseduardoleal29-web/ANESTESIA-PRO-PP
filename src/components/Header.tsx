@@ -10,6 +10,7 @@ import { AdminMedicosPanel } from './AdminMedicosPanel';
 import { forceAppUpdate, isStaticHostingEnvironment } from '../registerServiceWorker';
 import { reframeCurrentDevice } from '../lib/viewportManager';
 import { getStoredUserProfile, isUserRegistered, isCarlosAdminUser, persistAuthorAdminFlags, RegisteredUser } from '../lib/userRegistrationService';
+import { AppInstallSummary, fetchAppInstallSummary, getCachedAppInstallSummary } from '../lib/installTrackingService';
 import { SUPPORTED_LANGUAGES, useTranslation } from '../lib/i18nService';
 
 interface HeaderProps {
@@ -44,6 +45,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
   const [installConfirmed, setInstallConfirmed] = useState(false);
   const [showAdminMedicosModal, setShowAdminMedicosModal] = useState(false);
   const [registeredUser, setRegisteredUser] = useState<RegisteredUser | null>(() => getStoredUserProfile());
+  const [playStoreSummary, setPlayStoreSummary] = useState<AppInstallSummary | null>(() => getCachedAppInstallSummary());
 
   // Standalone mode & Smart Install Prompt for users on browsers
   const [isInstalledApp, setIsInstalledApp] = useState<boolean>(() => {
@@ -431,12 +433,14 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
   const syncAllInUnison = async () => {
     setSyncingStats(true);
     try {
-      const [freshStats, freshEvents] = await Promise.all([
+      const [freshStats, freshEvents, freshInstalls] = await Promise.all([
         getGlobalStats(),
-        getAdminActivityEvents()
+        getAdminActivityEvents(),
+        fetchAppInstallSummary(true).catch(() => null)
       ]);
       if (freshStats) updateStatsSafely(freshStats);
       if (freshEvents && Array.isArray(freshEvents)) setAdminEvents(freshEvents);
+      if (freshInstalls) setPlayStoreSummary(freshInstalls);
       setUnisonSyncedToast(true);
       setTimeout(() => setUnisonSyncedToast(false), 3000);
     } catch (err) {
@@ -893,11 +897,11 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
         </div>
       )}
 
-      {/* MAIN HEADER — Native 2-line App Bar on mobile to prevent lock/status bar overlap, full header on desktop (md+) */}
-      <header className="sticky top-0 z-30 md:static bg-gradient-to-r from-slate-950/98 via-blue-950/98 to-slate-950/98 md:from-blue-900 md:via-indigo-900 md:to-slate-900 backdrop-blur-xl text-white px-3 sm:px-4 pt-3.5 pb-2 md:py-3.5 md:px-6 shadow-lg border-b border-cyan-500/30 md:border-indigo-800/40 w-full overflow-hidden select-none">
+      {/* MAIN HEADER — Sleek native 2-line App Bar on mobile/Play Store (zero duplicate icons + safe-area), full toolbar on desktop (md+) */}
+      <header className="sticky top-0 z-30 md:static bg-gradient-to-r from-slate-950/98 via-blue-950/98 to-slate-950/98 md:from-blue-900 md:via-indigo-900 md:to-slate-900 backdrop-blur-xl text-white px-3.5 sm:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 md:py-3.5 md:px-6 shadow-lg border-b border-cyan-500/30 md:border-indigo-800/40 w-full overflow-hidden select-none">
         <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 md:gap-3 w-full">
-          {/* Line 1 on mobile / main row on desktop: Logo + Title + Top Action Icons */}
-          <div className="flex items-center justify-between w-full md:w-auto">
+          {/* Line 1 on mobile / main row on desktop: Logo + Title + Single Mobile Action Icons */}
+          <div className="flex items-center justify-between gap-2 w-full md:w-auto">
             <div 
               onClick={handleSecretLogoClick}
               className="flex items-center gap-2.5 sm:gap-3 text-left cursor-pointer select-none group/logo min-w-0"
@@ -921,10 +925,10 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 md:gap-2">
-                  <h1 className="text-base sm:text-lg md:text-2xl font-extrabold tracking-tight text-white flex items-center gap-1 truncate">
+                  <h1 className="text-[1.05rem] sm:text-lg md:text-2xl font-extrabold tracking-tight text-white flex items-center gap-1 truncate leading-none">
                     Anestesia<span className="text-cyan-300">Pro</span>
                   </h1>
-                  <span className="flex bg-cyan-500/20 text-cyan-300 text-[9px] md:text-[10px] font-bold px-1.5 md:px-2 py-0.5 rounded-full border border-cyan-400/30 uppercase tracking-wider items-center gap-1 shrink-0">
+                  <span className="flex bg-cyan-500/20 text-cyan-300 text-[9px] md:text-[10px] font-bold px-1.5 md:px-2 py-0.5 rounded-full border border-cyan-400/30 uppercase tracking-wider items-center gap-1 shrink-0 leading-none">
                     <span className="hidden md:flex relative h-2 w-2">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
                       <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-300"></span>
@@ -945,24 +949,26 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               </div>
             </div>
 
-            {/* Mobile Top Actions (Admin lock & Update) on Line 1 */}
-            <div className="flex md:hidden items-center gap-1.5 shrink-0">
+            {/* Mobile ONLY Top Actions (exactly 1 Admin lock + 1 Update button) */}
+            <div className="flex md:hidden items-center gap-2 shrink-0">
               {showAdminButton && (
                 <button
                   onClick={() => {
                     getGlobalStats().then(s => { if (s) updateStatsSafely(s); });
                     loadAdminEvents();
+                    fetchAppInstallSummary(false).then(s => setPlayStoreSummary(s)).catch(() => {});
                     markAdminEventsAsSeen();
                     setStatsPinInput('');
                     setStatsPinError(false);
                     setShowStatsModal(true);
                   }}
-                  className="min-h-[34px] min-w-[34px] relative flex items-center justify-center gap-1 bg-slate-900/90 text-cyan-300 border border-cyan-400/50 text-xs font-black px-2 py-1 rounded-lg shadow-md transition-all active:scale-95"
+                  className="h-9 w-9 relative flex items-center justify-center bg-slate-900/90 text-cyan-300 border border-cyan-400/50 rounded-xl shadow-md transition-all active:scale-95"
                   title="Panel Privado del Autor"
+                  aria-label="Panel Privado del Autor"
                 >
-                  <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <Lock className="w-4 h-4 text-cyan-400 shrink-0" />
                   {unreadAdminCount > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full animate-pulse shadow-sm">
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-rose-500 text-white text-[9px] font-black rounded-full animate-pulse shadow-sm flex items-center justify-center">
                       {unreadAdminCount}
                     </span>
                   )}
@@ -970,42 +976,52 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
               )}
               <button
                 onClick={() => forceAppUpdate()}
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-400/40 text-xs font-bold px-2 py-1 rounded-lg shadow-md transition-all active:scale-95"
+                className="h-9 w-9 flex items-center justify-center bg-amber-500/20 text-amber-300 border border-amber-400/45 rounded-xl shadow-md transition-all active:scale-95"
                 title={t('headerUpdate')}
+                aria-label={t('headerUpdate')}
               >
-                <RefreshCw className="w-3.5 h-3.5 text-amber-400 shrink-0 hover:rotate-180 transition-transform duration-500" />
+                <RefreshCw className="w-4 h-4 text-amber-300 shrink-0 hover:rotate-180 transition-transform duration-500" />
               </button>
             </div>
           </div>
 
-          {/* Line 2 on mobile / action toolbar on desktop: Doctor greeting ("Hola Dr. Carlos!") & secondary buttons */}
-          <div className="flex items-center justify-between md:justify-end gap-2 w-full md:w-auto border-t border-cyan-500/20 md:border-t-0 pt-1.5 md:pt-0">
-            <div className="text-[11px] text-blue-200 font-medium truncate md:hidden flex items-center gap-1">
-              <span>Dr. Carlos Leal</span>
-              <span className="text-cyan-400">•</span>
-              <span className="text-cyan-300">Anestesiología</span>
+          {/* Line 2 on mobile / action toolbar on desktop: Clean subtitle + Doctor Greeting button */}
+          <div className="flex items-center justify-between md:justify-end gap-2.5 w-full md:w-auto border-t border-cyan-500/15 md:border-t-0 pt-2 md:pt-0">
+            <div className="text-[11px] text-blue-100/90 font-medium truncate md:hidden flex items-center gap-1.5 min-w-0">
+              {showAdminButton || isCarlosAdminUser(registeredUser) ? (
+                <>
+                  <span className="truncate font-semibold text-white">Dr. Carlos Leal</span>
+                  <span className="text-cyan-400/80 shrink-0">•</span>
+                  <span className="text-cyan-300 truncate">{registeredUser?.specialty?.trim() || 'Autor'}</span>
+                </>
+              ) : registeredUser?.specialty?.trim() ? (
+                <span className="truncate text-cyan-200">{registeredUser.specialty.trim()}</span>
+              ) : (
+                <span className="truncate text-blue-200/85">{t('headerSubtitle')}</span>
+              )}
             </div>
 
-            {/* ACTION BUTTONS GROUP — Minimal native icons on mobile, full toolbar on desktop */}
+            {/* ACTION BUTTONS GROUP — Minimal on mobile (only Greeting/Carnet), full toolbar on desktop */}
             <div className="flex items-center justify-end gap-1.5 md:gap-2 shrink-0 md:flex-wrap md:w-auto max-w-full">
-              {/* PANEL PRIVADO AUTOR BUTTON - ACCESSIBLE ONLY FOR AUTHOR DR. CARLOS LEAL */}
+              {/* PANEL PRIVADO AUTOR BUTTON - DESKTOP ONLY (mobile version lives cleanly on Line 1) */}
               {showAdminButton && (
                 <button
                   onClick={() => {
                     getGlobalStats().then(s => { if (s) updateStatsSafely(s); });
                     loadAdminEvents();
+                    fetchAppInstallSummary(false).then(s => setPlayStoreSummary(s)).catch(() => {});
                     markAdminEventsAsSeen();
                     setStatsPinInput('');
                     setStatsPinError(false);
                     setShowStatsModal(true);
                   }}
-                  className="min-h-[36px] min-w-[36px] md:min-h-[40px] relative flex items-center justify-center gap-1.5 bg-slate-900/90 hover:bg-slate-800 text-cyan-300 hover:text-cyan-200 border border-cyan-400/50 text-xs font-black px-2 md:px-3 py-1 md:py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
+                  className="hidden md:flex min-h-[40px] relative items-center justify-center gap-1.5 bg-slate-900/90 hover:bg-slate-800 text-cyan-300 hover:text-cyan-200 border border-cyan-400/50 text-xs font-black px-3 py-2 rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
                   title="Panel Privado del Autor (Dr. Carlos Leal)"
                 >
                   <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                  <span className="hidden md:inline">{t('headerPanelBtn')}</span>
+                  <span>{t('headerPanelBtn')}</span>
                   {unreadAdminCount > 0 && (
-                    <span className="absolute -top-1 -right-1 md:static bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full animate-pulse shadow-sm shadow-rose-500/50 flex items-center gap-0.5">
+                    <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full animate-pulse shadow-sm shadow-rose-500/50 flex items-center gap-0.5">
                       {unreadAdminCount}
                     </span>
                   )}
@@ -1083,13 +1099,13 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                 <span>{t('headerShare')}</span>
               </button>
 
-              {/* BOTÓN ACTUALIZAR APP / SINCRONIZAR VERSIÓN */}
+              {/* BOTÓN ACTUALIZAR APP / SINCRONIZAR VERSIÓN — DESKTOP ONLY (mobile version lives cleanly on Line 1) */}
               <button
                 onClick={() => forceAppUpdate()}
-                className="min-h-[36px] min-w-[36px] md:min-h-[40px] flex items-center justify-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 text-xs font-bold px-2 md:px-3 rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
+                className="hidden md:flex min-h-[40px] items-center justify-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-400/40 text-xs font-bold px-3 rounded-xl shadow-md transition-all cursor-pointer active:scale-95"
                 title={t('headerUpdate')}
               >
-                <RefreshCw className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-400 shrink-0 hover:rotate-180 transition-transform duration-500" />
+                <RefreshCw className="w-4 h-4 text-amber-400 shrink-0 hover:rotate-180 transition-transform duration-500" />
                 <span className="hidden lg:inline">{t('headerUpdate')}</span>
               </button>
 
@@ -1612,11 +1628,15 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                         </div>
                         <div className="mt-5 space-y-1.5">
                           <h4 className="text-base font-semibold text-white">Médicos Registrados</h4>
-                          <p className="text-2xl font-bold text-emerald-300 tracking-tight">
-                            Abrir directorio
+                          <p className="text-2xl font-bold text-emerald-300 tracking-tight tabular-nums">
+                            {playStoreSummary && playStoreSummary.totalDevices > 0
+                              ? `${playStoreSummary.totalPlayStore} Play Store`
+                              : 'Abrir directorio'}
                           </p>
                           <p className="text-xs text-slate-400">
-                            Cédulas, países, carnets y WhatsApp directo
+                            {playStoreSummary && playStoreSummary.unregisteredTotal > 0
+                              ? `${playStoreSummary.unregisteredTotal} sin registro aún · ${playStoreSummary.totalPwa} PWA`
+                              : 'Cédulas, países, instalaciones Play Store y WhatsApp'}
                           </p>
                         </div>
                       </button>

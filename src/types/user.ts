@@ -37,10 +37,13 @@ export interface RegisteredUser {
   createdAt?: string;
   deviceInfo?: string;
   lastActiveAt?: string;
+  updatedAt?: string;
   isPro?: boolean;
   avatarUrl?: string;
   digitalSignatureUrl?: string;
   digitalStampUrl?: string;
+  hasDigitalSignature?: boolean;
+  hasDigitalStamp?: boolean;
   autoSendConfig?: {
     autoSendWhatsApp?: boolean;
     autoSendEmail?: boolean;

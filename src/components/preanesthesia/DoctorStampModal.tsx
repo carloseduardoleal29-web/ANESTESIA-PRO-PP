@@ -22,7 +22,7 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
   doctorName,
   doctorCedula,
   doctorLicense,
-  doctorSpecialty = 'Especialista en Anestesiología y Reanimación',
+  doctorSpecialty = '',
   doctorCollege,
   initialStampDataUrl,
   onSaveStamp
@@ -30,12 +30,12 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
   const [stampMode, setStampMode] = useState<'generate' | 'upload'>('generate');
   const [stampPreview, setStampPreview] = useState<string | null>(initialStampDataUrl);
   
-  // Custom form inputs for generated stamp
-  const [name, setName] = useState(doctorName || 'Dr. Carlos Leal');
-  const [cedula, setCedula] = useState(doctorCedula || '15.489.288');
-  const [license, setLicense] = useState(doctorLicense || 'MP-84920');
-  const [specialty, setSpecialty] = useState(doctorSpecialty || 'Médico Anestesiólogo');
-  const [college, setCollege] = useState(doctorCollege || 'Col. Médicos');
+  // Custom form inputs for generated stamp (never invent missing fields)
+  const [name, setName] = useState(doctorName || '');
+  const [cedula, setCedula] = useState(doctorCedula || '');
+  const [license, setLicense] = useState(doctorLicense || '');
+  const [specialty, setSpecialty] = useState(doctorSpecialty || '');
+  const [college, setCollege] = useState(doctorCollege || '');
   
   // Stamp style configurations
   const [stampShape, setStampShape] = useState<'rectangular' | 'oval'>('rectangular');
@@ -52,11 +52,11 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
     if (isOpen && !wasOpenRef.current) {
       setStampPreview(initialStampDataUrl);
       setRawUploadedImage(null);
-      setName(doctorName || 'Dr. Carlos Leal');
-      setCedula(doctorCedula || '15.489.288');
-      setLicense(doctorLicense || 'MP-84920');
-      setSpecialty(doctorSpecialty || 'Médico Anestesiólogo');
-      setCollege(doctorCollege || 'Col. Médicos');
+      setName(doctorName || '');
+      setCedula(doctorCedula || '');
+      setLicense(doctorLicense || '');
+      setSpecialty(doctorSpecialty || '');
+      setCollege(doctorCollege || '');
       if (initialStampDataUrl && !initialStampDataUrl.startsWith('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlg')) {
         // Keep current mode; user can switch freely
       }
@@ -97,8 +97,11 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
       ctx.font = 'bold 30px "Montserrat", "Arial Black", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const cleanName = (name.startsWith('Dr') ? name : `Dr. ${name}`).toUpperCase();
-      ctx.fillText(cleanName, width / 2, 58);
+      const trimmedName = name.trim();
+      const cleanName = trimmedName
+        ? (/^dr(a)?\.?\s/i.test(trimmedName) ? trimmedName : `Dr. ${trimmedName}`).toUpperCase()
+        : '';
+      if (cleanName) ctx.fillText(cleanName, width / 2, 58);
 
       // Divider line
       ctx.lineWidth = 1.8;
@@ -107,21 +110,29 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
       ctx.lineTo(width - 35, 84);
       ctx.stroke();
 
-      // Specialty line
-      ctx.font = 'bold 21px "Arial", sans-serif';
-      ctx.fillText(specialty.toUpperCase(), width / 2, 116);
+      // Specialty line (only if provided)
+      const cleanSpecialty = specialty.trim();
+      if (cleanSpecialty) {
+        ctx.font = 'bold 21px "Arial", sans-serif';
+        ctx.fillText(cleanSpecialty.toUpperCase(), width / 2, 116);
+      }
 
-      // Cédula & Matrícula line
+      // Cédula & Matrícula line (only non-empty values)
       ctx.font = 'bold 20px "Arial", sans-serif';
-      const cedulaText = cedula ? (cedula.toUpperCase().includes('C.I') ? cedula : `C.I. ${cedula}`) : '';
-      const licenseText = license ? (license.toUpperCase().includes('M.P') ? license : `M.P. ${license}`) : '';
+      const cleanCedula = cedula.trim();
+      const cleanLicense = license.trim();
+      const cedulaText = cleanCedula ? (cleanCedula.toUpperCase().includes('C.I') ? cleanCedula : `C.I. ${cleanCedula}`) : '';
+      const licenseText = cleanLicense ? (cleanLicense.toUpperCase().includes('M.P') ? cleanLicense : `M.P. ${cleanLicense}`) : '';
       const midLine = [cedulaText, licenseText].filter(Boolean).join(' • ');
-      ctx.fillText(midLine, width / 2, 158);
+      if (midLine) ctx.fillText(midLine, width / 2, 158);
 
-      // College & Republic line
-      ctx.font = '18px "Arial", sans-serif';
-      const collegeText = college ? `COL. MÉD: ${college}` : 'REPÚBLICA BOLIVARIANA DE VENEZUELA';
-      ctx.fillText(collegeText.toUpperCase(), width / 2, 198);
+      // College line (only if explicitly provided)
+      const cleanCollege = college.trim();
+      if (cleanCollege) {
+        ctx.font = '18px "Arial", sans-serif';
+        const collegeText = cleanCollege.toUpperCase().includes('COL') ? cleanCollege : `COL. MÉD: ${cleanCollege}`;
+        ctx.fillText(collegeText.toUpperCase(), width / 2, 198);
+      }
 
       // Small security seal code at bottom
       ctx.font = 'bold 12px "Courier New", monospace';
@@ -139,21 +150,36 @@ export const DoctorStampModal: React.FC<DoctorStampModalProps> = ({
       ctx.ellipse(width / 2, height / 2, width / 2 - 24, height / 2 - 24, 0, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.font = 'bold 28px "Arial Black", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText((name.startsWith('Dr') ? name : `Dr. ${name}`).toUpperCase(), width / 2, height / 2 - 50);
+      const trimmedName = name.trim();
+      if (trimmedName) {
+        ctx.font = 'bold 28px "Arial Black", sans-serif';
+        const cleanName = (/^dr(a)?\.?\s/i.test(trimmedName) ? trimmedName : `Dr. ${trimmedName}`).toUpperCase();
+        ctx.fillText(cleanName, width / 2, height / 2 - 50);
+      }
 
-      ctx.font = 'bold 20px "Arial", sans-serif';
-      ctx.fillText(specialty.toUpperCase(), width / 2, height / 2 - 10);
+      const cleanSpecialty = specialty.trim();
+      if (cleanSpecialty) {
+        ctx.font = 'bold 20px "Arial", sans-serif';
+        ctx.fillText(cleanSpecialty.toUpperCase(), width / 2, height / 2 - 10);
+      }
 
-      ctx.font = 'bold 19px "Arial", sans-serif';
-      const cedulaText = cedula ? `C.I. ${cedula}` : '';
-      const licenseText = license ? `M.P. ${license}` : '';
-      ctx.fillText([cedulaText, licenseText].filter(Boolean).join(' | '), width / 2, height / 2 + 28);
+      const cleanCedula = cedula.trim();
+      const cleanLicense = license.trim();
+      const cedulaText = cleanCedula ? `C.I. ${cleanCedula}` : '';
+      const licenseText = cleanLicense ? `M.P. ${cleanLicense}` : '';
+      const midLine = [cedulaText, licenseText].filter(Boolean).join(' | ');
+      if (midLine) {
+        ctx.font = 'bold 19px "Arial", sans-serif';
+        ctx.fillText(midLine, width / 2, height / 2 + 28);
+      }
 
-      ctx.font = '17px "Arial", sans-serif';
-      ctx.fillText((college || 'ANESTESIOLOGÍA').toUpperCase(), width / 2, height / 2 + 65);
+      const cleanCollege = college.trim();
+      if (cleanCollege) {
+        ctx.font = '17px "Arial", sans-serif';
+        ctx.fillText(cleanCollege.toUpperCase(), width / 2, height / 2 + 65);
+      }
     }
 
     return canvas.toDataURL('image/png');

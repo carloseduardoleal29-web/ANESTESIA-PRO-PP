@@ -18,6 +18,7 @@ import { AnimatedBanner } from './components/AnimatedBanner';
 import { forceAppUpdate, isStaticHostingEnvironment } from './registerServiceWorker';
 import { syncEducationResourcesWithServer } from './lib/educationStorage';
 import { recordSectionVisit, syncGlobalVisit } from './lib/statsService';
+import { reportDeviceInstallBeacon } from './lib/installTrackingService';
 import { lockViewportFraming } from './lib/viewportManager';
 import { RefreshCw, Sparkles, X, Crown, Palette, Edit3, ShieldAlert, Brain, Calculator, FileText, Monitor, Smartphone } from 'lucide-react';
 import { DeveloperFooter } from './components/DeveloperFooter';
@@ -351,6 +352,7 @@ export default function App() {
   useEffect(() => {
     syncGlobalVisit().catch(() => {});
     autoRestoreRegistrationAsync().catch(() => {});
+    reportDeviceInstallBeacon().catch(() => {});
   }, []);
 
   // Track visits to active main sections & nudge unregistered users as they explore

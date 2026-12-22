@@ -14,6 +14,7 @@ import {
   saveStoredUserProfile,
   isUserEliteActive,
   lookupUserProfileInCloud,
+  pullLatestUserProfileFromCloud,
   syncLocalProfileToCloudFirestore,
   hasPendingCloudSync
 } from '../lib/userRegistrationService';
@@ -86,53 +87,70 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
   const [showAdvancedCredentials, setShowAdvancedCredentials] = useState<boolean>(false);
   const [showCredentialVisualModal, setShowCredentialVisualModal] = useState<boolean>(false);
 
-  // Sync state when modal opens
+  // Sync state when modal opens (and pull latest Play Store <-> PC profile from cloud)
   useEffect(() => {
+    let cancelled = false;
+    const applyProfileToForm = (p: RegisteredUser) => {
+      setFullName(p.fullName || '');
+      setEmail(p.email || '');
+      setIdNumber(p.idNumber || '');
+      setCountry(p.country || '');
+      setSpecialty(p.specialty || '');
+      setPhone(p.phone || '');
+      setWorkplace(p.workplace || '');
+      setMedicalLicenseNumber(p.medicalLicenseNumber || '');
+      setCollegeRegistration(p.collegeRegistration || '');
+      setSubspecialty(p.subspecialty || '');
+      setDigitalSignatureUrl(p.digitalSignatureUrl || null);
+      setDigitalStampUrl(p.digitalStampUrl || null);
+      setAutoSendWhatsApp(p.autoSendConfig?.autoSendWhatsApp ?? true);
+      setAutoSendEmail(p.autoSendConfig?.autoSendEmail ?? true);
+      setDefaultRecipientPhone(p.autoSendConfig?.defaultRecipientPhone || '');
+      setDefaultRecipientEmail(p.autoSendConfig?.defaultRecipientEmail || '');
+    };
+
     if (isOpen) {
       const stored = getStoredUserProfile();
       setCurrentUser(stored);
       if (stored && !initialEditMode) {
         setIsEditing(false);
-        setFullName(stored.fullName || '');
-        setEmail(stored.email || '');
-        setIdNumber(stored.idNumber || '');
-        setCountry(stored.country || '🇻🇪 Venezuela');
-        setSpecialty(stored.specialty || SPECIALTY_OPTIONS[0]);
-        setPhone(stored.phone || '');
-        setWorkplace(stored.workplace || '');
-        setMedicalLicenseNumber(stored.medicalLicenseNumber || '');
-        setCollegeRegistration(stored.collegeRegistration || '');
-        setSubspecialty(stored.subspecialty || '');
-        setDigitalSignatureUrl(stored.digitalSignatureUrl || null);
-        setDigitalStampUrl(stored.digitalStampUrl || null);
-        setAutoSendWhatsApp(stored.autoSendConfig?.autoSendWhatsApp ?? true);
-        setAutoSendEmail(stored.autoSendConfig?.autoSendEmail ?? true);
-        setDefaultRecipientPhone(stored.autoSendConfig?.defaultRecipientPhone || '');
-        setDefaultRecipientEmail(stored.autoSendConfig?.defaultRecipientEmail || '');
+        applyProfileToForm(stored);
       } else {
         setIsEditing(true);
         if (stored) {
-          setFullName(stored.fullName || '');
-          setEmail(stored.email || '');
-          setIdNumber(stored.idNumber || '');
-          setCountry(stored.country || '🇻🇪 Venezuela');
-          setSpecialty(stored.specialty || SPECIALTY_OPTIONS[0]);
-          setPhone(stored.phone || '');
-          setWorkplace(stored.workplace || '');
-          setMedicalLicenseNumber(stored.medicalLicenseNumber || '');
-          setCollegeRegistration(stored.collegeRegistration || '');
-          setSubspecialty(stored.subspecialty || '');
-          setDigitalSignatureUrl(stored.digitalSignatureUrl || null);
-          setDigitalStampUrl(stored.digitalStampUrl || null);
-          setAutoSendWhatsApp(stored.autoSendConfig?.autoSendWhatsApp ?? true);
-          setAutoSendEmail(stored.autoSendConfig?.autoSendEmail ?? true);
-          setDefaultRecipientPhone(stored.autoSendConfig?.defaultRecipientPhone || '');
-          setDefaultRecipientEmail(stored.autoSendConfig?.defaultRecipientEmail || '');
+          applyProfileToForm(stored);
+        } else {
+          setFullName('');
+          setEmail('');
+          setIdNumber('');
+          setCountry('🇻🇪 Venezuela');
+          setSpecialty(SPECIALTY_OPTIONS[0]);
+          setPhone('');
+          setWorkplace('');
+          setMedicalLicenseNumber('');
+          setCollegeRegistration('');
+          setSubspecialty('');
+          setDigitalSignatureUrl(null);
+          setDigitalStampUrl(null);
         }
       }
       setErrorMessage(null);
       setSuccessToast(false);
+
+      if (stored?.id && !hasPendingCloudSync()) {
+        pullLatestUserProfileFromCloud(stored.id).then((fresh) => {
+          if (cancelled || !fresh) return;
+          setCurrentUser(fresh);
+          if (!initialEditMode) {
+            applyProfileToForm(fresh);
+          }
+          setLastCloudSynced(true);
+        }).catch(() => {});
+      }
     }
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, initialEditMode]);
 
   if (!isOpen) return null;
@@ -154,18 +172,21 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
       if (profile) {
         saveStoredUserProfile(profile);
 
-        // Also sync to preanesthesia storage doctor defaults
-        const licenseStr = profile.medicalLicenseNumber || profile.idNumber;
-        const fullLicense = profile.collegeRegistration 
-          ? `${licenseStr} | Col. ${profile.collegeRegistration}`
+        // Also sync to preanesthesia storage doctor defaults without inventing missing values
+        const licenseStr = (profile.medicalLicenseNumber || '').trim();
+        const colStr = (profile.collegeRegistration || '').trim();
+        const fullLicense = colStr
+          ? (licenseStr ? `${licenseStr} | Col. ${colStr}` : `Col. ${colStr}`)
           : licenseStr;
 
         saveDoctorCredentials({
-          doctorName: profile.fullName,
-          doctorCedula: profile.idNumber,
+          doctorName: profile.fullName || '',
+          doctorCedula: profile.idNumber || '',
           doctorLicense: fullLicense,
           doctorPhone: profile.phone || '',
-          doctorSpecialty: profile.subspecialty ? `${profile.specialty} — ${profile.subspecialty}` : profile.specialty,
+          doctorSpecialty: profile.specialty?.trim()
+            ? (profile.subspecialty?.trim() ? `${profile.specialty.trim()} — ${profile.subspecialty.trim()}` : profile.specialty.trim())
+            : '',
           doctorSignatureDataUrl: profile.digitalSignatureUrl || null,
           doctorStampDataUrl: profile.digitalStampUrl || null
         });
@@ -283,8 +304,8 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
         medicalLicenseNumber: medicalLicenseNumber.trim(),
         collegeRegistration: collegeRegistration.trim(),
         subspecialty: subspecialty.trim(),
-        digitalSignatureUrl: digitalSignatureUrl || undefined,
-        digitalStampUrl: digitalStampUrl || undefined,
+        digitalSignatureUrl: digitalSignatureUrl,
+        digitalStampUrl: digitalStampUrl,
         autoSendConfig: {
           autoSendWhatsApp,
           autoSendEmail,
@@ -294,10 +315,11 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
       });
 
       if (res.success && res.user) {
-        // Also sync to preanesthesia storage doctor defaults
-        const licenseStr = medicalLicenseNumber.trim() || idNumber.trim();
-        const fullLicense = collegeRegistration.trim() 
-          ? `${licenseStr} | Col. ${collegeRegistration.trim()}`
+        // Also sync to preanesthesia storage doctor defaults without inventing missing values
+        const licenseStr = medicalLicenseNumber.trim();
+        const colStr = collegeRegistration.trim();
+        const fullLicense = colStr
+          ? (licenseStr ? `${licenseStr} | Col. ${colStr}` : `Col. ${colStr}`)
           : licenseStr;
 
         saveDoctorCredentials({
@@ -305,7 +327,9 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
           doctorCedula: idNumber.trim(),
           doctorLicense: fullLicense,
           doctorPhone: phone.trim(),
-          doctorSpecialty: subspecialty.trim() ? `${specialty} — ${subspecialty.trim()}` : specialty,
+          doctorSpecialty: specialty.trim()
+            ? (subspecialty.trim() ? `${specialty.trim()} — ${subspecialty.trim()}` : specialty.trim())
+            : '',
           doctorSignatureDataUrl: digitalSignatureUrl,
           doctorStampDataUrl: digitalStampUrl
         });
@@ -446,51 +470,64 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
                   <h4 className="text-base sm:text-lg font-black text-white leading-tight">
                     {currentUser.fullName}
                   </h4>
-                  <p className="text-xs text-cyan-300 font-semibold flex items-center gap-1.5">
-                    <Stethoscope className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                    <span>{currentUser.specialty} {currentUser.subspecialty ? `— ${currentUser.subspecialty}` : ''}</span>
-                  </p>
+                  {currentUser.specialty?.trim() && (
+                    <p className="text-xs text-cyan-300 font-semibold flex items-center gap-1.5">
+                      <Stethoscope className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span>
+                        {currentUser.specialty.trim()}
+                        {currentUser.subspecialty?.trim() ? ` — ${currentUser.subspecialty.trim()}` : ''}
+                      </span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-800">
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Cédula / DNI:</span>
-                    <span className="font-mono font-black text-white text-xs">{currentUser.idNumber}</span>
-                  </div>
+                  {currentUser.idNumber?.trim() && (
+                    <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Cédula / DNI:</span>
+                      <span className="font-mono font-black text-white text-xs">{currentUser.idNumber.trim()}</span>
+                    </div>
+                  )}
 
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Reg. Médico / Matrícula:</span>
-                    <span className="font-mono font-black text-cyan-300 text-xs">{currentUser.medicalLicenseNumber || 'Registrado'}</span>
-                  </div>
+                  {currentUser.medicalLicenseNumber?.trim() && (
+                    <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Reg. Médico / Matrícula:</span>
+                      <span className="font-mono font-black text-cyan-300 text-xs">{currentUser.medicalLicenseNumber.trim()}</span>
+                    </div>
+                  )}
 
-                  {currentUser.collegeRegistration && (
+                  {currentUser.collegeRegistration?.trim() && (
                     <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 col-span-2">
                       <span className="text-[10px] uppercase font-bold text-slate-400 block">Colegio Médico / Colegiación:</span>
-                      <span className="font-mono text-amber-300 text-xs block">{currentUser.collegeRegistration}</span>
+                      <span className="font-mono text-amber-300 text-xs block">{currentUser.collegeRegistration.trim()}</span>
                     </div>
                   )}
 
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">País de Ejercicio:</span>
-                    <span className="font-bold text-white text-xs">{currentUser.country}</span>
-                  </div>
+                  {currentUser.country?.trim() && (
+                    <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">País de Ejercicio:</span>
+                      <span className="font-bold text-white text-xs">{currentUser.country.trim()}</span>
+                    </div>
+                  )}
 
-                  {currentUser.workplace && (
+                  {currentUser.workplace?.trim() && (
                     <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800">
                       <span className="text-[10px] uppercase font-bold text-slate-400 block">Hospital / Centro:</span>
-                      <span className="font-bold text-white text-xs truncate block">{currentUser.workplace}</span>
+                      <span className="font-bold text-white text-xs truncate block">{currentUser.workplace.trim()}</span>
                     </div>
                   )}
 
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 col-span-2">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Correo Electrónico:</span>
-                    <span className="font-mono text-cyan-300 text-xs truncate block">{currentUser.email}</span>
-                  </div>
+                  {currentUser.email?.trim() && !currentUser.email.trim().endsWith('@anestesiapro.app') && (
+                    <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 col-span-2">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Correo Electrónico:</span>
+                      <span className="font-mono text-cyan-300 text-xs truncate block">{currentUser.email.trim()}</span>
+                    </div>
+                  )}
 
-                  {currentUser.phone && (
+                  {currentUser.phone?.trim() && (
                     <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 col-span-2">
                       <span className="text-[10px] uppercase font-bold text-slate-400 block">Teléfono / WhatsApp:</span>
-                      <span className="font-mono text-white text-xs">{currentUser.phone}</span>
+                      <span className="font-mono text-white text-xs">{currentUser.phone.trim()}</span>
                     </div>
                   )}
                 </div>
@@ -1112,7 +1149,7 @@ export const UserRegistrationModal: React.FC<UserRegistrationModalProps> = ({
           onClose={() => setShowStampModal(false)}
           doctorName={fullName}
           doctorCedula={idNumber}
-          doctorLicense={medicalLicenseNumber || idNumber}
+          doctorLicense={medicalLicenseNumber}
           doctorSpecialty={specialty}
           doctorCollege={collegeRegistration}
           initialStampDataUrl={digitalStampUrl}

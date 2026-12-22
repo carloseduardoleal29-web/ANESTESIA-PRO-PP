@@ -240,10 +240,10 @@ export const PreanesthesiaModule: React.FC = () => {
     const isCustom = isLetterheadConfigured();
     setFormData(prev => ({
       ...prev,
-      anestesio: savedText.doctorName !== undefined ? savedText.doctorName : (prev.anestesio || creds.doctorName || 'Dr. Carlos Leal'),
+      anestesio: savedText.doctorName !== undefined ? savedText.doctorName : (prev.anestesio || creds.doctorName || ''),
       cedula: savedText.doctorCedula !== undefined ? savedText.doctorCedula : (prev.cedula || creds.doctorCedula || ''),
-      matricula: savedText.doctorLicense !== undefined ? savedText.doctorLicense : (prev.matricula || creds.doctorLicense || 'MP-84920 / CM-4521'),
-      telefono: savedText.doctorPhone !== undefined ? savedText.doctorPhone : (prev.telefono || creds.doctorPhone || '04243291438'),
+      matricula: savedText.doctorLicense !== undefined ? savedText.doctorLicense : (prev.matricula || creds.doctorLicense || ''),
+      telefono: savedText.doctorPhone !== undefined ? savedText.doctorPhone : (prev.telefono || creds.doctorPhone || ''),
       doctorSignatureDataUrl: prev.doctorSignatureDataUrl || creds.doctorSignatureDataUrl || null,
       doctorStampDataUrl: prev.doctorStampDataUrl || creds.doctorStampDataUrl || null,
       doctorSignatureScale: prev.doctorSignatureScale || getSavedSignatureScale(),
@@ -629,10 +629,10 @@ export const PreanesthesiaModule: React.FC = () => {
 • Reservar 02 unidades de Concentrado Globular (CG).
 • Normotermia activa: Manta térmica trans y postoperatoria.
 • Analgesia multimodal preventiva y control oportuno del dolor.`,
-      anestesio: prev.anestesio || creds.doctorName || 'Dr. Carlos Leal',
-      cedula: prev.cedula || creds.doctorCedula || '15489288',
-      matricula: prev.matricula || creds.doctorLicense || 'MP-84920 / CM-4521',
-      telefono: prev.telefono || creds.doctorPhone || '04243291438'
+      anestesio: prev.anestesio || creds.doctorName || '',
+      cedula: prev.cedula || creds.doctorCedula || '',
+      matricula: prev.matricula || creds.doctorLicense || '',
+      telefono: prev.telefono || creds.doctorPhone || ''
     }));
   };
 

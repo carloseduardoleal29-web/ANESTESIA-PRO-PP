@@ -248,7 +248,7 @@
       "#AnestesiaPro"
     ],
     "isCommunity": true,
-    "isCarousel": false,
+    "isCarousel": true,
     "fileSize": "8 láminas HD",
     "fileDataUrl": ""
   },
@@ -994,17 +994,20 @@
       "#AnestesiaPro",
       "#PublicacionOficial"
     ],
-    "updatedAt": "2026-12-20T11:24:28.335Z",
+    "updatedAt": "2026-12-20T11:50:39.278Z",
     "fileName": "162194.jpg",
     "isCommunity": true,
     "images": [
       "/uploads/laringoespasmo_slide_2.jpg"
     ],
     "fileDataUrl": "",
-    "fileSize": "1 lámina HD",
+    "fileSize": "2 láminas HD",
     "imagesData": [],
     "hasIndexedDBMedia": true,
-    "imageCaptions": [],
+    "imageCaptions": [
+      "Laringoespasmo en anestesia — Lámina 1",
+      "Laringoespasmo en anestesia — Lámina 2"
+    ],
     "cloudImageData": "",
     "carouselSlidesCount": 0,
     "replaceImages": true

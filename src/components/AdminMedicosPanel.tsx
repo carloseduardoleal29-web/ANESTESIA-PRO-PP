@@ -22,6 +22,11 @@ import {
   normalizePhoneForWhatsApp,
   isCarlosAdminUser
 } from '../lib/userRegistrationService';
+import {
+  AppInstallSummary,
+  fetchAppInstallSummary,
+  getCachedAppInstallSummary
+} from '../lib/installTrackingService';
 import { resolveAppUrl } from '../lib/statsService';
 import { isStaticHostingEnvironment } from '../registerServiceWorker';
 import { DigitalCredentialModal } from './DigitalCredentialModal';
@@ -86,6 +91,8 @@ function renderOriginBadge(m: RegisteredUser) {
 
 export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, onClose }) => {
   const [medicos, setMedicos] = useState<RegisteredUser[]>(() => getCachedRealRegisteredUsers());
+  const [installSummary, setInstallSummary] = useState<AppInstallSummary | null>(() => getCachedAppInstallSummary());
+  const [activeView, setActiveView] = useState<'doctors' | 'installs'>('doctors');
   const [statsSummary, setStatsSummary] = useState<RegistrationStatsSummary | null>(null);
   const [lastDocSnapshot, setLastDocSnapshot] = useState<any>(null);
   const [hasMore, setHasMore] = useState<boolean>(false);
@@ -136,13 +143,17 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
   const loadAndSyncDoctors = async (showNotice: boolean = false, forceCloud: boolean = false) => {
     setIsSyncingCloud(true);
     try {
-      const res = await Promise.race([
-        getRegisteredUsersList('2534', forceCloud, 100),
-        new Promise<any>((resolve) =>
-          setTimeout(() => resolve({ success: false, isTimeout: true }), forceCloud ? 10500 : 6500)
-        )
+      const [res, installsRes] = await Promise.all([
+        Promise.race([
+          getRegisteredUsersList('2534', forceCloud, 100),
+          new Promise<any>((resolve) =>
+            setTimeout(() => resolve({ success: false, isTimeout: true }), forceCloud ? 10500 : 6500)
+          )
+        ]),
+        fetchAppInstallSummary(forceCloud).catch(() => null)
       ]);
 
+      if (installsRes) setInstallSummary(installsRes);
       setLastSyncTime(new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }));
 
       if (res.success && Array.isArray(res.users)) {
@@ -152,7 +163,11 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
         setHasMore(Boolean(res.hasMore));
         if (showNotice) {
           const colleagues = res.users.filter((u: RegisteredUser) => !isCarlosAdminUser(u)).length;
-          showToast('ok', `Sincronizado: ${res.users.length} perfiles reales (${colleagues} colegas).`);
+          const psCount = installsRes?.totalPlayStore ?? installSummary?.totalPlayStore ?? 0;
+          showToast(
+            'ok',
+            `Sincronizado: ${res.users.length} registrados (${colleagues} colegas)${psCount > 0 ? ` • ${psCount} inst. Play Store` : ''}.`
+          );
         }
       } else if (res.isTimeout) {
         showToast('err', 'La nube tardó en responder. Se muestran los registros reales cargados.');
@@ -525,7 +540,9 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
               </span>
             </div>
             <p className="text-[0.68rem] text-slate-400 truncate">
-              {computedStats.colleagues} colegas reales • {computedStats.total} con fundador{lastSyncTime ? ` • ${lastSyncTime}` : ''}
+              {computedStats.colleagues} colegas registrados • {computedStats.total} con fundador
+              {(installSummary?.totalPlayStore || 0) > 0 ? ` • ${installSummary!.totalPlayStore} Play Store` : ''}
+              {lastSyncTime ? ` • ${lastSyncTime}` : ''}
             </p>
           </div>
         </div>
@@ -719,21 +736,42 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setSegmentFilter(item.id)}
+                onClick={() => {
+                  setActiveView('doctors');
+                  setSegmentFilter(item.id);
+                }}
                 className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-[0.7rem] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                  active ? item.accent : item.idle
+                  activeView === 'doctors' && active ? item.accent : item.idle
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{item.label}</span>
                 <span className={`px-1.5 py-0.2 rounded-md text-[0.65rem] font-black ${
-                  active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-white'
+                  activeView === 'doctors' && active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-white'
                 }`}>
                   {item.count}
                 </span>
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setActiveView('installs')}
+            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-[0.7rem] font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+              activeView === 'installs'
+                ? 'border-teal-300 bg-teal-400 text-slate-950'
+                : 'border-teal-500/45 bg-teal-950/45 text-teal-200 hover:bg-teal-900/60'
+            }`}
+            title="Ver instalaciones de Play Store y App PWA aunque no hayan completado el registro"
+          >
+            <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            <span>Instalaciones App</span>
+            <span className={`px-1.5 py-0.2 rounded-md text-[0.65rem] font-black ${
+              activeView === 'installs' ? 'bg-slate-950/20 text-slate-950' : 'bg-teal-900/90 text-teal-100'
+            }`}>
+              {installSummary?.totalDevices ?? 0}
+            </span>
+          </button>
         </div>
 
         {/* Row 2: País filter pills + Search bar */}
@@ -793,9 +831,94 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
         </div>
       </div>
 
-      {/* Main Scrollable Doctors Directory — takes ALL remaining viewport height */}
+      {/* Main Scrollable Area — Doctors Directory OR Play Store / App Installations View */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 py-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-        {initialFetching && medicos.length <= 1 ? (
+        {activeView === 'installs' ? (
+          <div className="space-y-4 max-w-5xl mx-auto">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3">
+              <div className="rounded-2xl bg-emerald-950/40 border border-emerald-500/35 p-3.5 space-y-1">
+                <span className="text-[0.66rem] uppercase font-bold text-emerald-300 block">Play Store</span>
+                <p className="text-2xl font-black text-white tabular-nums">{installSummary?.totalPlayStore ?? 0}</p>
+                <span className="text-[0.66rem] text-emerald-200/80 block">Dispositivos detectados</span>
+              </div>
+              <div className="rounded-2xl bg-cyan-950/40 border border-cyan-500/35 p-3.5 space-y-1">
+                <span className="text-[0.66rem] uppercase font-bold text-cyan-300 block">App PWA</span>
+                <p className="text-2xl font-black text-white tabular-nums">{installSummary?.totalPwa ?? 0}</p>
+                <span className="text-[0.66rem] text-cyan-200/80 block">Instalados desde web</span>
+              </div>
+              <div className="rounded-2xl bg-amber-950/40 border border-amber-500/35 p-3.5 space-y-1">
+                <span className="text-[0.66rem] uppercase font-bold text-amber-300 block">Sin registro aún</span>
+                <p className="text-2xl font-black text-white tabular-nums">{installSummary?.unregisteredTotal ?? 0}</p>
+                <span className="text-[0.66rem] text-amber-200/80 block">Abrieron sin llenar Carnet</span>
+              </div>
+              <div className="rounded-2xl bg-slate-900 border border-slate-700 p-3.5 space-y-1">
+                <span className="text-[0.66rem] uppercase font-bold text-slate-300 block">Con registro</span>
+                <p className="text-2xl font-black text-white tabular-nums">{installSummary?.registeredCount ?? 0}</p>
+                <span className="text-[0.66rem] text-slate-400 block">Instalación vinculada</span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 px-4 py-3 text-xs text-slate-300 leading-relaxed">
+              Cada dispositivo que abre la app desde <strong className="text-emerald-300">Google Play Store</strong> o como <strong className="text-cyan-300">App instalada</strong> queda contado una sola vez en la nube, aunque el médico no complete su Carnet. Los testers que instalaron antes de esta actualización aparecerán automáticamente la próxima vez que abran la app.
+            </div>
+
+            {(!installSummary || installSummary.devices.length === 0) ? (
+              <div className="py-12 text-center space-y-2 bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
+                <Smartphone className="w-9 h-9 text-teal-400 mx-auto" />
+                <p className="text-sm font-bold text-white">Aún no hay instalaciones reportadas desde esta versión.</p>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  En cuanto los testers de Play Store abran la app actualizada, aparecerán aquí uno por uno con su estado (registrado o sin registro aún).
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {installSummary.devices.map((dev) => {
+                  const isPS = dev.source === 'play_store';
+                  const platLabel = dev.platform === 'ios' ? 'iOS' : dev.platform === 'pc' ? 'PC' : 'Android';
+                  const shortId = dev.deviceId.slice(-6).toUpperCase();
+                  return (
+                    <div
+                      key={dev.deviceId}
+                      className="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.64rem] font-black border ${
+                          isPS
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                            : 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
+                        }`}>
+                          <Smartphone className="w-3 h-3" />
+                          {isPS ? 'Play Store' : 'App PWA'} • {platLabel}
+                        </span>
+                        <span className={`text-[0.64rem] font-bold px-2 py-0.5 rounded-full border ${
+                          dev.isRegistered
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        }`}>
+                          {dev.isRegistered ? 'Registrado' : 'Sin registro aún'}
+                        </span>
+                      </div>
+
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-bold text-white truncate">
+                          {dev.doctorName || `Dispositivo #${shortId}`}
+                        </p>
+                        <p className="text-[0.66rem] text-slate-400">
+                          Primera apertura: {formatDate(dev.firstSeenAt)}
+                        </p>
+                        {dev.lastSeenAt && dev.lastSeenAt !== dev.firstSeenAt && (
+                          <p className="text-[0.66rem] text-slate-500">
+                            Última actividad: {formatDate(dev.lastSeenAt)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : initialFetching && medicos.length <= 1 ? (
           <div className="py-16 text-center space-y-3">
             <RefreshCw className="w-7 h-7 text-cyan-400 animate-spin mx-auto" />
             <p className="text-xs text-slate-300 font-semibold">Consultando médicos reales en Cloud Firestore...</p>
@@ -893,7 +1016,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                           <CreditCard className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                           Cédula:
                         </span>
-                        <span className="font-mono font-bold text-white">{m.idNumber || 'Sin registrar'}</span>
+                        <span className="font-mono font-bold text-white">{m.idNumber?.trim() || '—'}</span>
                       </div>
                       {m.workplace && (
                         <div className="flex items-start gap-1.5 text-slate-300">
@@ -1042,7 +1165,7 @@ export const AdminMedicosPanel: React.FC<AdminMedicosPanelProps> = ({ isOpen, on
                           </div>
                         </td>
                         <td className="py-3 px-3 font-mono text-cyan-300 whitespace-nowrap">
-                          <span className="font-bold block">{m.idNumber || 'Sin registrar'}</span>
+                          <span className="font-bold block">{m.idNumber?.trim() || '—'}</span>
                           {m.medicalLicenseNumber && (
                             <span className="text-[0.65rem] text-slate-400 block">{m.medicalLicenseNumber}</span>
                           )}

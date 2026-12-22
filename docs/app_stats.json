@@ -1,7 +1,7 @@
 {
-  "visits": 2527,
-  "uniqueDevices": 240,
-  "appInstalls": 215,
+  "visits": 2351,
+  "uniqueDevices": 237,
+  "appInstalls": 214,
   "totalDownloads": 1362,
   "itemDownloads": {
     "res-modulo-preanestesia-consultado": 164,
@@ -116,19 +116,19 @@
   },
   "devices": {
     "Smartphone (Móvil) 📱": 1,
-    "Computadora PC (Windows) 💻": 62,
+    "Computadora PC (Windows) 💻": 53,
     "Tablet / iPad 📲": 1,
     "Tablet 📲": 12,
     "iPhone (Apple) 📱": 1,
-    "Computadora / PC 💻": 220,
+    "Computadora / PC 💻": 170,
     "Smartphone Android 📱": 8
   },
   "locations": {
-    "🇻🇪 Venezuela": 64,
+    "🇻🇪 Venezuela": 55,
     "🇦🇷 Argentina": 13,
     "🇲🇽 México": 41,
     "🇪🇸 España": 23,
-    "🇺🇸 Estados Unidos": 86,
+    "🇺🇸 Estados Unidos": 36,
     "🇨🇴 Colombia": 47,
     "🇻🇪 Venezuela / Latinoamérica": 1
   },

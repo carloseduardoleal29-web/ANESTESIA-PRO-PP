@@ -54,40 +54,81 @@ export function DigitalCredential({ user }: Props) {
           <div>
             <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Médico Especialista</span>
             <h3 className="text-lg font-black text-white">{user.fullName}</h3>
+            {user.subspecialty?.trim() && (
+              <p className="text-xs text-cyan-300 font-semibold mt-0.5">{user.subspecialty.trim()}</p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-xs">
-            <div>
-              <span className="text-[10px] font-semibold text-slate-400 block">Especialidad</span>
-              <span className="font-semibold text-cyan-300">{user.specialty || 'Anestesiología y Reanimación'}</span>
-            </div>
-            <div>
-              <span className="text-[10px] font-semibold text-slate-400 block">C.I. / Documento</span>
-              <span className="font-semibold text-slate-200">{user.idNumber || 'V-15.489.288'}</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div>
-              <span className="text-[10px] font-semibold text-slate-400 block">País</span>
-              <span className="font-semibold text-slate-200">{user.country || '🇻🇪 Venezuela'}</span>
-            </div>
-            <div>
-              <span className="text-[10px] font-semibold text-slate-400 block">Matrícula Médica</span>
-              <span className="font-semibold text-slate-200">MPPS-84920</span>
-            </div>
+            {user.specialty?.trim() && (
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400 block">Especialidad</span>
+                <span className="font-semibold text-cyan-300">{user.specialty.trim()}</span>
+              </div>
+            )}
+            {user.idNumber?.trim() && (
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400 block">C.I. / Documento</span>
+                <span className="font-semibold text-slate-200">{user.idNumber.trim()}</span>
+              </div>
+            )}
+            {user.country?.trim() && (
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400 block">País</span>
+                <span className="font-semibold text-slate-200">{user.country.trim()}</span>
+              </div>
+            )}
+            {user.medicalLicenseNumber?.trim() && (
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400 block">Matrícula Médica</span>
+                <span className="font-semibold text-slate-200 font-mono">{user.medicalLicenseNumber.trim()}</span>
+              </div>
+            )}
+            {user.collegeRegistration?.trim() && (
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400 block">Colegio de Médicos</span>
+                <span className="font-semibold text-slate-200 font-mono">{user.collegeRegistration.trim()}</span>
+              </div>
+            )}
+            {user.workplace?.trim() && (
+              <div className="col-span-2">
+                <span className="text-[10px] font-semibold text-slate-400 block">Hospital / Centro</span>
+                <span className="font-semibold text-slate-200">{user.workplace.trim()}</span>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Firma Autorizada y Código QR */}
-        <div className="p-3 bg-slate-950 rounded-2xl border border-slate-800 flex items-center justify-between">
-          <div>
-            <span className="text-[9px] text-slate-400 block uppercase font-bold">Firma Digitalizada</span>
-            <span className="text-2xl text-cyan-300 font-bold font-caveat block leading-none py-1">
-              Dr. {user.fullName.split(' ').pop()}
-            </span>
+        {/* Firma / Sello real y Código QR */}
+        <div className="p-3 bg-slate-950 rounded-2xl border border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            {user.digitalSignatureUrl || user.digitalStampUrl ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                {user.digitalSignatureUrl && (
+                  <div>
+                    <span className="text-[9px] text-slate-400 block uppercase font-bold mb-1">Firma Digitalizada</span>
+                    <div className="bg-white rounded-md px-2 py-1 inline-flex items-center justify-center max-h-12">
+                      <img src={user.digitalSignatureUrl} alt="Firma Digital" className="max-h-10 object-contain" />
+                    </div>
+                  </div>
+                )}
+                {user.digitalStampUrl && (
+                  <div>
+                    <span className="text-[9px] text-slate-400 block uppercase font-bold mb-1">Sello Digital</span>
+                    <div className="bg-white rounded-md px-2 py-1 inline-flex items-center justify-center max-h-12">
+                      <img src={user.digitalStampUrl} alt="Sello Digital" className="max-h-10 object-contain" />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div>
+                <span className="text-[9px] text-slate-400 block uppercase font-bold">Identificador de Carnet</span>
+                <span className="text-[11px] text-cyan-300 font-mono block py-0.5 truncate">{user.id}</span>
+              </div>
+            )}
           </div>
-          <div className="p-2 bg-white rounded-lg">
+          <div className="p-2 bg-white rounded-lg shrink-0">
             <QrCode className="w-8 h-8 text-slate-950" />
           </div>
         </div>

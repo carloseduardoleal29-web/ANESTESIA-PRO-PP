@@ -1,6 +1,6 @@
 import { LetterheadConfig, PatientPreanesthesiaRecord } from '../types/preanesthesia';
 import { LOGO_SHIELD_BASE64 } from './logoData';
-import { getStoredUserProfile, saveStoredUserProfile } from './userRegistrationService';
+import { getStoredUserProfile, saveStoredUserProfile, syncLocalProfileToCloudFirestore } from './userRegistrationService';
 
 const STORAGE_LETTERHEAD_KEY = 'anestesiapro_active_letterhead_config_v1';
 const STORAGE_PROFILES_KEY = 'anestesiapro_letterhead_profiles_v1';
@@ -20,11 +20,11 @@ export interface DoctorCredentials {
 }
 
 export const DEFAULT_DOCTOR_CREDENTIALS: DoctorCredentials = {
-  doctorName: 'Dr. Carlos Leal',
-  doctorCedula: '15.489.288',
-  doctorLicense: 'MP-84920 / CM-4521',
-  doctorPhone: '04243291438',
-  doctorSpecialty: 'Especialista en Anestesiología y Reanimación',
+  doctorName: '',
+  doctorCedula: '',
+  doctorLicense: '',
+  doctorPhone: '',
+  doctorSpecialty: '',
   doctorSignatureDataUrl: null,
   doctorStampDataUrl: null
 };
@@ -83,20 +83,23 @@ export function getSavedDoctorCredentials(): DoctorCredentials {
     };
 
     const profile = getStoredUserProfile();
-    const profileLicense = profile?.medicalLicenseNumber || profile?.collegeRegistration
-      ? `${profile.medicalLicenseNumber || ''} ${profile.collegeRegistration ? 'Col. ' + profile.collegeRegistration : ''}`.trim()
+    const profileLicense = profile?.medicalLicenseNumber?.trim() || profile?.collegeRegistration?.trim()
+      ? `${(profile.medicalLicenseNumber || '').trim()} ${profile.collegeRegistration?.trim() ? 'Col. ' + profile.collegeRegistration.trim() : ''}`.trim()
+      : '';
+    const profileSpecialty = profile?.specialty?.trim()
+      ? (profile.subspecialty?.trim() ? `${profile.specialty.trim()} — ${profile.subspecialty.trim()}` : profile.specialty.trim())
       : '';
 
     return {
-      doctorName: mergedText.doctorName !== undefined ? mergedText.doctorName : (profile?.fullName || DEFAULT_DOCTOR_CREDENTIALS.doctorName),
-      doctorCedula: mergedText.doctorCedula !== undefined ? mergedText.doctorCedula : (profile?.idNumber || DEFAULT_DOCTOR_CREDENTIALS.doctorCedula),
-      doctorLicense: mergedText.doctorLicense !== undefined ? mergedText.doctorLicense : (profileLicense || DEFAULT_DOCTOR_CREDENTIALS.doctorLicense),
-      doctorPhone: mergedText.doctorPhone !== undefined ? mergedText.doctorPhone : (profile?.phone || DEFAULT_DOCTOR_CREDENTIALS.doctorPhone),
-      doctorSpecialty: mergedText.doctorSpecialty || (profile?.specialty ? (profile.subspecialty ? `${profile.specialty} — ${profile.subspecialty}` : profile.specialty) : DEFAULT_DOCTOR_CREDENTIALS.doctorSpecialty),
-      doctorSignatureDataUrl: localDefaults.doctorSignatureDataUrl !== undefined && localDefaults.doctorSignatureDataUrl !== null
+      doctorName: mergedText.doctorName !== undefined ? mergedText.doctorName : (profile?.fullName || ''),
+      doctorCedula: mergedText.doctorCedula !== undefined ? mergedText.doctorCedula : (profile?.idNumber || ''),
+      doctorLicense: mergedText.doctorLicense !== undefined ? mergedText.doctorLicense : profileLicense,
+      doctorPhone: mergedText.doctorPhone !== undefined ? mergedText.doctorPhone : (profile?.phone || ''),
+      doctorSpecialty: mergedText.doctorSpecialty !== undefined ? mergedText.doctorSpecialty : profileSpecialty,
+      doctorSignatureDataUrl: localDefaults.doctorSignatureDataUrl !== undefined
         ? localDefaults.doctorSignatureDataUrl
         : (profile?.digitalSignatureUrl ?? null),
-      doctorStampDataUrl: localDefaults.doctorStampDataUrl !== undefined && localDefaults.doctorStampDataUrl !== null
+      doctorStampDataUrl: localDefaults.doctorStampDataUrl !== undefined
         ? localDefaults.doctorStampDataUrl
         : (profile?.digitalStampUrl ?? null)
     };
@@ -174,12 +177,13 @@ export function saveDoctorCredentials(creds: Partial<DoctorCredentials>): void {
 
       const updatedProfile = {
         ...profile,
-        fullName: textPayload.doctorName ? textPayload.doctorName : profile.fullName,
-        idNumber: textPayload.doctorCedula ? textPayload.doctorCedula : profile.idNumber,
-        medicalLicenseNumber: 'doctorLicense' in creds ? (textPayload.doctorLicense || '') : profile.medicalLicenseNumber,
-        phone: textPayload.doctorPhone ? textPayload.doctorPhone : profile.phone,
+        fullName: 'doctorName' in creds && (creds.doctorName ?? '').trim() ? (creds.doctorName ?? '').trim() : profile.fullName,
+        idNumber: 'doctorCedula' in creds ? (creds.doctorCedula ?? '').trim() : profile.idNumber,
+        medicalLicenseNumber: 'doctorLicense' in creds ? (creds.doctorLicense ?? '').trim() : profile.medicalLicenseNumber,
+        phone: 'doctorPhone' in creds ? (creds.doctorPhone ?? '').trim() : profile.phone,
         digitalSignatureUrl: nextSig,
-        digitalStampUrl: nextStamp
+        digitalStampUrl: nextStamp,
+        updatedAt: new Date().toISOString()
       };
 
       const changed =
@@ -191,11 +195,8 @@ export function saveDoctorCredentials(creds: Partial<DoctorCredentials>): void {
         updatedProfile.digitalStampUrl !== profile.digitalStampUrl;
 
       if (changed) {
-        try {
-          const pJson = JSON.stringify(updatedProfile);
-          localStorage.setItem('anestesiapro_registered_user', pJson);
-          sessionStorage.setItem('anestesiapro_registered_user', pJson);
-        } catch {}
+        saveStoredUserProfile(updatedProfile);
+        syncLocalProfileToCloudFirestore(updatedProfile, true).catch(() => {});
       }
     }
   } catch (e) {}
@@ -213,7 +214,7 @@ export const DEFAULT_LETTERHEAD_CONFIG: LetterheadConfig = {
   email: 'carloseduardoleal29@gmail.com',
   doctorName: 'Dr. Carlos Leal',
   doctorSpecialty: 'Especialista en Anestesiología y Reanimación',
-  doctorLicense: 'MP-84920 / CM-4521',
+  doctorLicense: '',
   doctorPhone: '04243291438',
   doctorEmail: 'carloseduardoleal29@gmail.com',
   hospitalLogoBase64: LOGO_SHIELD_BASE64 || null,
@@ -439,12 +440,12 @@ export function createEmptyPreanesthesiaRecord(): PatientPreanesthesiaRecord {
     bloodReserve: 'No requerida',
     specialRecommendations: 'Profilaxis antiemética multimodal (Dexametasona + Ondansetrón). Prevención de hipotermia activa con manta térmica.',
 
-    // Evaluador Anestesiólogo (asignado en la ficha)
-    evaluatorDoctorName: savedCreds.doctorName || 'Dr. Carlos Leal',
-    evaluatorDoctorCedula: savedCreds.doctorCedula || '15.489.288',
-    evaluatorDoctorLicense: savedCreds.doctorLicense || 'MP-84920 / CM-4521',
-    evaluatorDoctorPhone: savedCreds.doctorPhone || '04243291438',
-    evaluatorDoctorSpecialty: savedCreds.doctorSpecialty || 'Especialista en Anestesiología y Reanimación',
+    // Evaluador Anestesiólogo (solo datos reales cargados por el médico)
+    evaluatorDoctorName: savedCreds.doctorName || '',
+    evaluatorDoctorCedula: savedCreds.doctorCedula || '',
+    evaluatorDoctorLicense: savedCreds.doctorLicense || '',
+    evaluatorDoctorPhone: savedCreds.doctorPhone || '',
+    evaluatorDoctorSpecialty: savedCreds.doctorSpecialty || '',
 
     // Paraclínicos y Gabinete
     paraclinics: {

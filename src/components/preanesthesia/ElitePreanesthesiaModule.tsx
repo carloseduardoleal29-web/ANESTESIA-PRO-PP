@@ -298,10 +298,10 @@ export const ElitePreanesthesiaModule: React.FC = () => {
       <DoctorStampModal
         isOpen={showStampModal}
         onClose={() => setShowStampModal(false)}
-        doctorName={letterhead.doctorName || 'Dr. Carlos Leal'}
-        doctorCedula={getSavedDoctorCredentials().doctorCedula || '15.489.288'}
-        doctorLicense={getSavedDoctorCredentials().doctorLicense || letterhead.doctorLicense || 'MP-84920'}
-        doctorSpecialty={letterhead.doctorSpecialty || 'Médico Anestesiólogo'}
+        doctorName={getSavedDoctorCredentials().doctorName || letterhead.doctorName || ''}
+        doctorCedula={getSavedDoctorCredentials().doctorCedula || ''}
+        doctorLicense={getSavedDoctorCredentials().doctorLicense || ''}
+        doctorSpecialty={getSavedDoctorCredentials().doctorSpecialty || ''}
         initialStampDataUrl={doctorStamp}
         onSaveStamp={handleSaveDoctorStamp}
       />

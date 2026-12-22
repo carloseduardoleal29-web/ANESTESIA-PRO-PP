@@ -32,10 +32,12 @@ function buildProfileSyncSignature(user: RegisteredUser): string {
     user.medicalLicenseNumber || '',
     user.collegeRegistration || '',
     user.subspecialty || '',
+    user.installSource || '',
     user.elitePlan?.status || '',
     user.elitePlan?.planType || '',
-    user.digitalSignatureUrl ? `sig:${user.digitalSignatureUrl.length}` : '',
-    user.digitalStampUrl ? `stp:${user.digitalStampUrl.length}` : ''
+    user.digitalSignatureUrl ? `sig:${user.digitalSignatureUrl.length}` : 'sig:none',
+    user.digitalStampUrl ? `stp:${user.digitalStampUrl.length}` : 'stp:none',
+    user.updatedAt || ''
   ].join('::');
 }
 
@@ -110,15 +112,281 @@ function writePersistentAdminCrmCache(users: RegisteredUser[]): void {
   } catch {}
 }
 
+const PROFILE_MEDIA_COL = 'usuarios_anestesiapro';
+const MAX_MEDIA_BYTES = 140000;
+
+function getProfileMediaDocId(userId: string): string {
+  return `profile_media_${String(userId || '').trim()}`;
+}
+
 function buildCloudSafeUserPayload(user: RegisteredUser): Record<string, any> {
   const raw = JSON.parse(JSON.stringify(user || {}));
+  raw.hasDigitalSignature = Boolean(user.digitalSignatureUrl);
+  raw.hasDigitalStamp = Boolean(user.digitalStampUrl);
   if (typeof raw.digitalSignatureUrl === 'string' && raw.digitalSignatureUrl.startsWith('data:')) {
     delete raw.digitalSignatureUrl;
   }
   if (typeof raw.digitalStampUrl === 'string' && raw.digitalStampUrl.startsWith('data:')) {
     delete raw.digitalStampUrl;
   }
+  // Never persist relative /uploads/ paths that break on Play Store / static hosts
+  if (typeof raw.digitalSignatureUrl === 'string' && raw.digitalSignatureUrl.startsWith('/uploads/')) {
+    delete raw.digitalSignatureUrl;
+  }
+  if (typeof raw.digitalStampUrl === 'string' && raw.digitalStampUrl.startsWith('/uploads/')) {
+    delete raw.digitalStampUrl;
+  }
   return raw;
+}
+
+async function compressMediaForCloud(dataUrl?: string | null): Promise<string> {
+  if (!dataUrl || typeof dataUrl !== 'string') return '';
+  if (!dataUrl.startsWith('data:image/')) {
+    // Skip relative server paths that don't work cross-origin
+    if (dataUrl.startsWith('/uploads/')) return '';
+    return dataUrl;
+  }
+  if (dataUrl.length <= MAX_MEDIA_BYTES) return dataUrl;
+  if (typeof document === 'undefined') return '';
+  return new Promise((resolve) => {
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 360;
+          let w = img.naturalWidth || img.width || maxDim;
+          let h = img.naturalHeight || img.height || 180;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return resolve('');
+          ctx.drawImage(img, 0, 0, w, h);
+          const png = canvas.toDataURL('image/png');
+          if (png.length <= MAX_MEDIA_BYTES) return resolve(png);
+          const webp = canvas.toDataURL('image/webp', 0.78);
+          if (webp.length <= MAX_MEDIA_BYTES) return resolve(webp);
+          const jpg = canvas.toDataURL('image/jpeg', 0.72);
+          return resolve(jpg.length <= MAX_MEDIA_BYTES ? jpg : '');
+        } catch {
+          resolve('');
+        }
+      };
+      img.onerror = () => resolve('');
+      img.src = dataUrl;
+    } catch {
+      resolve('');
+    }
+  });
+}
+
+/**
+ * Stores compact signature & stamp in a dedicated Firestore doc outside registered_users
+ * so Play Store and PC web share them seamlessly without bloating Admin list queries.
+ */
+async function saveProfileMediaToCloud(
+  userId: string,
+  digitalSignatureUrl: string | undefined | null,
+  digitalStampUrl: string | undefined | null,
+  updatedAtIso: string
+): Promise<boolean> {
+  if (!db || !userId || Date.now() < clientUserFirestoreQuotaUntil) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  try {
+    const [sig, stamp] = await Promise.all([
+      compressMediaForCloud(digitalSignatureUrl),
+      compressMediaForCloud(digitalStampUrl)
+    ]);
+    const payload = {
+      type: 'profile_media',
+      ownerId: userId,
+      digitalSignatureUrl: sig,
+      digitalStampUrl: stamp,
+      updatedAt: updatedAtIso
+    };
+    const ok = await Promise.race([
+      setDoc(doc(db, PROFILE_MEDIA_COL, getProfileMediaDocId(userId)), payload, { merge: true }).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000))
+    ]);
+    return ok;
+  } catch (err: any) {
+    if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
+      markUserFirestoreQuotaExceeded();
+    }
+    return false;
+  }
+}
+
+async function loadProfileMediaFromCloud(
+  userId: string
+): Promise<{ digitalSignatureUrl?: string; digitalStampUrl?: string; updatedAt?: string } | null> {
+  if (!db || !userId || Date.now() < clientUserFirestoreQuotaUntil) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  try {
+    const snap = await Promise.race([
+      getDoc(doc(db, PROFILE_MEDIA_COL, getProfileMediaDocId(userId))),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))
+    ]);
+    if (snap && snap.exists()) {
+      const data = snap.data() as any;
+      if (data && data.type === 'profile_media') {
+        return {
+          digitalSignatureUrl: typeof data.digitalSignatureUrl === 'string' ? data.digitalSignatureUrl : undefined,
+          digitalStampUrl: typeof data.digitalStampUrl === 'string' ? data.digitalStampUrl : undefined,
+          updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined
+        };
+      }
+    }
+  } catch (err: any) {
+    if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
+      markUserFirestoreQuotaExceeded();
+    }
+  }
+  return null;
+}
+
+function getProfileTimestampMs(p?: Partial<RegisteredUser> | null): number {
+  if (!p) return 0;
+  const raw = p.updatedAt || p.lastActiveAt || p.registeredAt || '';
+  if (!raw) return 0;
+  if (typeof raw === 'object' && typeof (raw as any).toMillis === 'function') {
+    return (raw as any).toMillis();
+  }
+  if (typeof raw === 'object' && typeof (raw as any).seconds === 'number') {
+    return (raw as any).seconds * 1000;
+  }
+  const ms = new Date(String(raw)).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Pulls the latest profile + signature/stamp for the active user directly from Firestore
+ * (2 targeted reads max, 3s timeout, quota-safe) so Play Store & PC web always stay identical.
+ */
+export async function pullLatestUserProfileFromCloud(
+  userIdOverride?: string,
+  options?: { applyToPreanesthesia?: boolean }
+): Promise<RegisteredUser | null> {
+  if (typeof window === 'undefined' || !db || Date.now() < clientUserFirestoreQuotaUntil) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  const local = getStoredUserProfile();
+  const targetId = (userIdOverride || local?.id || '').trim();
+  if (!targetId) return null;
+
+  try {
+    const [profileSnap, mediaData] = await Promise.all([
+      Promise.race([
+        getDoc(doc(db, 'registered_users', targetId)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))
+      ]),
+      loadProfileMediaFromCloud(targetId)
+    ]);
+
+    if (!profileSnap || !profileSnap.exists()) {
+      if (mediaData && local) {
+        const mergedMediaOnly: RegisteredUser = {
+          ...local,
+          digitalSignatureUrl: mediaData.digitalSignatureUrl !== undefined ? (mediaData.digitalSignatureUrl || undefined) : local.digitalSignatureUrl,
+          digitalStampUrl: mediaData.digitalStampUrl !== undefined ? (mediaData.digitalStampUrl || undefined) : local.digitalStampUrl,
+          hasDigitalSignature: Boolean(mediaData.digitalSignatureUrl ?? local.digitalSignatureUrl),
+          hasDigitalStamp: Boolean(mediaData.digitalStampUrl ?? local.digitalStampUrl)
+        };
+        saveStoredUserProfile(mergedMediaOnly);
+        return mergedMediaOnly;
+      }
+      return null;
+    }
+
+    const rawCloud = { ...(profileSnap.data() as any), id: (profileSnap.data() as any)?.id || profileSnap.id } as RegisteredUser;
+    const cloudMs = getProfileTimestampMs(rawCloud);
+    const localMs = getProfileTimestampMs(local);
+    const mediaMs = mediaData?.updatedAt ? new Date(mediaData.updatedAt).getTime() : 0;
+
+    // Resolve signature & stamp accurately (including explicit deletions via empty string "")
+    const resolvedSig =
+      mediaData && mediaData.digitalSignatureUrl !== undefined && (!local || mediaMs >= localMs || !local.digitalSignatureUrl)
+        ? (mediaData.digitalSignatureUrl || undefined)
+        : (rawCloud.digitalSignatureUrl && !rawCloud.digitalSignatureUrl.startsWith('/uploads/')
+            ? rawCloud.digitalSignatureUrl
+            : (local?.digitalSignatureUrl || undefined));
+
+    const resolvedStamp =
+      mediaData && mediaData.digitalStampUrl !== undefined && (!local || mediaMs >= localMs || !local.digitalStampUrl)
+        ? (mediaData.digitalStampUrl || undefined)
+        : (rawCloud.digitalStampUrl && !rawCloud.digitalStampUrl.startsWith('/uploads/')
+            ? rawCloud.digitalStampUrl
+            : (local?.digitalStampUrl || undefined));
+
+    const isCloudNewer = !local || cloudMs >= localMs;
+    const baseWinner = isCloudNewer ? rawCloud : local!;
+    const other = isCloudNewer ? local : rawCloud;
+    const mergedInstallSource: InstallSource =
+      rawCloud.installSource === 'play_store' || local?.installSource === 'play_store'
+        ? 'play_store'
+        : (baseWinner.installSource || other?.installSource || 'web');
+
+    const resolvedUser: RegisteredUser = {
+      ...(other || {}),
+      ...baseWinner,
+      id: targetId,
+      fullName: baseWinner.fullName || other?.fullName || '',
+      email: baseWinner.email || other?.email || '',
+      idNumber: baseWinner.idNumber !== undefined ? baseWinner.idNumber : (other?.idNumber || ''),
+      phone: baseWinner.phone !== undefined ? baseWinner.phone : (other?.phone || ''),
+      country: baseWinner.country !== undefined ? baseWinner.country : (other?.country || ''),
+      specialty: baseWinner.specialty !== undefined ? baseWinner.specialty : (other?.specialty || ''),
+      subspecialty: baseWinner.subspecialty !== undefined ? baseWinner.subspecialty : (other?.subspecialty || ''),
+      workplace: baseWinner.workplace !== undefined ? baseWinner.workplace : (other?.workplace || ''),
+      medicalLicenseNumber: baseWinner.medicalLicenseNumber !== undefined ? baseWinner.medicalLicenseNumber : (other?.medicalLicenseNumber || ''),
+      collegeRegistration: baseWinner.collegeRegistration !== undefined ? baseWinner.collegeRegistration : (other?.collegeRegistration || ''),
+      digitalSignatureUrl: resolvedSig,
+      digitalStampUrl: resolvedStamp,
+      hasDigitalSignature: Boolean(resolvedSig),
+      hasDigitalStamp: Boolean(resolvedStamp),
+      installSource: mergedInstallSource,
+      elitePlan: pickBestElitePlan(rawCloud.elitePlan, local?.elitePlan),
+      updatedAt: (cloudMs >= localMs ? rawCloud.updatedAt : local?.updatedAt) || new Date().toISOString()
+    };
+
+    saveStoredUserProfile(resolvedUser);
+    writeSyncedProfileSignature(buildProfileSyncSignature(resolvedUser));
+
+    if (options?.applyToPreanesthesia !== false) {
+      try {
+        const licenseStr = (resolvedUser.medicalLicenseNumber || '').trim();
+        const colStr = (resolvedUser.collegeRegistration || '').trim();
+        const textPayload = {
+          doctorName: resolvedUser.fullName || '',
+          doctorCedula: resolvedUser.idNumber || '',
+          doctorLicense: colStr ? (licenseStr ? `${licenseStr} | Col. ${colStr}` : `Col. ${colStr}`) : licenseStr,
+          doctorPhone: resolvedUser.phone || '',
+          doctorSpecialty: resolvedUser.specialty?.trim()
+            ? (resolvedUser.subspecialty?.trim() ? `${resolvedUser.specialty.trim()} — ${resolvedUser.subspecialty.trim()}` : resolvedUser.specialty.trim())
+            : ''
+        };
+        const textJson = JSON.stringify(textPayload);
+        localStorage.setItem('anestesiapro_doctor_text_creds_v1', textJson);
+        sessionStorage.setItem('anestesiapro_doctor_text_creds_v1', textJson);
+        localStorage.setItem('anestesiapro_doctor_default_credentials_v1', JSON.stringify({
+          ...textPayload,
+          doctorSignatureDataUrl: resolvedUser.digitalSignatureUrl || null,
+          doctorStampDataUrl: resolvedUser.digitalStampUrl || null
+        }));
+      } catch {}
+    }
+
+    return resolvedUser;
+  } catch (err: any) {
+    if (String(err?.message || err?.code || '').toLowerCase().includes('quota') || err?.code === 'resource-exhausted') {
+      markUserFirestoreQuotaExceeded();
+    }
+    return null;
+  }
 }
 
 export function invalidateRegisteredUsersCache(): void {
@@ -339,24 +607,30 @@ export function persistAuthorAdminFlags(): void {
 }
 
 function buildMasterCarlosProfile(base?: Partial<RegisteredUser> | null): RegisteredUser {
+  const hasExplicit = <K extends keyof RegisteredUser>(key: K): boolean =>
+    Boolean(base && Object.prototype.hasOwnProperty.call(base, key) && base[key] !== undefined);
+
   return {
     ...(base || {}),
     id: 'usr_carlos_leal_admin',
-    fullName: base?.fullName && base.fullName.toLowerCase().includes('carlos') ? base.fullName : 'Dr. Carlos Eduardo Leal',
-    idNumber: base?.idNumber && base.idNumber.replace(/[^0-9]/g, '') === '15489288' ? base.idNumber : 'V-15.489.288',
-    email: 'carloseduardoleal29@gmail.com',
-    country: base?.country || '🇻🇪 Venezuela',
-    specialty: base?.specialty || 'Médico Especialista en Anestesiología y Reanimación',
-    subspecialty: base?.subspecialty || 'Anestesiología Cardiovascular y TIVA',
-    workplace: base?.workplace || 'Maracay, Edo. Aragua',
-    phone: base?.phone || '+584243291438',
-    medicalLicenseNumber: base?.medicalLicenseNumber || 'MPPS-84920',
-    collegeRegistration: base?.collegeRegistration || 'CM-4521',
+    fullName: hasExplicit('fullName') ? String(base!.fullName || '').trim() || 'Dr. Carlos Eduardo Leal' : 'Dr. Carlos Eduardo Leal',
+    idNumber: hasExplicit('idNumber') ? String(base!.idNumber || '').trim() : '',
+    email: hasExplicit('email') ? String(base!.email || '').trim().toLowerCase() || 'carloseduardoleal29@gmail.com' : 'carloseduardoleal29@gmail.com',
+    country: hasExplicit('country') ? String(base!.country || '').trim() : '',
+    specialty: hasExplicit('specialty') ? String(base!.specialty || '').trim() : '',
+    subspecialty: hasExplicit('subspecialty') ? String(base!.subspecialty || '').trim() : '',
+    workplace: hasExplicit('workplace') ? String(base!.workplace || '').trim() : '',
+    phone: hasExplicit('phone') ? String(base!.phone || '').trim() : '',
+    medicalLicenseNumber: hasExplicit('medicalLicenseNumber') ? String(base!.medicalLicenseNumber || '').trim() : '',
+    collegeRegistration: hasExplicit('collegeRegistration') ? String(base!.collegeRegistration || '').trim() : '',
+    digitalSignatureUrl: hasExplicit('digitalSignatureUrl') ? (base!.digitalSignatureUrl || undefined) : undefined,
+    digitalStampUrl: hasExplicit('digitalStampUrl') ? (base!.digitalStampUrl || undefined) : undefined,
     role: 'admin',
     isAdmin: true,
-    registeredAt: base?.registeredAt || '2026-10-01T00:00:00.000Z',
-    lastActiveAt: new Date().toISOString(),
+    registeredAt: base?.registeredAt || '',
+    lastActiveAt: base?.lastActiveAt || new Date().toISOString(),
     device: base?.device || 'Smartphone / Web (Autor y Fundador)',
+    installSource: base?.installSource || detectInstallSource(),
     elitePlan: {
       status: 'active',
       planType: 'lifetime',
@@ -442,8 +716,8 @@ export function getStoredUserProfile(): RegisteredUser | null {
               email: candidateEmail,
               idNumber: candidateCedula,
               phone: alt?.phone || alt?.doctorPhone || '',
-              country: alt?.country || '🇻🇪 Venezuela',
-              specialty: alt?.specialty || alt?.doctorSpecialty || 'Médico Especialista en Anestesiología',
+              country: alt?.country || '',
+              specialty: alt?.specialty || alt?.doctorSpecialty || '',
               digitalSignatureUrl: alt?.digitalSignatureUrl || alt?.doctorSignatureDataUrl || undefined,
               digitalStampUrl: alt?.digitalStampUrl || alt?.doctorStampDataUrl || undefined,
               registeredAt: alt?.registeredAt || alt?.createdAt || new Date().toISOString(),
@@ -492,8 +766,8 @@ export function getStoredUserProfile(): RegisteredUser | null {
         email: email || '',
         idNumber: cedula || '',
         phone: phone || '',
-        country: '🇻🇪 Venezuela',
-        specialty: 'Médico Especialista en Anestesiología',
+        country: '',
+        specialty: '',
         registeredAt: new Date().toISOString(),
         lastActiveAt: new Date().toISOString(),
         elitePlan: savedEliteStatus === 'active'
@@ -633,7 +907,23 @@ export async function autoRestoreRegistrationAsync(): Promise<RegisteredUser | n
       persistAuthorAdminFlags();
     }
     saveStoredUserProfile(current);
-    if (shouldRunHeartbeat()) {
+
+    // Pull latest cloud profile + signature/stamp ONCE per session so Play Store & PC stay synced
+    try {
+      const pullKey = `anestesiapro_profile_pulled_${current.id}`;
+      if (!sessionStorage.getItem(pullKey) && !hasPendingCloudSync()) {
+        sessionStorage.setItem(pullKey, '1');
+        pullLatestUserProfileFromCloud(current.id).catch(() => {});
+      }
+    } catch {}
+
+    if (hasPendingCloudSync()) {
+      syncLocalProfileToCloudFirestore(current, true).then((res) => {
+        if (res.cloudSynced) {
+          try { localStorage.setItem(LAST_ACTIVE_HEARTBEAT_KEY, String(Date.now())); } catch {}
+        }
+      }).catch(() => {});
+    } else if (shouldRunHeartbeat()) {
       const wasActive = current.elitePlan?.status === 'active';
       syncLocalProfileToCloudFirestore(current).then((res) => {
         if (res.cloudSynced) {
@@ -644,14 +934,6 @@ export async function autoRestoreRegistrationAsync(): Promise<RegisteredUser | n
           }
         }
       }).catch(() => {});
-    } else if (!isCarlosAdminUser(current) && current.elitePlan?.status !== 'active') {
-      try {
-        const bootChecked = sessionStorage.getItem('anestesiapro_elite_boot_checked');
-        if (!bootChecked) {
-          sessionStorage.setItem('anestesiapro_elite_boot_checked', '1');
-          refreshUserEliteStatusFromCloud(false).catch(() => {});
-        }
-      } catch {}
     }
     return current;
   }
@@ -850,13 +1132,15 @@ export async function syncLocalProfileToCloudFirestore(
   let serverSynced = false;
   let serverFirestoreSaved = false;
   let firestoreSynced = false;
+  const nowIso = new Date().toISOString();
   let finalUser: RegisteredUser = {
     ...user,
     id: user.id || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    installSource: user.installSource || detectInstallSource(),
+    installSource: user.installSource === 'play_store' || detectInstallSource() === 'play_store' ? 'play_store' : (user.installSource || detectInstallSource()),
     appLanguage: user.appLanguage || detectAppLanguage(),
     appVersion: APP_VERSION,
-    lastActiveAt: new Date().toISOString()
+    lastActiveAt: nowIso,
+    updatedAt: user.updatedAt || nowIso
   };
 
   // Skip completely if nothing changed and not expired heartbeat (prevents redundant reads/writes)
@@ -873,7 +1157,15 @@ export async function syncLocalProfileToCloudFirestore(
   }
 
   try {
-    // 1. Upload to server backup first with strict 3s timeout
+    // 1. Always sync compact signature & stamp directly to dedicated Firestore profile_media doc
+    const mediaSyncPromise = saveProfileMediaToCloud(
+      finalUser.id,
+      finalUser.digitalSignatureUrl,
+      finalUser.digitalStampUrl,
+      finalUser.updatedAt || nowIso
+    );
+
+    // 2. Upload to server backup first with strict 3s timeout
     if (!isStaticHostingEnvironment()) {
       try {
         const controller = new AbortController();
@@ -893,6 +1185,10 @@ export async function syncLocalProfileToCloudFirestore(
             finalUser = {
               ...finalUser,
               ...srvData.user,
+              // Keep local data URL signature/stamp intact (never replace with relative /uploads path)
+              digitalSignatureUrl: finalUser.digitalSignatureUrl ?? srvData.user.digitalSignatureUrl,
+              digitalStampUrl: finalUser.digitalStampUrl ?? srvData.user.digitalStampUrl,
+              installSource: finalUser.installSource === 'play_store' || srvData.user.installSource === 'play_store' ? 'play_store' : (srvData.user.installSource || finalUser.installSource),
               elitePlan: pickBestElitePlan(srvData.user.elitePlan, finalUser.elitePlan)
             };
             saveStoredUserProfile(finalUser);
@@ -901,17 +1197,17 @@ export async function syncLocalProfileToCloudFirestore(
       } catch {}
     }
 
-    // 2. Fallback direct Cloud Firestore write with strict 2.5s timeout ONLY if server did not already persist it
-    if (db && !serverFirestoreSaved && Date.now() >= clientUserFirestoreQuotaUntil) {
+    // 3. Direct Cloud Firestore write (always runs on static/Play Store hosts or when server did not persist)
+    if (db && (!serverFirestoreSaved || forceSync) && Date.now() >= clientUserFirestoreQuotaUntil) {
       try {
         const userId = finalUser.id;
         const cleanPayload = buildCloudSafeUserPayload(finalUser);
         const written = await Promise.race([
           setDoc(doc(db, 'registered_users', userId), {
             ...cleanPayload,
-            updatedAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
+            updatedAt: finalUser.updatedAt || nowIso
           }, { merge: true }).then(() => true),
-          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2500))
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000))
         ]);
         firestoreSynced = written;
       } catch (err: any) {
@@ -920,6 +1216,8 @@ export async function syncLocalProfileToCloudFirestore(
         }
       }
     }
+
+    await mediaSyncPromise;
   } catch (err) {
     console.warn('[AnestesiaPro User] Background profile sync notice:', err);
   }
@@ -1042,25 +1340,11 @@ export function activateUserEliteWithCode(code: string): { success: boolean; mes
       localStorage.setItem('anestesiapro_is_author_admin', 'true');
       sessionStorage.setItem('anestesiapro_author_session', 'true');
     }
-    const profile: RegisteredUser = {
-      id: 'usr_carlos_leal_admin',
-      fullName: 'Dr. Carlos Eduardo Leal',
-      email: 'carloseduardoleal29@gmail.com',
-      idNumber: 'V-15.489.288',
-      country: '🇻🇪 Venezuela',
-      specialty: 'Médico Especialista en Anestesiología y Reanimación',
-      role: 'admin',
-      isAdmin: true,
-      registeredAt: '2026-10-01T00:00:00.000Z',
-      elitePlan: {
-        status: 'active',
-        planType: 'lifetime',
-        activatedAt: '2026-10-01T00:00:00.000Z',
-        expiresAt: 'Permanente (Autor y Fundador)'
-      }
-    };
+    const existingLocal = getStoredUserProfile();
+    const profile: RegisteredUser = buildMasterCarlosProfile(existingLocal);
     saveStoredUserProfile(profile);
-    syncLocalProfileToCloudFirestore(profile).catch(() => {});
+    // Pull cloud profile so PIN login on a new device loads the real saved Carnet instead of overwriting it
+    pullLatestUserProfileFromCloud('usr_carlos_leal_admin').catch(() => {});
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('anestesiapro_user_profile_updated', { detail: profile }));
       window.dispatchEvent(new CustomEvent('anestesiapro_elite_unlocked', { detail: { isAuthor: true } }));
@@ -1243,8 +1527,8 @@ export async function registerUserProfile(formData: {
   medicalLicenseNumber?: string;
   collegeRegistration?: string;
   subspecialty?: string;
-  digitalSignatureUrl?: string;
-  digitalStampUrl?: string;
+  digitalSignatureUrl?: string | null;
+  digitalStampUrl?: string | null;
   autoSendConfig?: {
     autoSendWhatsApp?: boolean;
     autoSendEmail?: boolean;
@@ -1262,21 +1546,29 @@ export async function registerUserProfile(formData: {
   const rawEmail = (formData.email || '').trim().toLowerCase();
   const slug = cleanName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
   const resolvedEmail = rawEmail || `${slug || 'colega'}@anestesiapro.app`;
+  const nowIso = new Date().toISOString();
+
+  const hasSigKey = Object.prototype.hasOwnProperty.call(formData, 'digitalSignatureUrl');
+  const hasStampKey = Object.prototype.hasOwnProperty.call(formData, 'digitalStampUrl');
+  const nextSignature = hasSigKey ? (formData.digitalSignatureUrl || undefined) : existing?.digitalSignatureUrl;
+  const nextStamp = hasStampKey ? (formData.digitalStampUrl || undefined) : existing?.digitalStampUrl;
 
   const userPayload: RegisteredUser = {
     id: userId,
     fullName: cleanName,
     email: resolvedEmail,
     idNumber: (formData.idNumber || '').trim().toUpperCase(),
-    country: formData.country,
-    specialty: formData.specialty,
-    phone: formData.phone?.trim() || '',
-    workplace: formData.workplace?.trim() || '',
-    medicalLicenseNumber: formData.medicalLicenseNumber?.trim() || '',
-    collegeRegistration: formData.collegeRegistration?.trim() || '',
-    subspecialty: formData.subspecialty?.trim() || '',
-    digitalSignatureUrl: formData.digitalSignatureUrl || existing?.digitalSignatureUrl || undefined,
-    digitalStampUrl: formData.digitalStampUrl || existing?.digitalStampUrl || undefined,
+    country: (formData.country || '').trim(),
+    specialty: (formData.specialty || '').trim(),
+    phone: (formData.phone || '').trim(),
+    workplace: (formData.workplace || '').trim(),
+    medicalLicenseNumber: (formData.medicalLicenseNumber || '').trim(),
+    collegeRegistration: (formData.collegeRegistration || '').trim(),
+    subspecialty: (formData.subspecialty || '').trim(),
+    digitalSignatureUrl: nextSignature,
+    digitalStampUrl: nextStamp,
+    hasDigitalSignature: Boolean(nextSignature),
+    hasDigitalStamp: Boolean(nextStamp),
     autoSendConfig: formData.autoSendConfig || existing?.autoSendConfig || {
       autoSendWhatsApp: true,
       autoSendEmail: true
@@ -1284,15 +1576,16 @@ export async function registerUserProfile(formData: {
     device,
     platform,
     isInstalledPWA,
-    installSource: existing?.installSource || installSource,
+    installSource: existing?.installSource === 'play_store' || installSource === 'play_store' ? 'play_store' : (existing?.installSource || installSource),
     appLanguage,
     appVersion: APP_VERSION,
-    registeredAt: existing?.registeredAt || new Date().toISOString(),
-    lastActiveAt: new Date().toISOString(),
+    registeredAt: existing?.registeredAt || nowIso,
+    lastActiveAt: nowIso,
+    updatedAt: nowIso,
     elitePlan: pickBestElitePlan(existing?.elitePlan, {
       status: 'inactive',
       planType: 'standard',
-      activatedAt: new Date().toISOString(),
+      activatedAt: nowIso,
       expiresAt: 'Plan Estándar Gratuito'
     })
   };
@@ -1305,7 +1598,7 @@ export async function registerUserProfile(formData: {
     userPayload.id = 'usr_carlos_leal_admin';
     userPayload.role = 'admin';
     userPayload.isAdmin = true;
-    userPayload.fullName = 'Dr. Carlos Eduardo Leal';
+    userPayload.fullName = cleanName || 'Dr. Carlos Eduardo Leal';
     userPayload.elitePlan = {
       status: 'active',
       planType: 'lifetime',
@@ -1322,19 +1615,14 @@ export async function registerUserProfile(formData: {
     } catch {}
   }
 
-  // 1. GUARDA DE INMEDIATO EN LOCAL STORAGE (Experiencia instantánea sin bloqueos)
+  // 1. GUARDA DE INMEDIATO EN LOCAL STORAGE + INDEXEDDB
   saveStoredUserProfile(userPayload);
   setPendingCloudSyncFlag(true);
 
   const isNewUser = !existing;
-  const profileSig = buildProfileSyncSignature(userPayload);
 
-  // Skip cloud write if exact same profile was already synced recently and offline
+  // Always push explicit edits directly to Firestore (including Play Store / static hosts + signature/stamp media)
   const backgroundCloudSync = (async (): Promise<{ cloudSynced: boolean }> => {
-    if (!isNewUser && !hasPendingCloudSync() && readSyncedProfileSignature() === profileSig) {
-      setPendingCloudSyncFlag(false);
-      return { cloudSynced: true };
-    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return { cloudSynced: false };
     }
@@ -1349,6 +1637,14 @@ export async function registerUserProfile(formData: {
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 600))
       ]);
     } catch {}
+
+    // Always persist compact signature/stamp to dedicated Firestore doc (survives Play Store ↔ PC web)
+    const mediaSavePromise = saveProfileMediaToCloud(
+      userPayload.id,
+      userPayload.digitalSignatureUrl,
+      userPayload.digitalStampUrl,
+      userPayload.updatedAt || nowIso
+    );
 
     if (!isStaticHostingEnvironment()) {
       try {
@@ -1368,7 +1664,7 @@ export async function registerUserProfile(formData: {
             serverFirestoreSaved = Boolean(serverData.firestorePersisted);
             const mergedPlan = pickBestElitePlan(serverData.user.elitePlan, userPayload.elitePlan);
             userPayload.id = serverData.user.id;
-            Object.assign(userPayload, serverData.user);
+            // Preserve the user's exact submitted text fields & local data URL media (never overwrite with stale/empty)
             userPayload.elitePlan = mergedPlan;
             saveStoredUserProfile(userPayload);
           }
@@ -1378,7 +1674,7 @@ export async function registerUserProfile(formData: {
       }
     }
 
-    // Direct Cloud Firestore write ONLY with short 2.5s timeout if Express did not persist it
+    // Always write directly to canonical Firestore registered_users doc (Play Store & PC web share the exact same doc)
     if (db && Date.now() >= clientUserFirestoreQuotaUntil && !serverFirestoreSaved) {
       try {
         const finalDocId = userPayload.id;
@@ -1386,7 +1682,7 @@ export async function registerUserProfile(formData: {
         const writeTasks: Promise<any>[] = [
           setDoc(doc(db, 'registered_users', finalDocId), {
             ...sanitizedPayload,
-            updatedAt: serverTimestamp ? serverTimestamp() : new Date().toISOString()
+            updatedAt: userPayload.updatedAt || nowIso
           }, { merge: true })
         ];
 
@@ -1397,9 +1693,9 @@ export async function registerUserProfile(formData: {
               id: evtId,
               type: 'registration',
               title: `👤 ¡NUEVO COLEGA REGISTRADO: ${userPayload.fullName}!`,
-              detail: `Dr(a). ${userPayload.fullName} • ${userPayload.specialty} • ${userPayload.country} • Fuente: ${installSource} • Correo: ${userPayload.email} • Tel: ${userPayload.phone || 'No especificado'}`,
+              detail: `Dr(a). ${userPayload.fullName} • ${userPayload.specialty || 'Anestesiología'} • ${userPayload.country || 'Sin país'} • Fuente: ${userPayload.installSource} • Correo: ${userPayload.email} • Tel: ${userPayload.phone || 'No especificado'}`,
               device: userPayload.device || 'Dispositivo móvil',
-              location: userPayload.country || '🇻🇪 Venezuela',
+              location: userPayload.country || '',
               timestamp: userPayload.registeredAt || new Date().toISOString(),
               timeMs: Date.now(),
               isRegistered: true,
@@ -1431,6 +1727,14 @@ export async function registerUserProfile(formData: {
       }
     }
 
+    await mediaSavePromise;
+    import('./installTrackingService')
+      .then(({ reportDeviceInstallBeacon }) =>
+        reportDeviceInstallBeacon({
+          registeredUserOverride: { id: userPayload.id, fullName: userPayload.fullName }
+        })
+      )
+      .catch(() => {});
     const synced = serverSaved || serverFirestoreSaved || firestoreDirectSaved;
     setPendingCloudSyncFlag(!synced);
     if (synced) {
@@ -1574,29 +1878,35 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
   const carlosRecords = validUsers.filter(isCarlosLeal);
   const otherUsers = validUsers.filter(u => !isCarlosLeal(u));
 
-  // Unified master Dr. Carlos Leal record (Always exactly 1 master entry)
-  const bestSig = carlosRecords.find(c => c.digitalSignatureUrl)?.digitalSignatureUrl ||
-    validUsers.find(u => u.id === 'usr_carlos_leal_admin')?.digitalSignatureUrl;
-  const bestWorkplace = carlosRecords.find(c => c.workplace && !c.workplace.includes('San Cristóbal'))?.workplace || "";
+  // Unified master Dr. Carlos Leal record (Always exactly 1 master entry, preserving real cloud fields & never inventing blank ones)
+  const sortedCarlos = [...carlosRecords].sort((a, b) => getProfileTimestampMs(b) - getProfileTimestampMs(a));
+  const latestCarlos = sortedCarlos[0];
+  const bestSig = sortedCarlos.find(c => c.digitalSignatureUrl)?.digitalSignatureUrl;
+  const bestStamp = sortedCarlos.find(c => c.digitalStampUrl)?.digitalStampUrl;
+  const carlosPlayStore = sortedCarlos.some(c => c.installSource === 'play_store');
 
   const unifiedCarlos: RegisteredUser = {
+    ...(latestCarlos || {}),
     id: 'usr_carlos_leal_admin',
-    fullName: 'Dr. Carlos Eduardo Leal',
-    idNumber: 'V-15.489.288',
-    email: 'carloseduardoleal29@gmail.com',
-    country: '🇻🇪 Venezuela',
-    specialty: 'Médico Especialista en Anestesiología y Reanimación',
-    subspecialty: 'Anestesiología Cardiovascular y TIVA',
-    workplace: bestWorkplace,
-    phone: '+584243291438',
-    medicalLicenseNumber: 'MPPS-84920',
-    collegeRegistration: 'CM-4521',
+    fullName: latestCarlos?.fullName || 'Dr. Carlos Eduardo Leal',
+    idNumber: latestCarlos?.idNumber !== undefined ? latestCarlos.idNumber : '',
+    email: latestCarlos?.email || 'carloseduardoleal29@gmail.com',
+    country: latestCarlos?.country !== undefined ? latestCarlos.country : '',
+    specialty: latestCarlos?.specialty !== undefined ? latestCarlos.specialty : '',
+    subspecialty: latestCarlos?.subspecialty !== undefined ? latestCarlos.subspecialty : '',
+    workplace: latestCarlos?.workplace !== undefined ? latestCarlos.workplace : '',
+    phone: latestCarlos?.phone !== undefined ? latestCarlos.phone : '',
+    medicalLicenseNumber: latestCarlos?.medicalLicenseNumber !== undefined ? latestCarlos.medicalLicenseNumber : '',
+    collegeRegistration: latestCarlos?.collegeRegistration !== undefined ? latestCarlos.collegeRegistration : '',
     digitalSignatureUrl: bestSig || undefined,
+    digitalStampUrl: bestStamp || undefined,
+    installSource: carlosPlayStore ? 'play_store' : (latestCarlos?.installSource || 'web'),
     role: 'admin',
     isAdmin: true,
-    device: 'Smartphone / Web (Autor y Fundador)',
-    registeredAt: '2026-10-01T00:00:00.000Z',
-    lastActiveAt: new Date().toISOString(),
+    device: latestCarlos?.device || 'Smartphone / Web (Autor y Fundador)',
+    registeredAt: latestCarlos?.registeredAt || '2026-10-01T00:00:00.000Z',
+    lastActiveAt: latestCarlos?.lastActiveAt || new Date().toISOString(),
+    updatedAt: latestCarlos?.updatedAt,
     elitePlan: {
       status: 'active',
       planType: 'lifetime',
@@ -1667,26 +1977,30 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
 
     if (existingIdx !== -1) {
       const existing = deduplicatedOthers[existingIdx];
-      const mergedEmail = (existing.email && !existing.email.endsWith('@anestesiapro.app'))
-        ? existing.email
-        : (userEmail || existing.email || '');
+      const userIsNewer = getProfileTimestampMs(user) >= getProfileTimestampMs(existing);
+      const newer = userIsNewer ? user : existing;
+      const older = userIsNewer ? existing : user;
+      const mergedEmail = (newer.email && !newer.email.endsWith('@anestesiapro.app'))
+        ? newer.email
+        : ((older.email && !older.email.endsWith('@anestesiapro.app')) ? older.email : (newer.email || older.email || ''));
       deduplicatedOthers[existingIdx] = {
-        ...existing,
-        ...user,
+        ...older,
+        ...newer,
         id: existing.id || user.id,
-        fullName: (existing.fullName && existing.fullName.length >= (user.fullName || '').length) ? existing.fullName : (user.fullName || existing.fullName),
+        fullName: newer.fullName || older.fullName,
         email: mergedEmail,
-        idNumber: (!existing.idNumber || existing.idNumber === 'V-REGISTRADO') ? (user.idNumber || existing.idNumber || '') : existing.idNumber,
-        phone: existing.phone || user.phone || '',
-        workplace: existing.workplace || user.workplace || '',
-        specialty: existing.specialty || user.specialty || 'Médico Especialista en Anestesiología',
-        country: existing.country || user.country || '🇻🇪 Venezuela',
-        medicalLicenseNumber: (user.medicalLicenseNumber || '').trim() || existing.medicalLicenseNumber || '',
-        collegeRegistration: (user.collegeRegistration || '').trim() || existing.collegeRegistration || '',
-        subspecialty: (user.subspecialty || '').trim() || existing.subspecialty || '',
-        digitalSignatureUrl: user.digitalSignatureUrl || existing.digitalSignatureUrl,
-        digitalStampUrl: user.digitalStampUrl || existing.digitalStampUrl,
-        autoSendConfig: user.autoSendConfig || existing.autoSendConfig,
+        idNumber: newer.idNumber !== undefined ? newer.idNumber : (older.idNumber || ''),
+        phone: newer.phone !== undefined ? newer.phone : (older.phone || ''),
+        workplace: newer.workplace !== undefined ? newer.workplace : (older.workplace || ''),
+        specialty: newer.specialty !== undefined ? newer.specialty : (older.specialty || ''),
+        country: newer.country !== undefined ? newer.country : (older.country || ''),
+        medicalLicenseNumber: newer.medicalLicenseNumber !== undefined ? newer.medicalLicenseNumber : (older.medicalLicenseNumber || ''),
+        collegeRegistration: newer.collegeRegistration !== undefined ? newer.collegeRegistration : (older.collegeRegistration || ''),
+        subspecialty: newer.subspecialty !== undefined ? newer.subspecialty : (older.subspecialty || ''),
+        digitalSignatureUrl: newer.digitalSignatureUrl || older.digitalSignatureUrl,
+        digitalStampUrl: newer.digitalStampUrl || older.digitalStampUrl,
+        installSource: existing.installSource === 'play_store' || user.installSource === 'play_store' ? 'play_store' : (newer.installSource || older.installSource || 'web'),
+        autoSendConfig: newer.autoSendConfig || older.autoSendConfig,
         role: 'user',
         isAdmin: false,
         elitePlan: pickBestElitePlan(existing.elitePlan, user.elitePlan),
@@ -1695,7 +2009,7 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
           : (existing.registeredAt || user.registeredAt || ''),
         lastActiveAt: existing.lastActiveAt && user.lastActiveAt
           ? (new Date(existing.lastActiveAt).getTime() > new Date(user.lastActiveAt).getTime() ? existing.lastActiveAt : user.lastActiveAt)
-          : (user.lastActiveAt || existing.lastActiveAt || existing.registeredAt || user.registeredAt || '')
+          : (newer.lastActiveAt || older.lastActiveAt || '')
       };
     } else {
       deduplicatedOthers.push({
@@ -1718,6 +2032,7 @@ export function deduplicateClientUsers(rawUsers: RegisteredUser[]): RegisteredUs
  */
 function extractClientDoctorFromSource(data: any, docId: string = ''): RegisteredUser | null {
   if (!data || typeof data !== 'object') return null;
+  if (data.type === 'profile_media' || String(docId).startsWith('profile_media_')) return null;
 
   const isInvalidName = (name?: string) => {
     if (!name) return true;
@@ -1764,8 +2079,8 @@ function extractClientDoctorFromSource(data: any, docId: string = ''): Registere
       idNumber: data.idNumber || data.medicalId || '',
       email: (data.email || '').toLowerCase().trim(),
       phone: data.phone || '',
-      country: data.country || '🇻🇪 Venezuela',
-      specialty: data.specialty || 'Médico Especialista en Anestesiología',
+      country: data.country || '',
+      specialty: data.specialty || '',
       registeredAt: data.registeredAt || data.createdAt || data.updatedAt || new Date().toISOString(),
       lastActiveAt: data.lastActiveAt || data.updatedAt || new Date().toISOString()
     } as RegisteredUser;
