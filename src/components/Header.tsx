@@ -987,7 +987,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
 
           {/* Line 2 on mobile / action toolbar on desktop: Clean subtitle + Doctor Greeting button */}
           <div className="flex items-center justify-between md:justify-end gap-2.5 w-full md:w-auto border-t border-cyan-500/15 md:border-t-0 pt-2 md:pt-0">
-            <div className="md:hidden flex-1 min-w-0 pr-1">
+            <div className="md:hidden flex-1 min-w-0 pr-2">
               {(() => {
                 const rawSpec = (registeredUser?.specialty || '').trim();
                 const displaySpec = rawSpec
@@ -995,7 +995,7 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                   : t('headerSubtitle');
                 return (
                   <p
-                    className={`text-[11px] font-semibold leading-tight line-clamp-2 ${
+                    className={`text-[10.5px] sm:text-[11px] font-semibold leading-snug whitespace-normal break-words ${
                       rawSpec ? 'text-cyan-200' : 'text-blue-200/85'
                     }`}
                   >
@@ -1084,11 +1084,11 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
                     onClick={() => {
                       window.dispatchEvent(new CustomEvent('anestesiapro_open_user_registration'));
                     }}
-                    className="min-h-[36px] min-w-[36px] md:min-h-[40px] flex items-center justify-center gap-1 md:gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-[11px] md:text-xs px-2 md:px-3 rounded-xl shadow-md transition-all cursor-pointer border border-amber-300 active:scale-95 max-w-[148px] sm:max-w-none"
+                    className="min-h-[36px] md:min-h-[40px] shrink-0 flex items-center justify-center gap-1 md:gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-[11px] md:text-xs px-2.5 md:px-3 py-1 rounded-xl shadow-md transition-all cursor-pointer border border-amber-300 active:scale-95 whitespace-nowrap"
                     title={fullGreeting}
                   >
                     <span className="text-sm md:text-base leading-none shrink-0">👨‍⚕️</span>
-                    <span className="font-black tracking-tight truncate">{fullGreeting}</span>
+                    <span className="font-black tracking-tight">{fullGreeting}</span>
                   </button>
                 );
               })()}

@@ -6086,7 +6086,7 @@ ${chunk.text}
   // ==========================================
   // APP BUILD VERSION & INSTANT ROLLOUT CHECK
   // ==========================================
-  const APP_BUILD_VERSION = "2026.12.22-carlos-cedula-beacon-v27";
+  const APP_BUILD_VERSION = "2026.12.23-header-specialty-v28";
   app.get("/api/app-version", (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
     res.setHeader("Pragma", "no-cache");
