@@ -987,18 +987,22 @@ export const Header: React.FC<HeaderProps> = ({ setActiveTab, onSelectEducationR
 
           {/* Line 2 on mobile / action toolbar on desktop: Clean subtitle + Doctor Greeting button */}
           <div className="flex items-center justify-between md:justify-end gap-2.5 w-full md:w-auto border-t border-cyan-500/15 md:border-t-0 pt-2 md:pt-0">
-            <div className="text-[11px] text-blue-100/90 font-medium truncate md:hidden flex items-center gap-1.5 min-w-0">
-              {showAdminButton || isCarlosAdminUser(registeredUser) ? (
-                <>
-                  <span className="truncate font-semibold text-white">Dr. Carlos Leal</span>
-                  <span className="text-cyan-400/80 shrink-0">•</span>
-                  <span className="text-cyan-300 truncate">{registeredUser?.specialty?.trim() || 'Autor'}</span>
-                </>
-              ) : registeredUser?.specialty?.trim() ? (
-                <span className="truncate text-cyan-200">{registeredUser.specialty.trim()}</span>
-              ) : (
-                <span className="truncate text-blue-200/85">{t('headerSubtitle')}</span>
-              )}
+            <div className="md:hidden flex-1 min-w-0 pr-1">
+              {(() => {
+                const rawSpec = (registeredUser?.specialty || '').trim();
+                const displaySpec = rawSpec
+                  ? rawSpec.replace(/^M[ée]dico\s+Especialista\s+en\s+/i, 'Especialista en ')
+                  : t('headerSubtitle');
+                return (
+                  <p
+                    className={`text-[11px] font-semibold leading-tight line-clamp-2 ${
+                      rawSpec ? 'text-cyan-200' : 'text-blue-200/85'
+                    }`}
+                  >
+                    {displaySpec}
+                  </p>
+                );
+              })()}
             </div>
 
             {/* ACTION BUTTONS GROUP — Minimal on mobile (only Greeting/Carnet), full toolbar on desktop */}
